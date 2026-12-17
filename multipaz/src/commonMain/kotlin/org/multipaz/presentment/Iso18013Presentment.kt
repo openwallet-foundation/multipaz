@@ -576,6 +576,11 @@ internal suspend fun runIso18013Presentment(
  * @throws FaceNotMatchedException if face matching failed or was canceled.
  * @throws PresentmentCanceledException if the user canceled in a consent prompt.
  * @throws PresentmentCannotSatisfyRequestException if it's not possible to satisfy the request.
+ * @throws IllegalStateException if the session state, received message, or credential state is invalid.
+ * @throws MdocTransportClosedException if the transport is closed before presentment completes.
+ * @throws Iso18013PresentmentTimeoutException if waiting for a message from the reader exceeds
+ *   [timeout] or [timeoutSubsequentRequests].
+ * @throws Exception if an error occurs while establishing the connection or processing the request.
  */
 @Throws(
     AuthenticationFailedException::class,
@@ -646,6 +651,11 @@ suspend fun Iso18013Presentment(
  * @throws FaceNotMatchedException if face matching failed or was canceled.
  * @throws PresentmentCanceledException if the user canceled in a consent prompt.
  * @throws PresentmentCannotSatisfyRequestException if it's not possible to satisfy the request.
+ * @throws IllegalStateException if the session state, received message, or credential state is invalid.
+ * @throws MdocTransportClosedException if the transport is closed before presentment completes.
+ * @throws Iso18013PresentmentTimeoutException if waiting for a message from the reader exceeds
+ *   [timeout] or [timeoutSubsequentRequests].
+ * @throws Exception if an error occurs while establishing the connection or processing the request.
  */
 @Throws(
     AuthenticationFailedException::class,
@@ -674,7 +684,7 @@ suspend fun Iso18013Presentment(
     onDocumentsInFocus: (documents: List<Document>) -> Unit = {},
     onSendingResponse: () -> Unit = {},
     onTelemetry: (telemetry: PresentmentTelemetry) -> Unit = {},
-) = Iso18013Presentment(
+): Unit = Iso18013Presentment(
     transport = transport,
     engagementParams = MutableStateFlow(
         EngagementParams(

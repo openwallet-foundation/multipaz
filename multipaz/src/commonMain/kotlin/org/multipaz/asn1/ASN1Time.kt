@@ -99,6 +99,7 @@ class ASN1Time(
          * @param content the DER content octets.
          * @param tag the ASN.1 time tag number.
          * @return the decoded [ASN1Time].
+         * @throws IllegalArgumentException if the time string is malformed or [tag] is unsupported.
          */
         fun parse(content: ByteString, tag: Int): ASN1Time {
             val str = content.decodeToString()

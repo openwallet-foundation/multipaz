@@ -8,6 +8,10 @@ interface RpcNotifiable<out NotificationT> {
      *
      * [RpcNotifiable] interface could be thought of implementing Kotlin `Flow`, but `Flow`
      * documentation suggests it is not stable for inheritance yet.
+     *
+     * @param collector the [FlowCollector] that receives notifications.
+     * @throws UnsupportedOperationException if called on the default implementation without
+     *   overriding (e.g., on a non-stub back-end object).
      */
     suspend fun collect(collector: FlowCollector<NotificationT>) {
         // This method is unused on the back-end side (as notifications come from the back-end,

@@ -694,6 +694,12 @@ data class DcqlQuery(
      *   requested `claims` / `claim_sets`.
      * - All required credentials (or required [credentialSetQueries] options) are fulfilled.
      *
+     * @param presentationsByQueryId map from DCQL credential query ID to the verified presentations
+     *   returned for that query.
+     * @param enforceClaimConstraints whether to validate each presentation against its query's
+     *   format, credential type, and requested claims or claim sets.
+     * @param documentTypeRepository optional [DocumentTypeRepository] used to resolve `vct` aliases
+     *   when checking claim constraints.
      * @throws IllegalStateException if any constraint is violated.
      */
     fun checkResponseSatisfiesQuery(

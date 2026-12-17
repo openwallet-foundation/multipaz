@@ -34,7 +34,7 @@ data class EventPresentmentData(
          *
          * @param selection the [PresentmentSelection] to create the [EventPresentmentData] from.
          * @param requester the requester of the data.
-         * @param trustMetadata a [TrustMetadata] or `null`.
+         * @param trustedRequesterIdentity the [TrustedRequesterIdentity] of the requester, or `null` if untrusted.
          * @return a [EventPresentmentData].
          */
         fun fromPresentmentSelection(

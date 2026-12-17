@@ -16,6 +16,12 @@ import kotlin.reflect.cast
  *
  * This method is thread-safe. The same object is returned for all threads, however, when the
  * object is being created, multiple copies might be created if there is a race condition.
+ *
+ * @param clazz the [KClass] key identifying the cached resource type.
+ * @param key optional cache sub-key distinguishing multiple instances of [clazz].
+ * @param factory suspending factory invoked with [Configuration] and [Resources] to create the
+ *   resource on a cache miss.
+ * @return the cached or newly created [ResourceT] instance.
  */
 suspend fun<ResourceT : Any> BackendEnvironment.cache(
     clazz: KClass<ResourceT>,

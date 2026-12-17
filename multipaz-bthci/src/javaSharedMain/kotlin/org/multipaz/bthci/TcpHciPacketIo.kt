@@ -173,6 +173,11 @@ class TcpHciPacketIo private constructor(
         /**
          * Checks whether an H4 HCI TCP server (such as `netsimd --hci-port`) is reachable at
          * [host]:[port] without issuing an HCI command that would allocate a persistent controller.
+         *
+         * @param host the hostname or IP address to probe.
+         * @param port the TCP port to probe.
+         * @param connectTimeout maximum duration to wait for the TCP connection attempt.
+         * @return `true` if a TCP connection succeeds within [connectTimeout], `false` otherwise.
          */
         suspend fun isReachable(
             host: String = "127.0.0.1",

@@ -937,6 +937,7 @@ open class CloudSecureArea protected constructor(
          * @param identifier an identifier for the Cloud Secure Area.
          * @param serverUrl the URL the Cloud Secure Area is using.
          * @param httpClientEngineFactory the factory for creating the Ktor HTTP client engine (e.g. CIO)
+         * @return a newly created and initialized [CloudSecureArea].
          */
         suspend fun create(
             storage: Storage,
@@ -959,6 +960,7 @@ open class CloudSecureArea protected constructor(
          * @param serverUrl the URL the Cloud Secure Area is using.
          * @param httpClientEngineFactory the factory for creating the Ktor HTTP client engine (e.g. CIO)
          * @param random the random provider to use.
+         * @return a newly created and initialized [CloudSecureArea].
          */
         suspend fun create(
             storage: Storage,

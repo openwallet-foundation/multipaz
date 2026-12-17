@@ -92,6 +92,12 @@ class TrustManagerModel(
 /**
  * Generates a descriptive fallback name for a [TrustEntry] based on its specific type
  * and underlying data (e.g., Common Name for an X.509 cert, Provider for a VICAL/RICAL).
+ *
+ * @param signedVical the parsed [SignedVical] when this entry is a [TrustEntryVical], or `null`
+ *   otherwise.
+ * @param signedRical the parsed [SignedRical] when this entry is a [TrustEntryRical], or `null`
+ *   otherwise.
+ * @return a descriptive fallback name for this [TrustEntry].
  */
 @Composable
 fun TrustEntry.getFallbackName(
@@ -125,6 +131,12 @@ fun TrustEntry.getFallbackName(
 /**
  * Generates a brief detail string describing the contents of a [TrustEntry],
  * such as the number of certificates contained within a VICAL or RICAL.
+ *
+ * @param signedVical the parsed [SignedVical] when this entry is a [TrustEntryVical], or `null`
+ *   otherwise.
+ * @param signedRical the parsed [SignedRical] when this entry is a [TrustEntryRical], or `null`
+ *   otherwise.
+ * @return a localized summary string describing this [TrustEntry].
  */
 @Composable
 fun TrustEntry.getDetails(

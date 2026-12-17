@@ -180,12 +180,19 @@ abstract class FaceNetLivenessSessionBase<TFace : DetectedFacePose>(
 
     /**
      * Detects faces in [frame].
+     *
+     * @param frame camera frame to inspect for faces.
+     * @return list of detected faces in [frame].
      */
     protected abstract suspend fun detectFaces(frame: CameraFrame): List<TFace>
 
     /**
      * Computes the passive anti-spoofing liveness score (real face probability in `[0.0, 1.0]`)
      * for [face] in [frame].
+     *
+     * @param frame camera frame containing [face].
+     * @param face detected face to evaluate for passive liveness.
+     * @return bona fide probability in `[0.0, 1.0]`, or `null` if unavailable (defaults to `1.0f`).
      */
     protected open suspend fun computeLivenessScore(frame: CameraFrame, face: TFace): Float? = 1.0f
 
@@ -196,6 +203,9 @@ abstract class FaceNetLivenessSessionBase<TFace : DetectedFacePose>(
 
     /**
      * Captures a high-resolution upright portrait photo from [frame].
+     *
+     * @param frame camera frame to capture from.
+     * @return encoded high-resolution upright portrait image bytes, or `null` if capture fails.
      */
     protected abstract suspend fun captureHighResolutionImage(frame: CameraFrame): ByteString?
 

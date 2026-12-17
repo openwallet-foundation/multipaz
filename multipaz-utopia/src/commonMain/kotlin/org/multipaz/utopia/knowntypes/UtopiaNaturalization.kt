@@ -18,6 +18,9 @@ object UtopiaNaturalization {
 
     /**
      * Build the Utopia Naturalization Certificate Document Type.
+     *
+     * @param locale BCP-47 language tag used to resolve localized strings.
+     * @return the [DocumentType] definition for Utopia Naturalization Certificate.
      */
     fun getDocumentType(locale: String = LocalizedStrings.getCurrentLocale()): DocumentType {
         fun getLocalizedString(key: String) = LocalizedStrings.getString(key, locale)

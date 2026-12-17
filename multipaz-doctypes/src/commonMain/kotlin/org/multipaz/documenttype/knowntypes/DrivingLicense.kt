@@ -98,6 +98,9 @@ object DrivingLicense {
 
     /**
      * Build the Driving License Document Type. This is ISO mdoc only.
+     *
+     * @param locale BCP-47 language tag used to resolve localized strings.
+     * @return the [DocumentType] definition for Driving License.
      */
     fun getDocumentType(locale: String = LocalizedStrings.getCurrentLocale()): DocumentType {
         fun getLocalizedString(key: String) = LocalizedStrings.getString(key, locale)

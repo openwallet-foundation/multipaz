@@ -196,6 +196,7 @@ internal fun parseQueryParameters(uri: String) = uri.substringAfter('?', "").par
  * @throws PresentmentCannotSatisfyRequestException if it's not possible to satisfy the request.
  * @throws TransactionDataRendererNotAvailableException if [presentmentData] holds a transaction type
  *   with no renderer in [source]'s transaction data renderer repository.
+ * @throws IllegalStateException if the HTTP exchange, request object, or credential state is invalid.
  */
 @Throws(
     AuthenticationFailedException::class,

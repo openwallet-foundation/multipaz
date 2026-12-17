@@ -49,6 +49,7 @@ open class GenericStorageEngine(
      *
      * @param data the data to transform.
      * @param isLoading set to `true` when loading data, `false` when saving data.
+     * @return the transformed data.
      */
     open fun transform(data: ByteString, isLoading: Boolean): ByteString {
         return data

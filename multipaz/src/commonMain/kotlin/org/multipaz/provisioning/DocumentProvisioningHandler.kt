@@ -353,6 +353,7 @@ open class DocumentProvisioningHandler(
          * @param credentialDisplay display data from the issuer's credential configuration
          * @param issuerDisplay display data for the issuer itself
          * @param authorizationData data for creating a provisioning session later
+         * @return the initialized [AbstractDocumentMetadata], or `null` if no custom metadata is needed.
          */
         suspend fun initializeDocumentMetadata(
             credentialDisplay: Display,
@@ -365,6 +366,7 @@ open class DocumentProvisioningHandler(
          *
          * @param document document being updated
          * @param credentialDisplay customized display data for the provisioned credentials
+         * @return the updated [AbstractDocumentMetadata], or `null` if no update is needed.
          */
         suspend fun updateDocumentMetadata(
             document: Document,

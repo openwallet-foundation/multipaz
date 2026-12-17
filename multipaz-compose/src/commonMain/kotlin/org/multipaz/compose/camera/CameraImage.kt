@@ -13,6 +13,8 @@ expect class CameraImage {
 
     /**
      * Converts the platform-specific image data into a [androidx.compose.ui.graphics.ImageBitmap].
+     *
+     * @return the converted [ImageBitmap].
      */
     fun toImageBitmap(): ImageBitmap
 }

@@ -49,6 +49,8 @@ abstract class PromptModel protected constructor(
      * This method is called when there is no UI that is bound to a particular [PromptDialogModel].
      *
      * This method can attempt to launch UI, e.g. start an `Activity` on Android.
+     *
+     * @param dialogModel the [PromptDialogModel] for which UI needs to be launched.
      */
     protected open suspend fun launchUi(dialogModel: PromptDialogModel<*,*>) {}
 
@@ -70,6 +72,7 @@ abstract class PromptModel protected constructor(
      * Extracts [PromptDialogModel] of the required type from this [PromptModel].
      *
      * @param dialogType required type of the dialog model
+     * @return the registered [PromptDialogModel] instance for [dialogType].
      * @throws IllegalStateException if [PromptModel] does not have dialog model of the required
      *    type registered
      */

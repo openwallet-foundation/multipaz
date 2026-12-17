@@ -68,12 +68,17 @@ data class ValidationResult(
 
     /**
      * Combines this validation result with another.
+     *
+     * @param other the other [ValidationResult] whose findings will be appended.
+     * @return a new [ValidationResult] containing findings from both results.
      */
     operator fun plus(other: ValidationResult): ValidationResult =
         ValidationResult(findings + other.findings)
 
     /**
      * Throws [IllegalStateException] if [hasErrors] is true.
+     *
+     * @throws IllegalStateException if [hasErrors] is `true`.
      */
     fun checkNoErrors() {
         if (hasErrors) {
@@ -98,6 +103,8 @@ class ValidationResultBuilder {
 
     /**
      * Adds an error finding.
+     *
+     * @param message description of the error finding.
      */
     fun addError(message: String) {
         findings.add(ValidationFinding(ValidationSeverity.ERROR, message))
@@ -105,6 +112,8 @@ class ValidationResultBuilder {
 
     /**
      * Adds a warning finding.
+     *
+     * @param message description of the warning finding.
      */
     fun addWarning(message: String) {
         findings.add(ValidationFinding(ValidationSeverity.WARNING, message))
@@ -112,6 +121,9 @@ class ValidationResultBuilder {
 
     /**
      * Adds a finding with the specified severity.
+     *
+     * @param severity the [ValidationSeverity] of the finding.
+     * @param message description of the finding.
      */
     fun add(severity: ValidationSeverity, message: String) {
         findings.add(ValidationFinding(severity, message))
@@ -119,6 +131,8 @@ class ValidationResultBuilder {
 
     /**
      * Appends all findings from another [ValidationResult].
+     *
+     * @param result the [ValidationResult] whose findings should be added.
      */
     fun addAll(result: ValidationResult) {
         findings.addAll(result.findings)
@@ -126,12 +140,17 @@ class ValidationResultBuilder {
 
     /**
      * Builds the [ValidationResult].
+     *
+     * @return a [ValidationResult] containing all added findings.
      */
     fun build(): ValidationResult = ValidationResult(findings.toList())
 }
 
 /**
  * Convenience DSL for building a [ValidationResult].
+ *
+ * @param builderAction lambda invoked on a [ValidationResultBuilder] to populate findings.
+ * @return the built [ValidationResult].
  */
 inline fun buildValidationResult(builderAction: ValidationResultBuilder.() -> Unit): ValidationResult {
     val builder = ValidationResultBuilder()

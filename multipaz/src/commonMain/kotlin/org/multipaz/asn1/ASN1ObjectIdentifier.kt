@@ -181,6 +181,8 @@ class ASN1ObjectIdentifier(val oid: String): ASN1PrimitiveValue(tag = TAG_NUMBER
         /**
          * Decodes an OBJECT IDENTIFIER from its DER content octets per ITU-T X.690 §8.19.
          *
+         * @param content the DER content octets of the OBJECT IDENTIFIER.
+         * @return the decoded [ASN1ObjectIdentifier].
          * @throws IllegalArgumentException if [content] is empty, truncated, non-minimal, or exceeds bounds.
          */
         @Throws(IllegalArgumentException::class)

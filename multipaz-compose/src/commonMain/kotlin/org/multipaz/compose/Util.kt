@@ -79,9 +79,9 @@ expect fun encodeImageToPng(image: ImageBitmap): ByteString
  * @param cx The x-coordinate of the transformations center point in the original image (new image center).
  * @param cy The y-coordinate of the transformations center point in the original image (new image center).
  * @param angleDegrees The angle of rotation in degrees around the center point.
- * @param outputWidth The desired width of the output image.
- * @param outputHeight The desired height of the output image.
- * @param targetWidth The desired width of the final image after scaling.
+ * @param outputWidthPx The desired crop width in pixels before final scaling.
+ * @param outputHeightPx The desired crop height in pixels before final scaling.
+ * @param targetWidthPx The desired width in pixels of the final image after scaling.
  *
  * @return An ImageBitmap representing the rotated, cropped, and scaled image.
  */
@@ -129,9 +129,9 @@ expect fun cropRotateScaleImage(
  * @param cx The x-coordinate of the transformations center point in the original image (new image center).
  * @param cy The y-coordinate of the transformations center point in the original image (new image center).
  * @param angleDegrees The angle of rotation in degrees around the center point.
- * @param outputWidth The desired width of the output image.
- * @param outputHeight The desired height of the output image.
- * @param targetWidth The desired width of the final image after scaling.
+ * @param outputWidthPx The desired crop width in pixels before final scaling.
+ * @param outputHeightPx The desired crop height in pixels before final scaling.
+ * @param targetWidthPx The desired width in pixels of the final image after scaling.
  *
  * @return An ImageBitmap representing the rotated, cropped, and scaled image.
  */
@@ -167,11 +167,15 @@ expect fun rememberUiBoundCoroutineScope(
 
 /**
  * Converts an [OverlayFrame] into an [ImageBitmap] for rendering in Compose.
+ *
+ * @return the converted [ImageBitmap].
  */
 expect fun OverlayFrame.toImageBitmap(): ImageBitmap
 
 /**
  * Converts a [org.multipaz.facematch.Color] into a Compose [androidx.compose.ui.graphics.Color].
+ *
+ * @return the corresponding Compose [androidx.compose.ui.graphics.Color].
  */
 fun org.multipaz.facematch.Color.toComposeColor(): androidx.compose.ui.graphics.Color =
     androidx.compose.ui.graphics.Color(red = red, green = green, blue = blue, alpha = alpha)

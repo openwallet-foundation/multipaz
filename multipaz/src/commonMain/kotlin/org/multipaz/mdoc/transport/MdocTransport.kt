@@ -169,6 +169,9 @@ abstract class MdocTransport {
 
     /**
      * Wraps this [Throwable] as an [MdocTransportException] unless it's a [CancellationException].
+     *
+     * @param message the error message for the [MdocTransportException].
+     * @return this throwable if it is a [CancellationException], or a new [MdocTransportException].
      */
     protected fun Throwable.wrapUnlessCancellationException(message: String): Throwable =
         if (this is CancellationException) this

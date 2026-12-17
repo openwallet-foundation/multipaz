@@ -46,6 +46,9 @@ internal actual object NativeLoader {
 /**
  * Decodes JPEG 2000 encoded image data (either `.jp2` or `.j2k`) into a JVM [BufferedImage]
  * of type [BufferedImage.TYPE_INT_ARGB], or returns `null` if decoding fails.
+ *
+ * @param encodedData raw JPEG 2000 encoded image bytes.
+ * @return decoded [BufferedImage] of type [BufferedImage.TYPE_INT_ARGB], or `null` if decoding fails.
  */
 fun decodeJpeg2000ToBufferedImage(encodedData: ByteString): BufferedImage? {
     val decoded = decodeJpeg2000(encodedData) ?: return null

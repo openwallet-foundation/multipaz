@@ -84,6 +84,8 @@ object BlazeFaceDecoder {
 
     /**
      * Generates canonical 896 SSD anchors for 128x128 BlazeFace short-range model.
+     *
+     * @return list of [NUM_ANCHORS] generated [BlazeFaceAnchor] boxes.
      */
     fun generateAnchors(): List<BlazeFaceAnchor> {
         val anchors = ArrayList<BlazeFaceAnchor>(NUM_ANCHORS)
@@ -153,6 +155,7 @@ object BlazeFaceDecoder {
      * @param imageHeight Original input image height in pixels.
      * @param scoreThreshold Confidence threshold in range [0, 1].
      * @param iouThreshold Overlap threshold for Non-Maximum Suppression.
+     * @return list of non-maximum-suppressed [BlazeFaceDetection] results in original image coordinates.
      */
     fun decode(
         rawBoxes: FloatArray,
@@ -236,6 +239,13 @@ object BlazeFaceDecoder {
 
     /**
      * Estimates head pose (yaw, pitch, roll in degrees) from 2D facial keypoints.
+     *
+     * @param rightEye detected 2D coordinates of the subject's right eye.
+     * @param leftEye detected 2D coordinates of the subject's left eye.
+     * @param noseTip detected 2D coordinates of the subject's nose tip.
+     * @param mouthCenter detected 2D coordinates of the subject's mouth center.
+     * @return a [Triple] of `(yaw, pitch, roll)` angles in degrees, or `(0f, 0f, 0f)` if eye
+     *   separation is at most 1 pixel.
      */
     fun computePose(
         rightEye: FacePoint2D,

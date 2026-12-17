@@ -28,6 +28,9 @@ object PhotoID {
 
     /**
      * Build the PhotoID Document Type.
+     *
+     * @param locale BCP-47 language tag used to resolve localized strings.
+     * @return the [DocumentType] definition for PhotoID.
      */
     fun getDocumentType(locale: String = LocalizedStrings.getCurrentLocale()): DocumentType {
         fun getLocalizedString(key: String) = LocalizedStrings.getString(key, locale)

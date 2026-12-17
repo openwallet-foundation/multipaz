@@ -446,7 +446,7 @@ data class X509Cert(
          *
          * The extension will be marked as non-critical.
          *
-         * @param `true` to include the Subject Key Identifier, `false to not.
+         * @param value `true` to include the Subject Key Identifier, `false` to not.
          * @return the builder.
          */
         fun includeSubjectKeyIdentifier(value: Boolean = true): Builder {
@@ -462,7 +462,7 @@ data class X509Cert(
          *
          * The extension will be marked as non-critical.
          *
-         * @param `true` to include the Authority Key Identifier, `false to not.
+         * @param value `true` to include the Authority Key Identifier, `false` to not.
          * @return the builder.
          */
         fun includeAuthorityKeyIdentifierAsSubjectKeyIdentifier(value: Boolean = true): Builder {

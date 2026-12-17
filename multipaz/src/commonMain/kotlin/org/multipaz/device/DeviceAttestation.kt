@@ -33,6 +33,8 @@ sealed class DeviceAttestation {
      * Check the validity of [assertion] in the context of this [DeviceAttestation].
      *
      * If validity cannot be confirmed, [DeviceAssertionException] is thrown.
+     *
+     * @param assertion the [DeviceAssertion] to validate.
      */
     abstract suspend fun validateAssertion(assertion: DeviceAssertion)
 

@@ -566,7 +566,7 @@ class AndroidUsbHciPacketIo internal constructor(
      * @throws CancellationException if the coroutine is cancelled.
      */
     @Throws(IOException::class, CancellationException::class)
-    suspend fun open() = withContext(Dispatchers.IO) {
+    suspend fun open(): Unit = withContext(Dispatchers.IO) {
         synchronized(closeLock) {
             if (closed) {
                 throw IOException("AndroidUsbHciPacketIo is already closed")

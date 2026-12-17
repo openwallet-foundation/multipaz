@@ -26,6 +26,8 @@ enum class EngagementType {
 
 /**
  * Converts a [MdocHandoverType] to an [EngagementType].
+ *
+ * @return the corresponding [EngagementType].
  */
 fun MdocHandoverType.toEngagementType(): EngagementType = when (this) {
     MdocHandoverType.STATIC_HANDOVER -> EngagementType.NFC_STATIC_HANDOVER

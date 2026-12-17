@@ -12,6 +12,7 @@ interface HciPacketIo {
     /**
      * Reads the next H4-framed HCI packet from the controller, or returns `null` if closed.
      *
+     * @return the next H4-framed HCI packet, or `null` if the transport is closed.
      * @throws IOException if reading from the underlying HCI transport fails.
      * @throws CancellationException if the coroutine is cancelled.
      */
@@ -21,6 +22,7 @@ interface HciPacketIo {
     /**
      * Writes an H4-framed HCI packet to the controller.
      *
+     * @param packet the H4-framed HCI packet to write.
      * @throws IOException if writing to the underlying HCI transport fails.
      * @throws CancellationException if the coroutine is cancelled.
      */

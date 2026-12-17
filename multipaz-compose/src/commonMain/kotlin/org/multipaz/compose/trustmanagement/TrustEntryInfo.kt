@@ -31,6 +31,8 @@ data class TrustEntryInfo(
      *
      * If the entry's metadata contains a `displayName`, it is prioritized.
      * Otherwise, it falls back to a generated name via [getFallbackName].
+     *
+     * @return the resolved display name for [entry].
      */
     @Composable
     fun getDisplayName(): String {

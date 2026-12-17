@@ -125,6 +125,8 @@ class IdentifierList(
 
         /**
          * Builds [IdentifierList] object.
+         *
+         * @return the constructed [IdentifierList].
          */
         fun build(): IdentifierList {
             return IdentifierList(

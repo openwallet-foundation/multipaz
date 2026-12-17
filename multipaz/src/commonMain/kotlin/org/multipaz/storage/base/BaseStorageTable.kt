@@ -12,6 +12,7 @@ abstract class BaseStorageTable(val spec: StorageTableSpec): StorageTable {
     /**
      * Verifies that [expiration] is supported by this table.
      *
+     * @param expiration the expiration timestamp to validate.
      * @throws IllegalArgumentException if expiration is not supported.
      */
     protected fun checkExpiration(expiration: Instant) {
@@ -23,6 +24,7 @@ abstract class BaseStorageTable(val spec: StorageTableSpec): StorageTable {
     /**
      * Verifies that [partitionId] conforms to this table's partitioning configuration.
      *
+     * @param partitionId the partition identifier to validate, or `null`.
      * @throws IllegalArgumentException if the partition ID is missing, unsupported, or too long.
      */
     protected fun checkPartition(partitionId: String?) {
@@ -43,6 +45,7 @@ abstract class BaseStorageTable(val spec: StorageTableSpec): StorageTable {
     /**
      * Verifies that [key] is non-empty and does not exceed the maximum key length.
      *
+     * @param key the record key to validate.
      * @throws IllegalArgumentException if the key is empty or too long.
      */
     protected fun checkKey(key: String) {
@@ -57,6 +60,7 @@ abstract class BaseStorageTable(val spec: StorageTableSpec): StorageTable {
     /**
      * Verifies that [limit] is non-negative.
      *
+     * @param limit the enumeration limit to validate.
      * @throws IllegalArgumentException if the limit is negative.
      */
     protected fun checkLimit(limit: Int) {
@@ -67,6 +71,10 @@ abstract class BaseStorageTable(val spec: StorageTableSpec): StorageTable {
 
     /**
      * Returns a human-readable description of a record identified by [key] and [partitionId].
+     *
+     * @param key the record key.
+     * @param partitionId the partition identifier, or `null`.
+     * @return a human-readable string identifying the record and table.
      */
     protected fun recordDescription(key: String, partitionId: String?): String {
         return if (spec.supportPartitions) {

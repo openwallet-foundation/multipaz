@@ -132,17 +132,28 @@ abstract class FaceNetSessionBase<TFace : DetectedFacePose>(
 
     /**
      * Detects faces in [frame].
+     *
+     * @param frame camera frame to inspect for faces.
+     * @return list of detected faces in [frame].
      */
     protected abstract suspend fun detectFaces(frame: CameraFrame): List<TFace>
 
     /**
      * Extracts face crop for [face] from [frame] and computes its embedding.
+     *
+     * @param frame camera frame containing [face].
+     * @param face detected face to extract and embed.
+     * @return computed [FaceEmbedding] for [face], or `null` if extraction or inference fails.
      */
     protected abstract suspend fun computeCameraEmbedding(frame: CameraFrame, face: TFace): FaceEmbedding?
 
     /**
      * Computes the passive anti-spoofing liveness score (real face probability in `[0.0, 1.0]`)
      * for [face] in [frame].
+     *
+     * @param frame camera frame containing [face].
+     * @param face detected face to evaluate for passive liveness.
+     * @return bona fide probability in `[0.0, 1.0]`, or `null` if unavailable (defaults to `1.0f`).
      */
     protected open suspend fun computeLivenessScore(frame: CameraFrame, face: TFace): Float? = 1.0f
 

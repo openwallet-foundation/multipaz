@@ -460,6 +460,10 @@ sealed class X509SignedBuilder<BuilderT: X509SignedBuilder<BuilderT>>(
     /**
      * Builds three-element [ASN1Sequence] that contains TBS [ASN1Sequence], signature algorithm
      * and the signature.
+     *
+     * @return the signed three-element [ASN1Sequence].
+     * @throws IllegalArgumentException if [signingKey]'s algorithm is not supported for X.509
+     *   signing.
      */
     protected suspend fun buildASN1(): ASN1Sequence {
         val signatureAlgorithmSeq =

@@ -155,7 +155,7 @@ class ExternalNfcReaderStore(
          *
          * @param storage the [Storage] to use for storing already configured readers.
          * @param partitionId the partition id.
-         * @returns a [org.multipaz.nfc.ExternalNfcReaderStore] instance.
+         * @return a [org.multipaz.nfc.ExternalNfcReaderStore] instance.
          */
         suspend fun create(
             storage: Storage,

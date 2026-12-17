@@ -23,6 +23,7 @@ import kotlin.coroutines.resumeWithException
  *
  * To dismiss the prompt programmatically, cancel the job the coroutine was launched in.
  *
+ * @param activity the [FragmentActivity] hosting the biometric prompt.
  * @param cryptoObject optional [CryptoObject] to be associated with the authentication.
  * @param title the title for the authentication prompt.
  * @param subtitle the subtitle for the authentication prompt.

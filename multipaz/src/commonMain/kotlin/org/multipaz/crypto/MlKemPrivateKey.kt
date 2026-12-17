@@ -113,6 +113,10 @@ class MlKemPrivateKey(
 
     /**
      * Encodes this private key as a DER-encoded PKCS#8 OneAsymmetricKey sequence.
+     *
+     * @return the DER-encoded PKCS#8 private key bytes.
+     * @throws IllegalArgumentException if [algorithm] is not a supported ML-KEM algorithm.
+     * @throws IllegalStateException if this key has already been destroyed.
      */
     fun toPkcs8(): ByteArray {
         checkNotDestroyed()
@@ -151,6 +155,8 @@ class MlKemPrivateKey(
 
     /**
      * Encodes this private key as a DER-encoded PKCS#8 OneAsymmetricKey (PrivateKeyInfo) sequence.
+     *
+     * @return the DER-encoded PKCS#8 PrivateKeyInfo bytes.
      */
     fun toPrivateKeyInfo(): ByteArray = toPkcs8()
 
@@ -184,7 +190,11 @@ class MlKemPrivateKey(
          * Decodes a [MlKemPrivateKey] from PKCS#8 bytes.
          *
          * @param pkcs8Bytes the PKCS#8 encoded bytes.
-         * @param publicKey the public key if known, or null if to be reconstructed.
+         * @param publicKey the corresponding public key (must be non-null; `null` throws
+         *   [IllegalArgumentException]).
+         * @return the decoded [MlKemPrivateKey].
+         * @throws IllegalArgumentException if [pkcs8Bytes] is invalid, uses an unsupported OID,
+         *   or [publicKey] is null.
          */
         fun fromPkcs8(pkcs8Bytes: ByteArray, publicKey: MlKemPublicKey? = null): MlKemPrivateKey {
             val seq = SensitiveDer.decodeSequence(pkcs8Bytes)
@@ -213,12 +223,22 @@ class MlKemPrivateKey(
 
         /**
          * Decodes a [MlKemPrivateKey] from DER-encoded PrivateKeyInfo bytes.
+         *
+         * @param pkcs8Bytes the DER-encoded PrivateKeyInfo bytes.
+         * @param publicKey the corresponding public key (must be non-null; `null` throws
+         *   [IllegalArgumentException]).
+         * @return the decoded [MlKemPrivateKey].
          */
         fun fromPrivateKeyInfo(pkcs8Bytes: ByteArray, publicKey: MlKemPublicKey? = null): MlKemPrivateKey =
             fromPkcs8(pkcs8Bytes, publicKey)
 
         /**
          * Decodes a [MlKemPrivateKey] from a PEM encoded string.
+         *
+         * @param pemEncoding the PEM-encoded private key string.
+         * @param publicKey the corresponding public key (must be non-null; `null` throws
+         *   [IllegalArgumentException]).
+         * @return the decoded [MlKemPrivateKey].
          */
         @OptIn(ExperimentalEncodingApi::class)
         fun fromPem(pemEncoding: String, publicKey: MlKemPublicKey? = null): MlKemPrivateKey {
@@ -237,6 +257,11 @@ class MlKemPrivateKey(
 
         /**
          * Decodes a [MlKemPrivateKey] from a COSE Key.
+         *
+         * @param coseKey the COSE Key.
+         * @return the decoded [MlKemPrivateKey].
+         * @throws IllegalArgumentException if [coseKey] is not an AKP key, is missing the private
+         *   or public key, or has invalid parameters.
          */
         fun fromCoseKey(coseKey: CoseKey): MlKemPrivateKey {
             require(coseKey.keyType == Cose.COSE_KEY_TYPE_AKP.toDataItem()) {
@@ -250,6 +275,11 @@ class MlKemPrivateKey(
 
         /**
          * Decodes a [MlKemPrivateKey] from a JSON Web Key.
+         *
+         * @param jwk the JSON Web Key.
+         * @return the decoded [MlKemPrivateKey].
+         * @throws IllegalArgumentException if [jwk] is invalid or missing required fields such as
+         *   `priv`.
          */
         fun fromJwk(jwk: JsonObject): MlKemPrivateKey {
             val pubKey = MlKemPublicKey.fromJwk(jwk)
@@ -265,6 +295,9 @@ class MlKemPrivateKey(
 
         /**
          * Decodes a [MlKemPrivateKey] from a CBOR data item.
+         *
+         * @param dataItem the CBOR [DataItem] encoding a COSE_Key.
+         * @return the decoded [MlKemPrivateKey].
          */
         fun fromDataItem(dataItem: DataItem): MlKemPrivateKey {
             return fromCoseKey(CoseKey.fromDataItem(dataItem))

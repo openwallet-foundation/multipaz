@@ -34,6 +34,7 @@ internal val LocalSegmentedItemShape = compositionLocalOf<Shape?> { null }
  *
  * @param index the zero-based index of the item in the list.
  * @param count the total number of items in the list.
+ * @return the [RoundedCornerShape] for the item at [index].
  */
 fun segmentedItemShape(
     index: Int,

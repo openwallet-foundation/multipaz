@@ -24,6 +24,7 @@ object UtopiaBoardingPass {
      * Creates the Boarding Pass document type definition using localized strings.
      *
      * @param locale BCP-47 language tag used to resolve localized strings.
+     * @return the [DocumentType] definition for Utopia Boarding Pass.
      */
     fun getDocumentType(locale: String = LocalizedStrings.getCurrentLocale()): DocumentType {
         fun getLocalizedString(key: String) = LocalizedStrings.getString(key, locale)

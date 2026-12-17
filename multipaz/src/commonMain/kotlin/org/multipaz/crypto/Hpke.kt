@@ -997,6 +997,7 @@ object Hpke {
          *
          * @param context domain-specific context.
          * @param length length of the secret to generate.
+         * @return the exported secret bytes of length [length].
          */
         suspend fun exportSecret(
             context: ByteString,
@@ -1331,6 +1332,7 @@ object Hpke {
          *
          * @param context domain-specific context.
          * @param length length of the secret to generate.
+         * @return the exported secret bytes of length [length].
          */
         suspend fun exportSecret(
             context: ByteString,

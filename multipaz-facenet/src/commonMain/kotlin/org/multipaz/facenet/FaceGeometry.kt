@@ -68,6 +68,14 @@ data class SimilarityTransform2D(
  * perturb the detected eye keypoints.
  *
  * Returns `null` if the landmarks are degenerate (collinear or collapsed).
+ *
+ * @param rightEye detected 2D coordinates of the subject's right eye.
+ * @param leftEye detected 2D coordinates of the subject's left eye.
+ * @param noseTip detected 2D coordinates of the subject's nose tip.
+ * @param mouthCenter detected 2D coordinates of the subject's mouth center.
+ * @param targetSize width and height in pixels of the square canonical face template.
+ * @return the computed [SimilarityTransform2D], or `null` if landmarks are degenerate or
+ *   [targetSize] is non-positive.
  */
 fun computeFaceAlignmentTransform(
     rightEye: FacePoint2D,
@@ -136,6 +144,12 @@ fun computeFaceAlignmentTransform(
  * around its center by [scale] (default `2.7` for `MiniFASNetV2`), capped so the expanded box does not
  * exceed the source image dimensions, and shifts the box inward if it extends beyond `[0, imageWidth - 1]`
  * or `[0, imageHeight - 1]`.
+ *
+ * @param boundingBox detected face bounding box in image pixel coordinates.
+ * @param imageWidth source image width in pixels.
+ * @param imageHeight source image height in pixels.
+ * @param scale expansion factor applied around the [boundingBox] center.
+ * @return the expanded and image-clamped [FaceBoundingBox].
  */
 fun computeAntiSpoofCropBox(
     boundingBox: FaceBoundingBox,

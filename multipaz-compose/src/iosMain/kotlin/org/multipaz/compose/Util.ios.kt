@@ -141,7 +141,11 @@ private fun cropRotateScaleImage(
     return CameraImage(resultUIImage).toImageBitmap()
 }
 
-/** Convert ImageBitmap to iOS UIImage. */
+/**
+ * Convert [ImageBitmap] to iOS [UIImage].
+ *
+ * @return the converted [UIImage], or `null` if the underlying `CGImage` could not be created.
+ */
 @OptIn(ExperimentalForeignApi::class)
 fun ImageBitmap.toUIImage(): UIImage? {
     val width = this.width

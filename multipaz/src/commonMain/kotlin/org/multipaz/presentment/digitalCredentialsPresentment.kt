@@ -62,6 +62,9 @@ private const val TAG = "digitalCredentialsPresentment"
  * @throws FaceNotMatchedException if face matching failed or was canceled.
  * @throws PresentmentCanceledException if the user canceled in a consent prompt.
  * @throws PresentmentCannotSatisfyRequestException if it's not possible to satisfy the request.
+ * @throws IllegalStateException if [protocol] is not supported or the request or credential
+ *   state is invalid.
+ * @throws Exception if an unexpected error occurs while processing the request.
  */
 @Throws(
     AuthenticationFailedException::class,
@@ -121,6 +124,9 @@ suspend fun digitalCredentialsPresentment(
  * @throws FaceNotMatchedException if face matching failed or was canceled.
  * @throws PresentmentCanceledException if the user canceled in a consent prompt.
  * @throws PresentmentCannotSatisfyRequestException if it's not possible to satisfy the request.
+ * @throws IllegalStateException if [protocol] is not supported or the request or credential
+ *   state is invalid.
+ * @throws Exception if an unexpected error occurs while processing the request.
  */
 @Throws(
     AuthenticationFailedException::class,

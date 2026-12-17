@@ -121,6 +121,7 @@ data class PresentmentTelemetry(
  * @param error the exception thrown during presentment or connection setup.
  * @param waitingForConnection `true` if the exception occurred while advertising or waiting for a
  *   transport connection before entering presentment.
+ * @return the corresponding [PresentmentOutcome] for [error].
  */
 fun classifyPresentmentException(
     error: Throwable,

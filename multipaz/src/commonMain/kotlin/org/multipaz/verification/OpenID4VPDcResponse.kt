@@ -21,6 +21,7 @@ class OpenID4VPDcResponse(
     /**
      * Parses [vpToken] into a typed [VpToken].
      *
+     * @return the parsed [VpToken].
      * @throws IllegalArgumentException if [vpToken] violates OpenID4VP 1.0 Section 8.1 encoding.
      */
     @Throws(IllegalArgumentException::class)
@@ -29,6 +30,7 @@ class OpenID4VPDcResponse(
     /**
      * Converts this response into a typed [AuthorizationResponse.Success].
      *
+     * @return an [AuthorizationResponse.Success] built from [vpToken] and [state].
      * @throws IllegalArgumentException if [vpToken] or [state] is malformed.
      */
     @Throws(IllegalArgumentException::class)

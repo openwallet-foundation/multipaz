@@ -1262,6 +1262,7 @@ class AndroidKeystoreSecureArea private constructor(
          *
          * @param storage the storage engine to use for storing key metadata.
          * @param partitionId the partitionId to use for [storage].
+         * @return the created [AndroidKeystoreSecureArea] instance.
          */
         suspend fun create(
             storage: Storage,

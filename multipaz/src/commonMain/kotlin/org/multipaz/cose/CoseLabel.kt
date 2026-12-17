@@ -12,6 +12,8 @@ sealed class CoseLabel {
 
     /**
      * The CBOR encoding for a COSE Label.
+     *
+     * @return the encoded CBOR [DataItem] (integer or text string).
      */
     abstract fun toDataItem(): DataItem
 
@@ -21,6 +23,7 @@ sealed class CoseLabel {
          *
          * @param dataItem the CBOR data item.
          * @return the [CoseLabel].
+         * @throws IllegalStateException if [dataItem] is not a [Uint], [Nint], or [Tstr].
          */
         fun fromDataItem(dataItem: DataItem): CoseLabel =
             when (dataItem) {

@@ -65,6 +65,9 @@ interface Branding {
      *
      * The default implementation renders [Document.displayName] and [Document.typeDisplayName]
      * on top of some default card art.
+     *
+     * @param document the [Document] to render fallback card art for.
+     * @return the rendered [ImageBitmap] for the card art.
      */
     suspend fun renderFallbackCardArt(document: Document): ImageBitmap
 

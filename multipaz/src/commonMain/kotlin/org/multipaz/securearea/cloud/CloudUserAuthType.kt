@@ -18,6 +18,9 @@ enum class CloudUserAuthType(val flagValue: Long) {
     companion object {
         /**
          * Helper to encode a set of [CloudUserAuthType] as an integer.
+         *
+         * @param types set of [CloudUserAuthType] flags to encode.
+         * @return bitmask encoding of [types].
          */
         fun encodeSet(types: Set<CloudUserAuthType>): Long {
             var value = 0L
@@ -31,6 +34,9 @@ enum class CloudUserAuthType(val flagValue: Long) {
          * Helper to decode an integer into a set of [CloudUserAuthType].
          *
          * Bits not corresponding to an authentication type are ignored.
+         *
+         * @param types bitmask representing encoded [CloudUserAuthType] flags.
+         * @return set of decoded [CloudUserAuthType] values.
          */
         fun decodeSet(types: Long): Set<CloudUserAuthType> {
             val result = mutableSetOf<CloudUserAuthType>()

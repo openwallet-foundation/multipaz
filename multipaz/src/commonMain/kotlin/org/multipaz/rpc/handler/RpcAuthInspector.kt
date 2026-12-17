@@ -21,6 +21,12 @@ interface RpcAuthInspector {
      * This context is added to the coroutine context for the RPC call. If authorization check
      * fails, an exception (typically [RpcAuthException] or [RpcAuthNonceException])
      * __must__ be thrown.
+     *
+     * @param target the target RPC endpoint name.
+     * @param method the RPC method name being invoked.
+     * @param payload CBOR-serialized RPC call parameters (back-end state and call arguments).
+     * @param authMessage authorization data specific to the authorization scheme.
+     * @return a [CoroutineContext] containing authorization data (typically including [RpcAuthContext]).
      */
     suspend fun authCheck(
         target: String,

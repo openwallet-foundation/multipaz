@@ -82,6 +82,8 @@ class VerificationSession(
      * - [DcIso18013Request] for use with "org-iso-mdoc" protocol, and/or
      * - [DcOpenID4VPRequest] for use with "openid4vp-v1-signed", "openid4vp-v1-multisigned",
      *   or "openid4vp-v1-unsigned" protocols.
+     *
+     * @return a [JsonObject] containing the W3C Digital Credentials API request.
      */
     fun getDcRequest(): JsonObject = buildJsonObject {
         putJsonArray("requests") {
@@ -181,6 +183,10 @@ class VerificationSession(
      * @return self-contained verifiable presentation record
      * @throws OpenID4VPErrorResponseException if the wallet returned an OpenID4VP 1.0 Section 8.5
      *   error response.
+     * @throws InvalidRequestException if the response fails OpenID4VP protocol validation.
+     * @throws IllegalArgumentException if the stored request, encryption key, or response parameters are invalid.
+     * @throws IllegalStateException if this session has no [OpenID4VPUriSchemeRequest] or the response is in
+     *   an invalid state.
      */
     @Throws(
         OpenID4VPErrorResponseException::class,
@@ -254,6 +260,10 @@ class VerificationSession(
      *   requested claim values
      * @throws OpenID4VPErrorResponseException if the wallet returned an OpenID4VP 1.0 Section 8.5
      *   error response.
+     * @throws InvalidRequestException if an OpenID4VP response fails protocol validation.
+     * @throws IllegalArgumentException if the DC response `protocol` or `data` is missing, unknown, or malformed.
+     * @throws IllegalStateException if the session has no matching request for the protocol or the response
+     *   is in an invalid state.
      */
     @Throws(
         OpenID4VPErrorResponseException::class,
@@ -374,6 +384,7 @@ class VerificationSession(
          * [AuthorizationRequest.verifySignatures] before accessing
          * [AuthorizationRequest.requesterIdentities].
          *
+         * @return the parsed [AuthorizationRequest].
          * @throws IllegalArgumentException if [openID4VPRequest] is malformed.
          */
         @Throws(IllegalArgumentException::class)
@@ -610,6 +621,7 @@ class VerificationSession(
          * Deserializes [VerificationSession] from a string produced by
          * [VerificationSession.serializeToString].
          *
+         * @param serialized base64url-encoded CBOR string produced by [VerificationSession.serializeToString].
          * @return deserialized [VerificationSession] object
          */
         fun deserializeFromString(serialized: String): VerificationSession =

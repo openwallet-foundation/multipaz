@@ -86,6 +86,8 @@ data class EcSignature(
          * @param keySizeBits the curve size in bits.
          * @param derEncodedSignature the DER-encoded ASN.1 `SEQUENCE` of `r` and `s`.
          * @return the decoded [EcSignature].
+         * @throws IllegalArgumentException if [derEncodedSignature] is not a valid DER-encoded
+         *   ECDSA signature or its components exceed the size for [keySizeBits].
          */
         fun fromDerEncoded(
             keySizeBits: Int,

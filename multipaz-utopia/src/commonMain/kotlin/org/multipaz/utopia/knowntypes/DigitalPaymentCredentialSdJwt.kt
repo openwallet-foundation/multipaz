@@ -21,6 +21,7 @@ object DigitalPaymentCredentialSdJwt {
      * Creates the Digital Payment Credential SD-JWT document type definition with localized labels.
      *
      * @param locale BCP-47 language tag used to resolve localized strings.
+     * @return the [DocumentType] definition for Digital Payment Credential SD-JWT.
      */
     fun getDocumentType(locale: String = LocalizedStrings.getCurrentLocale()): DocumentType {
         fun getLocalizedString(key: String) = LocalizedStrings.getString(key, locale)

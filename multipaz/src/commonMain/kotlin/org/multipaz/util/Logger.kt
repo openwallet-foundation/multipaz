@@ -86,6 +86,11 @@ object Logger {
 
         /**
          * Print the given log [msg], with the [level], [tag], and an optional [throwable].
+         *
+         * @param level the [Level] of the log message.
+         * @param tag the tag identifying the log source.
+         * @param msg the log message to print.
+         * @param throwable an optional [Throwable] associated with the log message, or `null`.
          */
         fun print(level: Level, tag: String, msg: String, throwable: Throwable?)
     }
@@ -232,24 +237,48 @@ object Logger {
         printLine(level, tag, sb, null)
     }
 
-    /** Logs [data] as hex at DEBUG level. */
+    /**
+     * Logs [data] as hex at DEBUG level.
+     *
+     * @param tag the tag identifying the log source.
+     * @param message descriptive message prefixing the hex output.
+     * @param data the [ByteString] to log as hex.
+     */
     fun dHex(tag: String, message: String, data: ByteString) {
         if (isDebugEnabled) {
             hex(Level.DEBUG, tag, message, data)
         }
     }
 
-    /** Logs [data] as hex at INFO level. */
+    /**
+     * Logs [data] as hex at INFO level.
+     *
+     * @param tag the tag identifying the log source.
+     * @param message descriptive message prefixing the hex output.
+     * @param data the [ByteString] to log as hex.
+     */
     fun iHex(tag: String, message: String, data: ByteString) {
         hex(Level.INFO, tag, message, data)
     }
 
-    /** Logs [data] as hex at WARNING level. */
+    /**
+     * Logs [data] as hex at WARNING level.
+     *
+     * @param tag the tag identifying the log source.
+     * @param message descriptive message prefixing the hex output.
+     * @param data the [ByteString] to log as hex.
+     */
     fun wHex(tag: String, message: String, data: ByteString) {
         hex(Level.WARNING, tag, message, data)
     }
 
-    /** Logs [data] as hex at ERROR level. */
+    /**
+     * Logs [data] as hex at ERROR level.
+     *
+     * @param tag the tag identifying the log source.
+     * @param message descriptive message prefixing the hex output.
+     * @param data the [ByteString] to log as hex.
+     */
     fun eHex(tag: String, message: String, data: ByteString) {
         hex(Level.ERROR, tag, message, data)
     }
@@ -293,24 +322,48 @@ object Logger {
         }
     }
 
-    /** Logs [encodedCbor] as hex and diagnostic notation at DEBUG level. */
+    /**
+     * Logs [encodedCbor] as hex and diagnostic notation at DEBUG level.
+     *
+     * @param tag the tag identifying the log source.
+     * @param message descriptive message prefixing the CBOR output.
+     * @param encodedCbor the CBOR-encoded [ByteString] to log.
+     */
     fun dCbor(tag: String, message: String, encodedCbor: ByteString) {
         if (isDebugEnabled) {
             cbor(Level.DEBUG, tag, message, encodedCbor = encodedCbor)
         }
     }
 
-    /** Logs [encodedCbor] as hex and diagnostic notation at INFO level. */
+    /**
+     * Logs [encodedCbor] as hex and diagnostic notation at INFO level.
+     *
+     * @param tag the tag identifying the log source.
+     * @param message descriptive message prefixing the CBOR output.
+     * @param encodedCbor the CBOR-encoded [ByteString] to log.
+     */
     fun iCbor(tag: String, message: String, encodedCbor: ByteString) {
         cbor(Level.INFO, tag, message, encodedCbor = encodedCbor)
     }
 
-    /** Logs [encodedCbor] as hex and diagnostic notation at WARNING level. */
+    /**
+     * Logs [encodedCbor] as hex and diagnostic notation at WARNING level.
+     *
+     * @param tag the tag identifying the log source.
+     * @param message descriptive message prefixing the CBOR output.
+     * @param encodedCbor the CBOR-encoded [ByteString] to log.
+     */
     fun wCbor(tag: String, message: String, encodedCbor: ByteString) {
         cbor(Level.WARNING, tag, message, encodedCbor = encodedCbor)
     }
 
-    /** Logs [encodedCbor] as hex and diagnostic notation at ERROR level. */
+    /**
+     * Logs [encodedCbor] as hex and diagnostic notation at ERROR level.
+     *
+     * @param tag the tag identifying the log source.
+     * @param message descriptive message prefixing the CBOR output.
+     * @param encodedCbor the CBOR-encoded [ByteString] to log.
+     */
     fun eCbor(tag: String, message: String, encodedCbor: ByteString) {
         cbor(Level.ERROR, tag, message, encodedCbor = encodedCbor)
     }
@@ -391,6 +444,10 @@ object Logger {
 
     /**
      * Prints a debug log message pretty-printing the decoded header and payload of a JWT string.
+     *
+     * @param tag the tag identifying the log source.
+     * @param message descriptive message prefixing the JWT output.
+     * @param jwtString the compact JWT or SD-JWT string to decode and log.
      */
     fun dJwt(tag: String, message: String, jwtString: String) {
         if (isDebugEnabled) {
@@ -400,6 +457,10 @@ object Logger {
 
     /**
      * Prints an info log message pretty-printing the decoded header and payload of a JWT string.
+     *
+     * @param tag the tag identifying the log source.
+     * @param message descriptive message prefixing the JWT output.
+     * @param jwtString the compact JWT or SD-JWT string to decode and log.
      */
     fun iJwt(tag: String, message: String, jwtString: String) {
         jwt(Level.INFO, tag, message, jwtString)
@@ -407,6 +468,10 @@ object Logger {
 
     /**
      * Prints a warning log message pretty-printing the decoded header and payload of a JWT string.
+     *
+     * @param tag the tag identifying the log source.
+     * @param message descriptive message prefixing the JWT output.
+     * @param jwtString the compact JWT or SD-JWT string to decode and log.
      */
     fun wJwt(tag: String, message: String, jwtString: String) {
         jwt(Level.WARNING, tag, message, jwtString)
@@ -414,6 +479,10 @@ object Logger {
 
     /**
      * Prints an error log message pretty-printing the decoded header and payload of a JWT string.
+     *
+     * @param tag the tag identifying the log source.
+     * @param message descriptive message prefixing the JWT output.
+     * @param jwtString the compact JWT or SD-JWT string to decode and log.
      */
     fun eJwt(tag: String, message: String, jwtString: String) {
         jwt(Level.ERROR, tag, message, jwtString)

@@ -74,6 +74,9 @@ class SqlStatementMaker(
      *
      * This is needed for older Android Sqlite APIs that have no way to inject non-string
      * parameters.
+     *
+     * @param nowSeconds current epoch time in seconds used for expiration filtering.
+     * @return SQL `WHERE` condition matching a record ID, optional partition, and optional expiration.
      */
     fun conditionWithExpiration(nowSeconds: Long): String {
         val expirationCheck = if (spec.supportExpiration) {
@@ -96,6 +99,9 @@ class SqlStatementMaker(
      *
      * This is needed for older Android Sqlite APIs that have no way to inject non-string
      * parameters.
+     *
+     * @param timeSeconds cutoff epoch time in seconds; records with expiration less than this are matched.
+     * @return SQL `WHERE` condition matching an expired record ID and optional partition.
      */
     fun purgeExpiredWithIdCondition(timeSeconds: Long): String {
         return "id = ? $partitionCondition AND expiration < $timeSeconds"
@@ -156,6 +162,10 @@ class SqlStatementMaker(
      *
      * This is needed for older Android Sqlite APIs that have no way to inject non-string
      * parameters.
+     *
+     * @param nowSeconds current epoch time in seconds used for expiration filtering.
+     * @return SQL `WHERE` condition matching records with ID greater than a cursor, optional partition,
+     *   and optional expiration.
      */
     fun enumerateConditionWithExpiration(nowSeconds: Long): String {
         val expirationCheck = if (spec.supportExpiration) {

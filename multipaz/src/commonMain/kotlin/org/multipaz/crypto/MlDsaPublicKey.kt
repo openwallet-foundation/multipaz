@@ -97,6 +97,9 @@ data class MlDsaPublicKey(
 
     /**
      * Encodes this public key as a DER-encoded SubjectPublicKeyInfo sequence.
+     *
+     * @return the DER-encoded SubjectPublicKeyInfo bytes.
+     * @throws IllegalArgumentException if [algorithm] is not a supported ML-DSA algorithm.
      */
     fun toSubjectPublicKeyInfo(): ByteString {
         val oid = when (algorithm) {
@@ -127,6 +130,11 @@ data class MlDsaPublicKey(
     companion object {
         /**
          * Decodes a [MlDsaPublicKey] from SubjectPublicKeyInfo bytes.
+         *
+         * @param spkiBytes the DER-encoded SubjectPublicKeyInfo bytes.
+         * @return the decoded [MlDsaPublicKey].
+         * @throws IllegalArgumentException if [spkiBytes] has an unsupported OID or invalid
+         *   encoding.
          */
         fun fromSubjectPublicKeyInfo(spkiBytes: ByteString): MlDsaPublicKey {
             val seq = ASN1.decode(spkiBytes) as ASN1Sequence
@@ -144,6 +152,9 @@ data class MlDsaPublicKey(
 
         /**
          * Decodes a [MlDsaPublicKey] from a PEM encoded string.
+         *
+         * @param pemEncoding the PEM-encoded public key string.
+         * @return the decoded [MlDsaPublicKey].
          */
         @OptIn(ExperimentalEncodingApi::class)
         fun fromPem(pemEncoding: String): MlDsaPublicKey {
@@ -158,6 +169,11 @@ data class MlDsaPublicKey(
 
         /**
          * Decodes a [MlDsaPublicKey] from a COSE Key.
+         *
+         * @param coseKey the COSE Key.
+         * @return the decoded [MlDsaPublicKey].
+         * @throws IllegalArgumentException if [coseKey] is not an AKP key, is missing the public
+         *   key, or has an unrecognized algorithm or key size.
          */
         fun fromCoseKey(coseKey: CoseKey): MlDsaPublicKey {
             require(coseKey.keyType == Cose.COSE_KEY_TYPE_AKP.toDataItem()) {
@@ -181,6 +197,11 @@ data class MlDsaPublicKey(
 
         /**
          * Decodes a [MlDsaPublicKey] from a JSON Web Key.
+         *
+         * @param jwk the JSON Web Key.
+         * @return the decoded [MlDsaPublicKey].
+         * @throws IllegalArgumentException if [jwk] is not an AKP key, is missing `alg` or `pub`,
+         *   or uses an unsupported algorithm.
          */
         fun fromJwk(jwk: JsonObject): MlDsaPublicKey {
             val kty = jwk["kty"]?.jsonPrimitive?.content
@@ -195,6 +216,9 @@ data class MlDsaPublicKey(
 
         /**
          * Decodes a [MlDsaPublicKey] from a CBOR data item.
+         *
+         * @param dataItem the CBOR [DataItem] encoding a COSE_Key.
+         * @return the decoded [MlDsaPublicKey].
          */
         fun fromDataItem(dataItem: DataItem): MlDsaPublicKey {
             return fromCoseKey(CoseKey.fromDataItem(dataItem))

@@ -19,16 +19,32 @@ import org.multipaz.request.TrustedRequesterIdentity
 import org.multipaz.securearea.PassphraseConstraints
 import kotlin.coroutines.cancellation.CancellationException
 
-/** Gets the [PassphrasePromptDialogModel] from this [PromptModel]. */
+/**
+ * Gets the [PassphrasePromptDialogModel] from this [PromptModel].
+ *
+ * @return the registered [PassphrasePromptDialogModel].
+ */
 fun PromptModel.getPassphraseDialogModel() = getDialogModel(PassphrasePromptDialogModel.DialogType)
 
-/** Gets the [ConsentPromptDialogModel] from this [PromptModel]. */
+/**
+ * Gets the [ConsentPromptDialogModel] from this [PromptModel].
+ *
+ * @return the registered [ConsentPromptDialogModel].
+ */
 fun PromptModel.getConsentPromptDialogModel() = getDialogModel(ConsentPromptDialogModel.DialogType)
 
-/** Gets the [FaceMatcherPromptDialogModel] from this [PromptModel]. */
+/**
+ * Gets the [FaceMatcherPromptDialogModel] from this [PromptModel].
+ *
+ * @return the registered [FaceMatcherPromptDialogModel].
+ */
 fun PromptModel.getFaceMatcherDialogModel() = getDialogModel(FaceMatcherPromptDialogModel.DialogType)
 
-/** Gets the [FaceMatcherLivenessPromptDialogModel] from this [PromptModel]. */
+/**
+ * Gets the [FaceMatcherLivenessPromptDialogModel] from this [PromptModel].
+ *
+ * @return the registered [FaceMatcherLivenessPromptDialogModel].
+ */
 fun PromptModel.getFaceMatcherLivenessDialogModel() = getDialogModel(FaceMatcherLivenessPromptDialogModel.DialogType)
 
 /**
@@ -96,6 +112,7 @@ suspend fun PromptModel.requestPassphrase(
  *   the consent prompt.
  * @return a [PresentmentSelection] object conveying which credentials the user selected, if multiple
  *   options are available.
+ * @throws IllegalStateException if [PromptModel] does not have [ConsentPromptDialogModel] registered.
  * @throws PromptDismissedException if the user dismissed the prompt.
  * @throws PromptModelNotAvailableException if `coroutineContext` does not have [PromptModel].
  * @throws PromptUiNotAvailableException if the UI layer hasn't bound any UI for [PromptModel].
@@ -153,6 +170,7 @@ suspend fun PromptModel.requestConsent(
  * @param reason the [Reason] describing why face matching is being requested. Defaults to [FaceMatchingReason].
  * @param requireConfirmation set to `true` to require explicit user confirmation after matching succeeds.
  * @return `true` if face match succeeded, `false` if dismissed, failed, or cancelled.
+ * @throws IllegalStateException if [PromptModel] does not have [FaceMatcherPromptDialogModel] registered.
  * @throws PromptModelNotAvailableException if `coroutineContext` does not have [PromptModel].
  * @throws PromptUiNotAvailableException if the UI layer hasn't bound any UI for [PromptModel].
  */
@@ -196,6 +214,7 @@ suspend fun PromptModel.showFaceMatcherPrompt(
  * @return a map of captured portrait image bytes keyed by [FacePose] if liveness verification succeeded,
  *   or `null` if dismissed, failed, or cancelled.
  * @throws IllegalArgumentException if [poses] is empty.
+ * @throws IllegalStateException if [PromptModel] does not have [FaceMatcherLivenessPromptDialogModel] registered.
  * @throws UnsupportedOperationException if [matcher] does not support liveness detection.
  * @throws PromptModelNotAvailableException if `coroutineContext` does not have [PromptModel].
  * @throws PromptUiNotAvailableException if the UI layer hasn't bound any UI for [PromptModel].

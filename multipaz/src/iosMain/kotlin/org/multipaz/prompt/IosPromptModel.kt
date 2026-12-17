@@ -33,6 +33,12 @@ class IosPromptModel private constructor(builder: Builder): PromptModel(builder)
          * Converts [Reason] to human-readable form.
          *
          * This is default implementation of [ConvertToHumanReadableFn].
+         *
+         * @param unlockReason the [Reason] describing why authentication or unlocking is requested.
+         * @param passphraseConstraints optional [PassphraseConstraints] used to tailor the prompt for
+         *   PIN or passphrase entry, or `null` when passphrase entry is not used.
+         * @return the resulting [Reason.HumanReadable] prompt text (returning [unlockReason] directly
+         *   if it is already a [Reason.HumanReadable]).
          */
         suspend fun defaultConvertToHumanReadable(
             unlockReason: Reason,

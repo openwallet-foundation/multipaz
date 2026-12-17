@@ -31,6 +31,11 @@ data class RingSegment(
 
         /**
          * Linearly interpolates between two 32-bit ARGB colors [c1] and [c2] by [t] in [0, 1].
+         *
+         * @param c1 starting 32-bit ARGB color.
+         * @param c2 ending 32-bit ARGB color.
+         * @param t interpolation factor in `[0.0, 1.0]`.
+         * @return interpolated 32-bit ARGB color integer.
          */
         fun lerpColor(c1: Int, c2: Int, t: Float): Int {
             val a1 = (c1 ushr 24) and 0xFF

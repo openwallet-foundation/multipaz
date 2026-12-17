@@ -12,6 +12,15 @@ import kotlinx.io.bytestring.ByteString
  * The height of this composable is determined by the amount of the content that it displays.
  *
  * Use `appinfo` attribute to inject application data, e.g. `_placeholder_{appinfo=version}`.
+ *
+ * @param content the Markdown snippet content to render.
+ * @param modifier a [Modifier] for layout and styling.
+ * @param color the text color applied to the document body.
+ * @param primaryColor the text color applied to heading elements (`h1` through `h6`).
+ * @param linkColor the text color applied to hyperlinks (`a`).
+ * @param backgroundColor the background color applied to the document body.
+ * @param assets optional map of asset names to binary data available when rendering the content.
+ * @param appInfo optional map of keys to values injected into elements with an `appinfo` attribute.
  */
 @Composable
 fun MarkdownText(

@@ -46,6 +46,7 @@ class SecureEnclaveCreateKeySettings private constructor(
          *
          * @param required True if user authentication is required, false otherwise.
          * @param userAuthenticationTypes a combination of [SecureEnclaveUserAuthType] flags.
+         * @return the builder.
          */
         fun setUserAuthenticationRequired(
             required: Boolean,

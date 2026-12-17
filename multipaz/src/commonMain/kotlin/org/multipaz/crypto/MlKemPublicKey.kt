@@ -97,6 +97,9 @@ data class MlKemPublicKey(
 
     /**
      * Encodes this public key as a DER-encoded SubjectPublicKeyInfo sequence.
+     *
+     * @return the DER-encoded SubjectPublicKeyInfo bytes.
+     * @throws IllegalArgumentException if [algorithm] is not a supported ML-KEM algorithm.
      */
     fun toSubjectPublicKeyInfo(): ByteString {
         val oid = when (algorithm) {
@@ -127,6 +130,11 @@ data class MlKemPublicKey(
     companion object {
         /**
          * Decodes a [MlKemPublicKey] from SubjectPublicKeyInfo bytes.
+         *
+         * @param spkiBytes the DER-encoded SubjectPublicKeyInfo bytes.
+         * @return the decoded [MlKemPublicKey].
+         * @throws IllegalArgumentException if [spkiBytes] has an unsupported OID or invalid
+         *   encoding.
          */
         fun fromSubjectPublicKeyInfo(spkiBytes: ByteString): MlKemPublicKey {
             val seq = ASN1.decode(spkiBytes) as ASN1Sequence
@@ -144,6 +152,9 @@ data class MlKemPublicKey(
 
         /**
          * Decodes a [MlKemPublicKey] from a PEM encoded string.
+         *
+         * @param pemEncoding the PEM-encoded public key string.
+         * @return the decoded [MlKemPublicKey].
          */
         @OptIn(ExperimentalEncodingApi::class)
         fun fromPem(pemEncoding: String): MlKemPublicKey {
@@ -158,6 +169,11 @@ data class MlKemPublicKey(
 
         /**
          * Decodes a [MlKemPublicKey] from a COSE Key.
+         *
+         * @param coseKey the COSE Key.
+         * @return the decoded [MlKemPublicKey].
+         * @throws IllegalArgumentException if [coseKey] is not an AKP key, is missing the public
+         *   key, or has an unrecognized algorithm or key size.
          */
         fun fromCoseKey(coseKey: CoseKey): MlKemPublicKey {
             require(coseKey.keyType == Cose.COSE_KEY_TYPE_AKP.toDataItem()) {
@@ -184,6 +200,11 @@ data class MlKemPublicKey(
          *
          * Accepts `AKP` JWKs carrying either a raw ML-KEM `alg` (e.g. `"ML-KEM-768"`) or a pure
          * post-quantum JOSE-HPKE `alg` (`"HPKE-12"`, `"HPKE-12-KE"`, `"HPKE-13"`, `"HPKE-13-KE"`).
+         *
+         * @param jwk the JSON Web Key.
+         * @return the decoded [MlKemPublicKey].
+         * @throws IllegalArgumentException if [jwk] is not an AKP key, is missing `alg` or `pub`,
+         *   or does not specify an ML-KEM or ML-KEM HPKE algorithm.
          */
         fun fromJwk(jwk: JsonObject): MlKemPublicKey {
             val kty = jwk["kty"]?.jsonPrimitive?.content
@@ -204,6 +225,9 @@ data class MlKemPublicKey(
 
         /**
          * Decodes a [MlKemPublicKey] from a CBOR data item.
+         *
+         * @param dataItem the CBOR [DataItem] encoding a COSE_Key.
+         * @return the decoded [MlKemPublicKey].
          */
         fun fromDataItem(dataItem: DataItem): MlKemPublicKey {
             return fromCoseKey(CoseKey.fromDataItem(dataItem))

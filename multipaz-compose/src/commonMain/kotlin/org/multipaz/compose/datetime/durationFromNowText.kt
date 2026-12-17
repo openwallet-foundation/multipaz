@@ -50,6 +50,7 @@ internal var clockForTesting: Clock? = null
  *
  * @param instant time instant in the past or future.
  * @param now time now, only exposed for testing.
+ * @return a localized human-readable string describing the duration from [now] to [instant].
  */
 @Composable
 fun durationFromNowText(

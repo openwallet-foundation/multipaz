@@ -34,7 +34,7 @@ sealed class PrivateKey : AutoCloseable {
     /**
      * Cryptographic alias for [close].
      */
-    fun destroy() = close()
+    fun destroy(): Unit = close()
 
     /**
      * Throws [IllegalStateException] if this key has already been destroyed.
@@ -47,6 +47,7 @@ sealed class PrivateKey : AutoCloseable {
      * Creates a [CoseKey] object for the key.
      *
      * @param additionalLabels additional labels to include.
+     * @return the [CoseKey] representation of this private key.
      */
     abstract fun toCoseKey(additionalLabels: Map<CoseLabel, DataItem> = emptyMap()): CoseKey
 
@@ -96,6 +97,8 @@ sealed class PrivateKey : AutoCloseable {
          * @param pemEncoding the PEM encoded string.
          * @param publicKey the corresponding public key or null.
          * @return a new [PrivateKey]
+         * @throws IllegalArgumentException if the PEM is malformed, uses an unsupported version or
+         *   algorithm OID, or [publicKey] is missing or incompatible with the key type.
          */
         @OptIn(ExperimentalEncodingApi::class)
         fun fromPem(pemEncoding: String, publicKey: PublicKey? = null): PrivateKey {
@@ -185,6 +188,8 @@ sealed class PrivateKey : AutoCloseable {
          *
          * @param coseKey the COSE Key.
          * @return the private key.
+         * @throws IllegalArgumentException if [coseKey] has an unknown key type or its key
+         *   parameters cannot be parsed.
          */
         fun fromCoseKey(coseKey: CoseKey): PrivateKey =
             when (coseKey.keyType) {
@@ -232,6 +237,8 @@ sealed class PrivateKey : AutoCloseable {
          *
          * @param jwk the JSON Web Key.
          * @return the private key.
+         * @throws IllegalArgumentException if [jwk] has an unsupported key type, unsupported AKP
+         *   algorithm, or missing/invalid parameters.
          */
         fun fromJwk(jwk: JsonObject): PrivateKey {
             return when (val kty = jwk["kty"]?.jsonPrimitive?.content) {

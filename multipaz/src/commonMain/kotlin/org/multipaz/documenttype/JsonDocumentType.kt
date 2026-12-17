@@ -71,9 +71,11 @@ class JsonDocumentType private constructor(
          * @param identifier the identifier of this claim.
          * @param displayName a name suitable for display of the claim.
          * @param description a description of the claim.
+         * @param sensitivity the sensitivity of the claim.
          * @param icon the icon, if available.
          * @param sampleValue a sample value for the attribute, if available.
          * @param group logical group of attributes that can be collapsed into a single pseudo-claim in the consent prompt.
+         * @return the builder.
          */
         fun addClaim(
             type: DocumentAttributeType,
@@ -133,6 +135,8 @@ class JsonDocumentType private constructor(
 
         /**
          * Build the [JsonDocumentType].
+         *
+         * @return the built [JsonDocumentType].
          */
         fun build() = JsonDocumentType(vct, claims.mapValues { (_, v) -> v.first }, keyBound, otherVcts)
     }

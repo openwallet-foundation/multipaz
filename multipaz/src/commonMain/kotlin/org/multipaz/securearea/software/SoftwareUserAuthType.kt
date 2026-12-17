@@ -21,6 +21,9 @@ enum class SoftwareUserAuthType(
     companion object {
         /**
          * Helper to encode a set of [SoftwareUserAuthType] as an integer.
+         *
+         * @param types set of [SoftwareUserAuthType] flags to encode.
+         * @return bitmask encoding of [types].
          */
         fun encodeSet(types: Set<SoftwareUserAuthType>): Long {
             var value = 0L
@@ -34,6 +37,9 @@ enum class SoftwareUserAuthType(
          * Helper to decode an integer into a set of [SoftwareUserAuthType].
          *
          * Bits not corresponding to an authentication type are ignored.
+         *
+         * @param types bitmask representing encoded [SoftwareUserAuthType] flags.
+         * @return set of decoded [SoftwareUserAuthType] values.
          */
         fun decodeSet(types: Long): Set<SoftwareUserAuthType> {
             val result = mutableSetOf<SoftwareUserAuthType>()

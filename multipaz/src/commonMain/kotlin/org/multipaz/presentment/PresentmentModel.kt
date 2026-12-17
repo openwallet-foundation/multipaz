@@ -69,6 +69,8 @@ class PresentmentModel {
 
     /**
      * Updates the NFC connection state.
+     *
+     * @param connected `true` if NFC is currently connected, `false` otherwise.
      */
     fun setNfcConnected(connected: Boolean) {
         mutableIsNfcConnected.value = connected
@@ -82,6 +84,8 @@ class PresentmentModel {
 
     /**
      * Updates whether the active connection is NFC-only.
+     *
+     * @param isNfcOnly `true` if the active connection is NFC-only, `false` otherwise.
      */
     fun setNfcOnly(isNfcOnly: Boolean) {
         mutableIsNfcOnly.value = isNfcOnly

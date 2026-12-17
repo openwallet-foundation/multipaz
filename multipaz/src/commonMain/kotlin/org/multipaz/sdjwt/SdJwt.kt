@@ -992,6 +992,7 @@ class SdJwt private constructor(
      * @param kbJwtAlgorithmHeader optional explicit JOSE `alg` header override for the Key Binding
      *   JWT, or `null` to use the signing key's default JOSE algorithm.
      * @param additionalClaimBuilderAction builder block to add extra claims into SD-JWT+KB body.
+     * @return an [SdJwtKb] containing this SD-JWT and the generated Key-Binding JWT.
      * @throws IllegalArgumentException if [signingKey] does not match `cnf` or if
      *   [kbJwtAlgorithmHeader] is incompatible with [signingKey].
      */
@@ -1388,6 +1389,7 @@ class SdJwt private constructor(
          * @param saltSizeNumBits number of bits to use for each salt.
          * @param creationTime the time the SD-JWT was created, pass [Instant.DISTANT_PAST] to not set `iat` claim.
          * @param expiresIn the duration in which the SD-JWT expire or `null`.
+         * @return the created [SdJwt].
          * @throws IllegalArgumentException if [claims] attempts to selectively disclose a reserved
          *   claim (`iss`, `exp`, `nbf`, `cnf`, `aud`, `vct`, `vct#integrity`, `status`) or
          *   includes structural SD-JWT keys (`_sd_alg`, `...`).
@@ -1429,6 +1431,7 @@ class SdJwt private constructor(
          * @param saltSizeNumBits number of bits to use for each salt.
          * @param creationTime the time the SD-JWT was created, pass [Instant.DISTANT_PAST] to not set `iat` claim.
          * @param expiresIn the duration in which the SD-JWT expire or `null`.
+         * @return the created [SdJwt].
          * @throws IllegalArgumentException if [claims] attempts to selectively disclose a reserved
          *   claim (`iss`, `exp`, `nbf`, `cnf`, `aud`, `vct`, `vct#integrity`, `status`) or
          *   includes structural SD-JWT keys (`_sd_alg`, `...`).
@@ -1633,6 +1636,7 @@ class SdJwt private constructor(
          * @param creationTime the time the SD-JWT was created, pass [Instant.DISTANT_PAST] to not set `iat` claim.
          * @param expiresIn the duration in which the SD-JWT expire or `null`.
          * @param type the type of the SD-JWT in the JWS `typ` header parameter, defaults to `"dc+sd-jwt"`.
+         * @return the created [SdJwt].
          * @throws IllegalArgumentException if [claims] contains a reserved claim (`iss`, `exp`, `nbf`,
          *   `cnf`, `aud`, `vct`, `vct#integrity`, `status`) or structural SD-JWT key (`_sd`, `_sd_alg`, `...`).
          */
@@ -1679,6 +1683,7 @@ class SdJwt private constructor(
          * @param creationTime the time the SD-JWT was created, pass [Instant.DISTANT_PAST] to not set `iat` claim.
          * @param expiresIn the duration in which the SD-JWT expire or `null`.
          * @param type the type of the SD-JWT in the JWS `typ` header parameter, defaults to `"dc+sd-jwt"`.
+         * @return the created [SdJwt].
          * @throws IllegalArgumentException if [claims] contains a reserved claim (`iss`, `exp`, `nbf`,
          *   `cnf`, `aud`, `vct`, `vct#integrity`, `status`) or structural SD-JWT key (`_sd`, `_sd_alg`, `...`).
          */

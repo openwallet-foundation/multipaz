@@ -26,17 +26,25 @@ import org.multipaz.securearea.KeyAttestation
 interface OpenID4VCIBackend {
     /**
      * Value for `client_id` that this back-end will use.
+     *
+     * @return the `client_id` string.
      */
     @RpcMethod
     suspend fun getClientId(): String
     /**
      * Creates fresh OAuth JWT client assertion based on the server-side key.
+     *
+     * @param authorizationServerIdentifier identifier of the authorization server.
+     * @return the signed JWT client assertion.
      */
     @RpcMethod
     suspend fun createJwtClientAssertion(authorizationServerIdentifier: String): String
 
     /**
      * Creates OAuth JWT wallet attestation based on the mobile-platform-specific [KeyAttestation].
+     *
+     * @param keyAttestation the mobile-platform-specific [KeyAttestation].
+     * @return the signed JWT wallet attestation.
      */
     @RpcMethod
     suspend fun createJwtWalletAttestation(keyAttestation: KeyAttestation): String
@@ -44,6 +52,12 @@ interface OpenID4VCIBackend {
     /**
      * Creates OAuth JWT key attestation based on the given list of mobile-platform-specific
      * [KeyAttestation]s and key ids.
+     *
+     * @param credentialKeyAttestations list of [CredentialKeyAttestation]s for the credential keys.
+     * @param challenge challenge string provided by the provisioning server.
+     * @param userAuthentication optional list of user authentication requirement identifiers, or `null`.
+     * @param keyStorage optional list of key storage requirement identifiers, or `null`.
+     * @return the signed JWT key attestation.
      */
     @RpcMethod
     suspend fun createJwtKeyAttestation(

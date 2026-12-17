@@ -33,6 +33,7 @@ data class RevocationInfo(
  *
  * @param trustManager trust manager that is searched for an issuer's root certificate
  * @return [RevocationInfo] for this credential
+ * @throws IllegalArgumentException if an [MdocCredential] is missing the `x5chain` header in `issuerAuth`.
  */
 suspend fun Credential.getRevocationInfo(trustManager: TrustManagerInterface): RevocationInfo? {
     return when (this) {

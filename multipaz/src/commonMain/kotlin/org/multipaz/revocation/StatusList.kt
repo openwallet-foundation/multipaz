@@ -128,6 +128,8 @@ class StatusList(
          *     be given without duplication and in increasing order
          * @param status status code for the credential with the given index, calls for status
          *     codes equal to zero may be omitted
+         * @throws IllegalArgumentException if [status] is out of range for [bitsPerItem] or [index] is not
+         *     strictly increasing.
          */
         fun addStatus(index: Int, status: Int) {
             require(status in 0..maxStatus) { "Invalid status: $status" }
@@ -147,6 +149,8 @@ class StatusList(
 
         /**
          * Builds a new [StatusList] object for the data provided.
+         *
+         * @return the constructed [StatusList].
          */
         fun build(): StatusList {
             if (lastIndex < minSize - 1) {
@@ -197,6 +201,7 @@ class StatusList(
          * @param cwt status list CWT representation
          * @param trustedRootCert root certificate to check CWT signature
          * @param checks additional checks for JWT validation
+         * @param atTime time instant to check for expiration
          * @param maxValidity maximum CWT validity duration to accept
          * @return parsed [StatusList]
          * @throws IllegalArgumentException when [cwt] cannot be parsed as CWT status list

@@ -30,6 +30,9 @@ enum class SecureEnclaveUserAuthType(val flagValue: Long) {
     companion object {
         /**
          * Helper to encode a set of [UserAuthenticationType] as an integer.
+         *
+         * @param types the set of [SecureEnclaveUserAuthType] flags to encode.
+         * @return the bitmask encoding the given [types].
          */
         fun encodeSet(types: Set<SecureEnclaveUserAuthType>): Long {
             var value = 0L
@@ -41,6 +44,9 @@ enum class SecureEnclaveUserAuthType(val flagValue: Long) {
 
         /**
          * Helper to decode an integer into a set of [UserAuthenticationType].
+         *
+         * @param types the bitmask representing encoded [SecureEnclaveUserAuthType] flags.
+         * @return the set of [SecureEnclaveUserAuthType] values present in [types].
          */
         fun decodeSet(types: Long): Set<SecureEnclaveUserAuthType> {
             val result = mutableSetOf<SecureEnclaveUserAuthType>()

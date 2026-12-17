@@ -42,6 +42,9 @@ expect fun decodeJpeg2000(encodedData: ByteString): DecodedJpeg2000Image?
 /**
  * Returns `true` if [data] starts with a JPEG 2000 JP2 box signature
  * (`00 00 00 0C 6A 50 20 20 0D 0A 87 0A`) or a raw J2K codestream SOC+SIZ marker (`FF 4F FF 51`).
+ *
+ * @param data encoded image bytes to inspect.
+ * @return `true` if [data] has a recognized JPEG 2000 header signature, `false` otherwise.
  */
 fun isJpeg2000(data: ByteString): Boolean {
     if (data.size >= 12 &&

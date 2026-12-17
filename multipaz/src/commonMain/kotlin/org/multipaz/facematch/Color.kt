@@ -29,6 +29,8 @@ data class Color(
 
     /**
      * Converts this color to a packed 32-bit ARGB integer (`0xAARRGGBB`).
+     *
+     * @return the packed 32-bit ARGB integer representation (`0xAARRGGBB`).
      */
     fun toArgb(): Int {
         val a = (alpha * 255.0f + 0.5f).toInt().coerceIn(0, 255)
@@ -40,6 +42,8 @@ data class Color(
 
     /**
      * Relative luminance in `[0.0f, 1.0f]` for determining contrasting foreground text color.
+     *
+     * @return the relative luminance value in `[0.0f, 1.0f]`.
      */
     fun luminance(): Float = 0.2126f * red + 0.7152f * green + 0.0722f * blue
 
@@ -70,6 +74,9 @@ data class Color(
 
         /**
          * Creates a [Color] from a packed 32-bit ARGB integer (`0xAARRGGBB`).
+         *
+         * @param argb packed 32-bit ARGB integer (`0xAARRGGBB`).
+         * @return the corresponding [Color].
          */
         fun fromArgb(argb: Int): Color {
             val a = ((argb ushr 24) and 0xFF) / 255.0f

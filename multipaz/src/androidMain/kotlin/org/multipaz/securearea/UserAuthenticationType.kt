@@ -20,6 +20,9 @@ enum class UserAuthenticationType(val flagValue: Long) {
     companion object {
         /**
          * Helper to encode a set of [UserAuthenticationType] as an integer.
+         *
+         * @param types the set of [UserAuthenticationType] flags to encode.
+         * @return the bitmask encoding the given [types].
          */
         fun encodeSet(types: Set<UserAuthenticationType>): Long {
             var value = 0L
@@ -31,6 +34,9 @@ enum class UserAuthenticationType(val flagValue: Long) {
 
         /**
          * Helper to decode an integer into a set of [UserAuthenticationType].
+         *
+         * @param types the bitmask representing encoded [UserAuthenticationType] flags.
+         * @return the set of [UserAuthenticationType] values present in [types].
          */
         fun decodeSet(types: Long): Set<UserAuthenticationType> {
             val result = mutableSetOf<UserAuthenticationType>()

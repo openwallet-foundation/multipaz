@@ -102,6 +102,8 @@ sealed interface ZkSystemParamValue {
          *
          * @param value the [DataItem] to decode.
          * @return a [ZkSystemParamValue].
+         * @throws IllegalArgumentException if [value] is an unsupported CBOR data item, an
+         *   unexpected `Simple` value, or an empty array or map.
          */
         fun fromDataItem(value: DataItem): ZkSystemParamValue {
             return when (value) {
@@ -132,6 +134,8 @@ sealed interface ZkSystemParamValue {
          *
          * @param value the [JsonElement] to decode.
          * @return a [ZkSystemParamValue].
+         * @throws IllegalArgumentException if [value] is an unexpected JSON primitive or an empty
+         *   array or map.
          */
         fun fromJson(value: JsonElement): ZkSystemParamValue {
             return when (value) {

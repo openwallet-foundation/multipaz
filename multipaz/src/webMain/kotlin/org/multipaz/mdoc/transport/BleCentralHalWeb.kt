@@ -124,6 +124,8 @@ internal val webGattDeferredCloseCoordinator = DeferredCloseCoordinator(
 
 /**
  * Returns `true` if the current browser exposes the Web Bluetooth API (`navigator.bluetooth`).
+ *
+ * @return `true` if `navigator.bluetooth` is available, `false` otherwise.
  */
 fun isWebBluetoothAvailable(): Boolean = jsGetNavigatorBluetooth() != null
 

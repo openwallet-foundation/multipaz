@@ -58,6 +58,8 @@ import org.multipaz.documenttype.Icon
 
 /**
  * Extension function to get an [ImageVector] for an icon.
+ *
+ * @return the corresponding filled/default Material [ImageVector] for this [Icon].
  */
 fun Icon.getDefaultImageVector(): ImageVector {
     return when (this) {
@@ -96,6 +98,8 @@ fun Icon.getDefaultImageVector(): ImageVector {
 
 /**
  * Extension function to get an [ImageVector] for an icon.
+ *
+ * @return the [ImageVector] for this [Icon], using outlined variants where available.
  */
 fun Icon.getOutlinedImageVector(): ImageVector {
     return when (this) {

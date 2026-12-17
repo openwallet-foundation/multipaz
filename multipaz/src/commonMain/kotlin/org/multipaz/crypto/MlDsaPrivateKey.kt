@@ -120,6 +120,10 @@ class MlDsaPrivateKey(
      *
      * When stored as a 32-byte FIPS 204 seed, the inner `privateKey` field uses the RFC 9881
      * `seed [0] IMPLICIT OCTET STRING` encoding.
+     *
+     * @return the DER-encoded PKCS#8 private key bytes.
+     * @throws IllegalArgumentException if [algorithm] is not a supported ML-DSA algorithm.
+     * @throws IllegalStateException if this key has already been destroyed.
      */
     fun toPkcs8(): ByteArray {
         checkNotDestroyed()
@@ -172,6 +176,8 @@ class MlDsaPrivateKey(
 
     /**
      * Encodes this private key as a DER-encoded PKCS#8 OneAsymmetricKey (PrivateKeyInfo) sequence.
+     *
+     * @return the DER-encoded PKCS#8 PrivateKeyInfo bytes.
      */
     fun toPrivateKeyInfo(): ByteArray = toPkcs8()
 
@@ -205,7 +211,11 @@ class MlDsaPrivateKey(
          * Decodes a [MlDsaPrivateKey] from PKCS#8 bytes.
          *
          * @param pkcs8Bytes the PKCS#8 encoded bytes.
-         * @param publicKey the public key if known, or null if to be reconstructed.
+         * @param publicKey the corresponding public key (must be non-null; `null` throws
+         *   [IllegalArgumentException]).
+         * @return the decoded [MlDsaPrivateKey].
+         * @throws IllegalArgumentException if [pkcs8Bytes] is invalid, uses an unsupported OID,
+         *   or [publicKey] is null.
          */
         fun fromPkcs8(pkcs8Bytes: ByteArray, publicKey: MlDsaPublicKey? = null): MlDsaPrivateKey {
             val seq = SensitiveDer.decodeSequence(pkcs8Bytes)
@@ -278,12 +288,22 @@ class MlDsaPrivateKey(
 
         /**
          * Decodes a [MlDsaPrivateKey] from DER-encoded PrivateKeyInfo bytes.
+         *
+         * @param pkcs8Bytes the DER-encoded PrivateKeyInfo bytes.
+         * @param publicKey the corresponding public key (must be non-null; `null` throws
+         *   [IllegalArgumentException]).
+         * @return the decoded [MlDsaPrivateKey].
          */
         fun fromPrivateKeyInfo(pkcs8Bytes: ByteArray, publicKey: MlDsaPublicKey? = null): MlDsaPrivateKey =
             fromPkcs8(pkcs8Bytes, publicKey)
 
         /**
          * Decodes a [MlDsaPrivateKey] from a PEM encoded string.
+         *
+         * @param pemEncoding the PEM-encoded private key string.
+         * @param publicKey the corresponding public key (must be non-null; `null` throws
+         *   [IllegalArgumentException]).
+         * @return the decoded [MlDsaPrivateKey].
          */
         @OptIn(ExperimentalEncodingApi::class)
         fun fromPem(pemEncoding: String, publicKey: MlDsaPublicKey? = null): MlDsaPrivateKey {
@@ -302,6 +322,11 @@ class MlDsaPrivateKey(
 
         /**
          * Decodes a [MlDsaPrivateKey] from a COSE Key.
+         *
+         * @param coseKey the COSE Key.
+         * @return the decoded [MlDsaPrivateKey].
+         * @throws IllegalArgumentException if [coseKey] is not an AKP key, is missing the private
+         *   or public key, or has invalid parameters.
          */
         fun fromCoseKey(coseKey: CoseKey): MlDsaPrivateKey {
             require(coseKey.keyType == Cose.COSE_KEY_TYPE_AKP.toDataItem()) {
@@ -315,6 +340,11 @@ class MlDsaPrivateKey(
 
         /**
          * Decodes a [MlDsaPrivateKey] from a JSON Web Key.
+         *
+         * @param jwk the JSON Web Key.
+         * @return the decoded [MlDsaPrivateKey].
+         * @throws IllegalArgumentException if [jwk] is invalid or missing required fields such as
+         *   `priv`.
          */
         fun fromJwk(jwk: JsonObject): MlDsaPrivateKey {
             val pubKey = MlDsaPublicKey.fromJwk(jwk)
@@ -330,6 +360,9 @@ class MlDsaPrivateKey(
 
         /**
          * Decodes a [MlDsaPrivateKey] from a CBOR data item.
+         *
+         * @param dataItem the CBOR [DataItem] encoding a COSE_Key.
+         * @return the decoded [MlDsaPrivateKey].
          */
         fun fromDataItem(dataItem: DataItem): MlDsaPrivateKey {
             return fromCoseKey(CoseKey.fromDataItem(dataItem))

@@ -71,10 +71,19 @@ data class VpToken private constructor(
     val credentialQueryIds: Set<String>
         get() = presentations.keys
 
-    /** Returns the list of encoded presentations for [credentialQueryId], or `null` if absent. */
+    /**
+     * Returns the list of encoded presentations for [credentialQueryId], or `null` if absent.
+     *
+     * @param credentialQueryId the DCQL credential query identifier.
+     * @return the list of encoded presentations for [credentialQueryId], or `null` if absent.
+     */
     operator fun get(credentialQueryId: String): List<String>? = presentations[credentialQueryId]
 
-    /** Returns `true` if [presentations] contains no credential query entries. */
+    /**
+     * Returns `true` if [presentations] contains no credential query entries.
+     *
+     * @return `true` if [presentations] is empty, `false` otherwise.
+     */
     fun isEmpty(): Boolean = presentations.isEmpty()
 
     /**
@@ -99,6 +108,8 @@ data class VpToken private constructor(
 
     /**
      * Serializes this [VpToken] to its OpenID4VP Section 8.1 JSON object representation.
+     *
+     * @return the OpenID4VP Section 8.1 `vp_token` [JsonObject].
      */
     fun toJson(): JsonObject = buildJsonObject {
         for ((credId, entries) in presentations) {
@@ -112,6 +123,8 @@ data class VpToken private constructor(
 
     /**
      * Serializes this [VpToken] to a JSON string.
+     *
+     * @return this [VpToken] serialized as a JSON string.
      */
     fun toJsonString(): String = Json.encodeToString(JsonObject.serializer(), toJson())
 
@@ -372,6 +385,10 @@ data class VpToken private constructor(
 
         /**
          * Adds a raw encoded presentation string under [credentialQueryId].
+         *
+         * @param credentialQueryId the non-empty DCQL credential query identifier.
+         * @param presentation the non-empty encoded presentation string.
+         * @return this [Builder].
          */
         fun addPresentation(credentialQueryId: String, presentation: String) = apply {
             require(credentialQueryId.isNotEmpty()) { "credentialQueryId must not be empty" }
@@ -381,6 +398,10 @@ data class VpToken private constructor(
 
         /**
          * Encodes [deviceResponse] to CBOR + base64url and adds it under [credentialQueryId].
+         *
+         * @param credentialQueryId the non-empty DCQL credential query identifier.
+         * @param deviceResponse the [DeviceResponse] to encode and add.
+         * @return this [Builder].
          */
         fun addDeviceResponse(credentialQueryId: String, deviceResponse: DeviceResponse) = apply {
             val encoded = Cbor.encode(deviceResponse.toDataItem()).toBase64Url()
@@ -389,6 +410,10 @@ data class VpToken private constructor(
 
         /**
          * Adds a keyless [SdJwt] compact serialization under [credentialQueryId].
+         *
+         * @param credentialQueryId the non-empty DCQL credential query identifier.
+         * @param sdJwt the keyless [SdJwt] to add.
+         * @return this [Builder].
          */
         fun addSdJwt(credentialQueryId: String, sdJwt: SdJwt) = apply {
             addPresentation(credentialQueryId, sdJwt.compactSerialization)
@@ -396,6 +421,10 @@ data class VpToken private constructor(
 
         /**
          * Adds a key-bound [SdJwtKb] compact serialization under [credentialQueryId].
+         *
+         * @param credentialQueryId the non-empty DCQL credential query identifier.
+         * @param sdJwtKb the key-bound [SdJwtKb] to add.
+         * @return this [Builder].
          */
         fun addSdJwtKb(credentialQueryId: String, sdJwtKb: SdJwtKb) = apply {
             addPresentation(credentialQueryId, sdJwtKb.compactSerialization)
@@ -403,6 +432,8 @@ data class VpToken private constructor(
 
         /**
          * Builds the immutable [VpToken].
+         *
+         * @return the constructed [VpToken].
          */
         fun build(): VpToken = fromPresentations(presentations)
     }
@@ -412,6 +443,7 @@ data class VpToken private constructor(
          * Constructs a [VpToken] from an immutable snapshot of [presentations].
          *
          * @param presentations map from DCQL credential query ID to non-empty presentation lists.
+         * @return the constructed [VpToken].
          * @throws IllegalArgumentException if any key, list, or presentation string is empty.
          */
         @Throws(IllegalArgumentException::class)

@@ -192,6 +192,7 @@ class CompressedStatusList(
          * @param fetchedAt retrieval time used to compute TTL-based expiration when `ttl` is present
          * @return parsed [CompressedStatusList]
          * @throws IllegalArgumentException when [jwt] cannot be parsed as JWT status list
+         * @throws InvalidRequestException when [jwt] does not consist of three dot-separated JWT segments
          */
         fun fromJwtNoTrust(
             jwt: String,

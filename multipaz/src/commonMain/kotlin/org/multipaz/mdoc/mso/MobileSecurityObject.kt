@@ -71,6 +71,8 @@ data class MobileSecurityObject(
      * Generates CBOR compliant with the CDDL for `MobileSecurityObject` according to ISO 18013-5.
      *
      * @return a [DataItem].
+     * @throws IllegalArgumentException if any timestamp has fractional seconds or
+     *   [digestAlgorithm] is unsupported.
      */
     fun toDataItem(): DataItem = buildCborMap {
         // From 18013-5 clause 9.1.2.4 Signing method and structure for MSO:
@@ -341,6 +343,9 @@ data class MobileSecurityObject(
          *
          * @param dataItem a [DataItem] containing CBOR for `MobileSecurityObject`.
          * @return a [MobileSecurityObject].
+         * @throws IllegalArgumentException if [dataItem] contains an out-of-range digest ID,
+         *   invalid `keyAuthorizations`, an unsupported `digestAlgorithm`, or invalid
+         *   `deviceKeyInfo` constraints.
          */
         fun fromDataItem(dataItem: DataItem): MobileSecurityObject {
             val valueDigests = mutableMapOf<String, MutableMap<Long, ByteString>>()

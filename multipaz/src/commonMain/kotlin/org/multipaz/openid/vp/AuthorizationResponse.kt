@@ -77,6 +77,8 @@ sealed class AuthorizationResponse {
 
         /**
          * Converts this [Error] into an [OpenID4VPErrorResponseException].
+         *
+         * @return an [OpenID4VPErrorResponseException] representing this error response.
          */
         fun toException(): OpenID4VPErrorResponseException =
             OpenID4VPErrorResponseException(
@@ -89,6 +91,8 @@ sealed class AuthorizationResponse {
     /**
      * Serializes this unencrypted response payload (`vp_token` or `error`, plus optional `state`)
      * to a [JsonObject].
+     *
+     * @return the unencrypted response payload as a [JsonObject].
      */
     fun toJson(): JsonObject = when (this) {
         is Success -> buildJsonObject {
@@ -104,12 +108,16 @@ sealed class AuthorizationResponse {
 
     /**
      * Serializes this unencrypted response payload to a JSON string.
+     *
+     * @return the unencrypted response payload serialized as a JSON string.
      */
     fun toJsonString(): String = Json.encodeToString(JsonObject.serializer(), toJson())
 
     /**
      * Serializes this unencrypted response into URL-encoded form parameters (`Map<String, String>`)
      * suitable for `response_mode=direct_post`.
+     *
+     * @return URL-encoded form parameters for `response_mode=direct_post`.
      */
     fun toDirectPostParams(): Map<String, String> = when (this) {
         is Success -> buildMap {
@@ -126,6 +134,8 @@ sealed class AuthorizationResponse {
     /**
      * Serializes this unencrypted response into a W3C Digital Credentials API `data` [JsonObject]
      * suitable for `response_mode=dc_api`.
+     *
+     * @return the W3C Digital Credentials API `data` [JsonObject].
      */
     fun toDcApiData(): JsonObject = toJson()
 
@@ -297,6 +307,22 @@ sealed class AuthorizationResponse {
      * Per OpenID4VP 1.0/1.1 Section 8.3, `state` stays inside the encrypted JWE payload and is not
      * duplicated in outer form parameters. When [alg] is a JOSE-HPKE algorithm, [clientId] and
      * [responseUri] are required to compute OpenID4VP 1.1 Section 8.3.1 `session_info`.
+     *
+     * @param recipientPublicKey verifier public encryption key ([EcPublicKey],
+     *   [org.multipaz.crypto.MlKemPublicKey], or [org.multipaz.crypto.HybridKemPublicKey]).
+     * @param encAlgorithm JWE content encryption (`enc`) algorithm, or `null` when [alg] uses
+     *   JOSE-HPKE Integrated Encryption.
+     * @param nonce OpenID4VP request `nonce`.
+     * @param kid optional JWK `kid` placed in the JWE protected header.
+     * @param compressionLevel optional DEFLATE compression level (`1..9`) to emit `zip="DEF"`.
+     * @param random source of randomness used for `apu` and ephemeral key/IV generation.
+     * @param alg JWE `alg` algorithm ([Algorithm.ECDH_ES] or a JOSE-HPKE algorithm), defaulting to
+     *   [Algorithm.ECDH_ES].
+     * @param clientId verifier `client_id`, required when [alg] is a JOSE-HPKE algorithm.
+     * @param responseUri verifier `response_uri`, required when [alg] is a JOSE-HPKE algorithm.
+     * @return form parameters mapping `"response"` to the encrypted compact JWE string.
+     * @throws IllegalArgumentException if encryption parameters are invalid or [clientId] or
+     *   [responseUri] is missing when [alg] is a JOSE-HPKE algorithm.
      */
     @Throws(IllegalArgumentException::class, CancellationException::class)
     suspend fun toEncryptedDirectPostParams(
@@ -343,6 +369,13 @@ sealed class AuthorizationResponse {
 
     /**
      * Encrypts this response into `direct_post.jwt` form parameters using [authorizationRequest].
+     *
+     * @param authorizationRequest the encrypted `direct_post.jwt` authorization request.
+     * @param compressionLevel optional DEFLATE compression level (`1..9`) to emit `zip="DEF"`.
+     * @param random source of randomness used for `apu` and ephemeral key/IV generation.
+     * @return form parameters mapping `"response"` to the encrypted compact JWE string.
+     * @throws IllegalArgumentException if [authorizationRequest] is not encrypted or its encryption
+     *   parameters or [compressionLevel] are invalid.
      */
     @Throws(IllegalArgumentException::class, CancellationException::class)
     suspend fun toEncryptedDirectPostParams(
@@ -362,6 +395,21 @@ sealed class AuthorizationResponse {
      *
      * When [alg] is a JOSE-HPKE algorithm, [origin] is required to compute OpenID4VP 1.1 Section
      * 8.3.1 `session_info`.
+     *
+     * @param recipientPublicKey verifier public encryption key ([EcPublicKey],
+     *   [org.multipaz.crypto.MlKemPublicKey], or [org.multipaz.crypto.HybridKemPublicKey]).
+     * @param encAlgorithm JWE content encryption (`enc`) algorithm, or `null` when [alg] uses
+     *   JOSE-HPKE Integrated Encryption.
+     * @param nonce OpenID4VP request `nonce`.
+     * @param kid optional JWK `kid` placed in the JWE protected header.
+     * @param compressionLevel optional DEFLATE compression level (`1..9`) to emit `zip="DEF"`.
+     * @param random source of randomness used for `apu` and ephemeral key/IV generation.
+     * @param alg JWE `alg` algorithm ([Algorithm.ECDH_ES] or a JOSE-HPKE algorithm), defaulting to
+     *   [Algorithm.ECDH_ES].
+     * @param origin caller origin, required when [alg] is a JOSE-HPKE algorithm.
+     * @return the encrypted W3C Digital Credentials API `data` [JsonObject].
+     * @throws IllegalArgumentException if encryption parameters are invalid or [origin] is missing
+     *   when [alg] is a JOSE-HPKE algorithm.
      */
     @Throws(IllegalArgumentException::class, CancellationException::class)
     suspend fun toEncryptedDcApiData(
@@ -411,6 +459,9 @@ sealed class AuthorizationResponse {
      * @param compressionLevel optional DEFLATE compression level (`1..9`) to emit `zip="DEF"`.
      * @param random source of randomness used for `apu` and ephemeral key/IV generation.
      * @param origin caller origin required when encrypting with JOSE-HPKE (OpenID4VP 1.1 Section 8.3.1).
+     * @return the encrypted W3C Digital Credentials API `data` [JsonObject].
+     * @throws IllegalArgumentException if [authorizationRequest] is not encrypted, its encryption
+     *   parameters or [compressionLevel] are invalid, or [origin] is missing for JOSE-HPKE.
      */
     @Throws(IllegalArgumentException::class, CancellationException::class)
     suspend fun toEncryptedDcApiData(

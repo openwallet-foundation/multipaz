@@ -8,6 +8,8 @@ import kotlin.time.Duration
  * Returns the default [BleCentralConfig] tuned for Web Bluetooth (`navigator.bluetooth`), where
  * `requestDevice()` requires transient user activation and should not be automatically restarted
  * on cancellation or failure.
+ *
+ * @return the default [BleCentralConfig] configured for Web Bluetooth.
  */
 fun defaultWebBleCentralConfig(): BleCentralConfig = BleCentralConfig(
     scanRestartTimeout = null,

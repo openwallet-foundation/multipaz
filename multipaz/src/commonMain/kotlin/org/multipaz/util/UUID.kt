@@ -14,6 +14,8 @@ data class UUID(
 ) {
     /**
      * Encodes this [UUID] as a 16-byte big-endian [ByteString].
+     *
+     * @return a 16-byte big-endian [ByteString] representing this [UUID].
      */
     fun toByteString(): ByteString {
         val builder = ByteStringBuilder(16)
@@ -33,6 +35,9 @@ data class UUID(
     companion object {
         /**
          * Decodes a [UUID] from a 16-byte big-endian [ByteString].
+         *
+         * @param encodedUuid a 16-byte big-endian [ByteString] representing a [UUID].
+         * @return the decoded [UUID].
          */
         fun fromByteString(encodedUuid: ByteString): UUID {
             check(encodedUuid.size == 16)

@@ -47,3 +47,16 @@ multipaz:
   NoByteArrayInDataClass:
     active: true
     excludes: ['**/build/generated/**', '**/commonMain/generated/**']
+  MissingKDocParam:
+    active: true
+    excludes: ['**/test/**', '**/androidTest/**', '**/commonTest/**', '**/jvmTest/**', '**/androidUnitTest/**', '**/androidInstrumentedTest/**', '**/jsTest/**', '**/iosTest/**', '**/build/generated/**', '**/commonMain/generated/**']
+    searchProtectedFunction: true
+  MissingKDocReturn:
+    active: true
+    excludes: ['**/test/**', '**/androidTest/**', '**/commonTest/**', '**/jvmTest/**', '**/androidUnitTest/**', '**/androidInstrumentedTest/**', '**/jsTest/**', '**/iosTest/**', '**/build/generated/**', '**/commonMain/generated/**']
+    searchProtectedFunction: true
+  MissingKDocThrows:
+    active: true
+    excludes: ['**/test/**', '**/androidTest/**', '**/commonTest/**', '**/jvmTest/**', '**/androidUnitTest/**', '**/androidInstrumentedTest/**', '**/jsTest/**', '**/iosTest/**', '**/build/generated/**', '**/commonMain/generated/**']
+    searchProtectedFunction: true
+    ignoredExceptions: ['CancellationException']

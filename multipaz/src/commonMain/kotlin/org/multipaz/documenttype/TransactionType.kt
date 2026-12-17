@@ -133,6 +133,9 @@ abstract class TransactionType<PayloadT: Any>(
 ) {
     /**
      * Returns the DeviceSigned namespace to use for the given presentment protocol.
+     *
+     * @param protocol the presentment protocol.
+     * @return the DeviceSigned namespace to use for [protocol].
      */
     fun getMdocResponseNamespace(protocol: TransactionProtocol): String = when (protocol) {
         TransactionProtocol.ISO_18013_5 -> ISO_18013_TRANSACTION_DATA_NAMESPACE
@@ -146,6 +149,7 @@ abstract class TransactionType<PayloadT: Any>(
      * @param credentialIds list of DCQL credential ids to which this transaction should be applied
      * @param hashAlgorithms optional list of hash algorithms that are accepted by the verifier
      * @return JSON-serialized (but **not** Base64Url-encoded!) transaction data
+     * @throws UnsupportedOperationException by default if not overridden for OpenID4VP.
      */
     open fun serializeOpenId4VpRequest(
         payload: PayloadT,
@@ -158,6 +162,7 @@ abstract class TransactionType<PayloadT: Any>(
      *
      * @param payload transaction-specific data
      * @return serialized transaction data as a CBOR map (TransactionDataContent)
+     * @throws UnsupportedOperationException by default if not overridden for ISO/IEC 18013.
      */
     open fun serializeIso18013Request(payload: PayloadT): DataItem =
         throw UnsupportedOperationException("serializeIso18013Request not implemented for '$identifier'")
@@ -167,6 +172,7 @@ abstract class TransactionType<PayloadT: Any>(
      *
      * @param jsonString parsed JSON string from base64url-encoded OpenID4VP transaction_data
      * @return transaction payload
+     * @throws UnsupportedOperationException by default if not overridden for OpenID4VP.
      */
     open fun parseOpenId4VpRequest(jsonString: String): PayloadT =
         throw UnsupportedOperationException("parseOpenId4VpRequest not implemented for '$identifier'")
@@ -176,6 +182,7 @@ abstract class TransactionType<PayloadT: Any>(
      *
      * @param dataItem value of the transaction data item in `transactionData` inside `requestInfo`
      * @return transaction payload
+     * @throws UnsupportedOperationException by default if not overridden for ISO/IEC 18013.
      */
     open fun parseIso18013Request(dataItem: DataItem): PayloadT =
         throw UnsupportedOperationException("parseIso18013Request not implemented for '$identifier'")
@@ -485,6 +492,9 @@ abstract class TransactionType<PayloadT: Any>(
 
     /**
      * Verifies transaction response returned in an SD-JWT presentation.
+     *
+     * @param transactionData transaction data that was sent with the request
+     * @param responseClaims KB-JWT response claims for this transaction
      */
     open suspend fun verifySdJwtResponse(
         transactionData: TransactionData<PayloadT>,
@@ -557,6 +567,7 @@ abstract class TransactionType<PayloadT: Any>(
          *
          * Only algorithms with well-defined COSE identifiers are passed through
          *
+         * @param transactionDataHashesAlg optional list of hash algorithms, or `null`.
          * @return list of algorithms as COSE identifiers
          * @throws IllegalArgumentException if no algorithms can be represented
          */
@@ -570,6 +581,7 @@ abstract class TransactionType<PayloadT: Any>(
          *
          * Only algorithms with well-defined JOSE identifiers are passed through
          *
+         * @param transactionDataHashesAlg optional list of hash algorithms, or `null`.
          * @return list of algorithms as JOSE identifiers
          * @throws IllegalArgumentException if no algorithms can be represented
          */
@@ -583,6 +595,7 @@ abstract class TransactionType<PayloadT: Any>(
          *
          * Unknown algorithm identifiers are skipped (and logged).
          *
+         * @param transactionDataHashesAlg optional list of JOSE hash algorithm identifiers, or `null`.
          * @return list of algorithms
          * @throws IllegalArgumentException if there are no known algorithms in the list
          */
@@ -603,6 +616,7 @@ abstract class TransactionType<PayloadT: Any>(
          *
          * Unknown algorithm identifiers are skipped (and logged).
          *
+         * @param transactionDataHashesAlg optional list of COSE hash algorithm identifiers, or `null`.
          * @return list of algorithms
          * @throws IllegalArgumentException if there are no known algorithms in the list
          */

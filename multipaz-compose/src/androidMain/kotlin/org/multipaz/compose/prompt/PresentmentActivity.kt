@@ -209,6 +209,7 @@ class PresentmentActivity: FragmentActivity() {
          * @param onDocumentSelected a callback invoked whenever a document is shown as selected
          * (with non-null document ID) or when no document is selected (with null).
          * @param documentSelectedContent optional composable content rendered below the buttons when a document is selected.
+         * @return a [PendingIntent] that launches [PresentmentActivity] in document chooser mode.
          */
         fun getPendingIntent(
             source: PresentmentSource,

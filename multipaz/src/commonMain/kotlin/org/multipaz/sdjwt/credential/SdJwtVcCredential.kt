@@ -59,6 +59,8 @@ interface SdJwtVcCredential {
 
     /**
      * The X.509 certificate chain for the issuer signature from the SD-JWT VC header (`x5c`), if present.
+     *
+     * @return the issuer [X509CertChain], or `null` if no `x5c` header is present.
      */
     suspend fun getIssuerCertChain(): X509CertChain? {
         val sdJwt = SdJwt.fromCompactSerialization(issuerProvidedData.decodeToString())

@@ -23,6 +23,7 @@ interface NciPacketIo {
     /**
      * Reads the next complete NCI packet from the controller, or returns `null` if closed.
      *
+     * @return the next complete NCI packet, or `null` if the transport is closed.
      * @throws IOException if reading from the controller transport fails.
      * @throws CancellationException if the coroutine is cancelled.
      */
@@ -32,6 +33,7 @@ interface NciPacketIo {
     /**
      * Writes a complete NCI packet to the controller.
      *
+     * @param packet complete NCI packet to write to the controller.
      * @throws IOException if writing to the controller transport fails.
      * @throws CancellationException if the coroutine is cancelled.
      */

@@ -11,6 +11,7 @@ import kotlinx.io.bytestring.ByteString
  * @param types list of MIME types the picker should filter on (e.g., `"application/pkix-cert"`).
  * @param allowMultiple whether multiple file selection is supported.
  * @param onResult callback invoked with a list of selected file bytes. Empty when cancelled.
+ * @return the remembered [FilePicker] instance.
  */
 @Composable
 expect fun rememberFilePicker(

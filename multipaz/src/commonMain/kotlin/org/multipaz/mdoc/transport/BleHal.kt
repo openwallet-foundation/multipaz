@@ -18,6 +18,9 @@ interface BleL2capChannel {
     /**
      * Reads up to [length] bytes into [buffer] starting at [offset].
      *
+     * @param buffer the destination byte array to read into.
+     * @param offset the starting index in [buffer] at which to write bytes.
+     * @param length the maximum number of bytes to read.
      * @return the number of bytes read, or `-1` if the stream has reached end-of-file.
      * @throws IOException if reading from the channel fails.
      * @throws CancellationException if the coroutine is cancelled.
@@ -28,6 +31,7 @@ interface BleL2capChannel {
     /**
      * Writes all bytes in [data] to the L2CAP channel and flushes it.
      *
+     * @param data the bytes to write to the channel.
      * @throws IOException if writing to the channel fails.
      * @throws CancellationException if the coroutine is cancelled.
      */
@@ -53,13 +57,21 @@ interface BleCentralHal {
      * Asynchronous callbacks invoked by a [BleCentralHal] implementation.
      */
     interface Callback {
-        /** Invoked when Bluetooth central power-on check completes (or fails if [error] is non-null). */
+        /**
+         * Invoked when Bluetooth central power-on check completes (or fails if [error] is non-null).
+         *
+         * @param error the error encountered while powering on, or `null` if successful.
+         */
         fun onPowerOn(error: Throwable?)
 
         /** Invoked when a peripheral advertising the target service UUID has been discovered. */
         fun onPeripheralDiscovered()
 
-        /** Invoked when BLE scanning fails with [error]. */
+        /**
+         * Invoked when BLE scanning fails with [error].
+         *
+         * @param error the error describing why BLE scanning failed.
+         */
         fun onScanFailed(error: Throwable)
 
         /** Invoked when a BLE connection to the discovered peripheral has been established. */
@@ -68,13 +80,31 @@ interface BleCentralHal {
         /** Invoked when the BLE connection to the peripheral is lost or fails to establish. */
         fun onDisconnected()
 
-        /** Invoked when GATT ATT MTU negotiation completes (or fails if [error] is non-null). */
+        /**
+         * Invoked when GATT ATT MTU negotiation completes (or fails if [error] is non-null).
+         *
+         * @param mtu the negotiated GATT ATT MTU in bytes.
+         * @param error the error encountered during MTU negotiation, or `null` if successful.
+         */
         fun onMtuChanged(mtu: Int, error: Throwable?)
 
-        /** Invoked when GATT primary service discovery completes. */
+        /**
+         * Invoked when GATT primary service discovery completes.
+         *
+         * @param hasTargetService `true` if the target mdoc GATT service was found, `false` otherwise.
+         * @param error the error encountered during service discovery, or `null` if successful.
+         */
         fun onServicesDiscovered(hasTargetService: Boolean, error: Throwable?)
 
-        /** Invoked when GATT characteristic discovery completes. */
+        /**
+         * Invoked when GATT characteristic discovery completes.
+         *
+         * @param maxWriteSize maximum GATT characteristic write payload size in bytes, or `null`
+         *   if unknown.
+         * @param hasL2capCharacteristic whether the optional L2CAP characteristic was discovered.
+         * @param error the error encountered during characteristic discovery, or `null` if successful.
+         * @param hasIdentCharacteristic whether the `Ident` characteristic was discovered.
+         */
         fun onCharacteristicsDiscovered(
             maxWriteSize: Int?,
             hasL2capCharacteristic: Boolean,
@@ -82,22 +112,52 @@ interface BleCentralHal {
             hasIdentCharacteristic: Boolean = true,
         )
 
-        /** Invoked when a GATT characteristic read completes. */
+        /**
+         * Invoked when a GATT characteristic read completes.
+         *
+         * @param uuid the UUID of the GATT characteristic that was read.
+         * @param value the read characteristic value, or `null` if the read failed.
+         * @param error the error encountered during the read, or `null` if successful.
+         */
         fun onCharacteristicRead(uuid: UUID, value: ByteString?, error: Throwable?)
 
-        /** Invoked when a GATT characteristic write completes. */
+        /**
+         * Invoked when a GATT characteristic write completes.
+         *
+         * @param uuid the UUID of the GATT characteristic that was written.
+         * @param error the error encountered during the write, or `null` if successful.
+         */
         fun onCharacteristicWrite(uuid: UUID, error: Throwable?)
 
-        /** Invoked when a GATT descriptor (CCCD) write completes. */
+        /**
+         * Invoked when a GATT descriptor (CCCD) write completes.
+         *
+         * @param characteristicUuid the UUID of the GATT characteristic whose CCCD was written.
+         * @param error the error encountered during the descriptor write, or `null` if successful.
+         */
         fun onDescriptorWrite(characteristicUuid: UUID, error: Throwable?)
 
-        /** Invoked when a GATT notification or indication is received for [uuid]. */
+        /**
+         * Invoked when a GATT notification or indication is received for [uuid].
+         *
+         * @param uuid the UUID of the GATT characteristic that emitted the notification or indication.
+         * @param value the received characteristic payload.
+         */
         fun onCharacteristicChanged(uuid: UUID, value: ByteString)
 
-        /** Invoked when an L2CAP Connection-Oriented Channel connection attempt completes. */
+        /**
+         * Invoked when an L2CAP Connection-Oriented Channel connection attempt completes.
+         *
+         * @param channel the connected [BleL2capChannel], or `null` if the connection failed.
+         * @param error the error encountered while connecting L2CAP, or `null` if successful.
+         */
         fun onL2capConnected(channel: BleL2capChannel?, error: Throwable?)
 
-        /** Invoked when an unrecoverable asynchronous transport error occurs. */
+        /**
+         * Invoked when an unrecoverable asynchronous transport error occurs.
+         *
+         * @param error the unrecoverable asynchronous transport error.
+         */
         fun onError(error: Throwable)
     }
 
@@ -116,7 +176,11 @@ interface BleCentralHal {
     val requiresPeripheralConnectionBeforeL2cap: Boolean
         get() = false
 
-    /** Registers the [Callback] receiver for asynchronous BLE central events. */
+    /**
+     * Registers the [Callback] receiver for asynchronous BLE central events.
+     *
+     * @param callback the [Callback] to receive BLE central events.
+     */
     fun setCallback(callback: Callback)
 
     /** Checks or waits for the BLE central radio/stack to power on, reporting via [Callback.onPowerOn]. */
@@ -136,7 +200,11 @@ interface BleCentralHal {
      */
     fun setPeripheralAddress(peripheralAddress: BlePeripheralAddress): Boolean = false
 
-    /** Starts scanning for peripherals advertising [serviceUuid]. */
+    /**
+     * Starts scanning for peripherals advertising [serviceUuid].
+     *
+     * @param serviceUuid the target GATT service UUID to scan for.
+     */
     fun startScan(serviceUuid: UUID)
 
     /** Stops an active BLE scan. */
@@ -148,13 +216,30 @@ interface BleCentralHal {
     /** Initiates a BLE connection to the discovered peripheral. */
     fun connectToPeripheral()
 
-    /** Requests a GATT ATT MTU of [mtu] bytes. */
+    /**
+     * Requests a GATT ATT MTU of [mtu] bytes.
+     *
+     * @param mtu the desired GATT ATT MTU in bytes.
+     */
     fun requestMtu(mtu: Int)
 
-    /** Discovers GATT services on the connected peripheral, checking for [serviceUuid]. */
+    /**
+     * Discovers GATT services on the connected peripheral, checking for [serviceUuid].
+     *
+     * @param serviceUuid the target GATT service UUID to discover.
+     */
     fun discoverServices(serviceUuid: UUID)
 
-    /** Discovers the ISO/IEC 18013-5 GATT characteristics on the connected peripheral. */
+    /**
+     * Discovers the ISO/IEC 18013-5 GATT characteristics on the connected peripheral.
+     *
+     * @param stateCharacteristicUuid UUID of the `State` GATT characteristic.
+     * @param client2ServerCharacteristicUuid UUID of the `Client2Server` GATT characteristic.
+     * @param server2ClientCharacteristicUuid UUID of the `Server2Client` GATT characteristic.
+     * @param identCharacteristicUuid UUID of the `Ident` GATT characteristic, or `null` if unused.
+     * @param l2capCharacteristicUuid UUID of the optional `L2CAP` GATT characteristic, or `null`
+     *   if unused.
+     */
     fun discoverCharacteristics(
         stateCharacteristicUuid: UUID,
         client2ServerCharacteristicUuid: UUID,
@@ -163,20 +248,35 @@ interface BleCentralHal {
         l2capCharacteristicUuid: UUID?
     )
 
-    /** Reads the GATT characteristic with [uuid]. */
+    /**
+     * Reads the GATT characteristic with [uuid].
+     *
+     * @param uuid the UUID of the GATT characteristic to read.
+     */
     fun readCharacteristic(uuid: UUID)
 
-    /** Enables GATT notifications on [characteristicUuid] by writing its CCCD. */
+    /**
+     * Enables GATT notifications on [characteristicUuid] by writing its CCCD.
+     *
+     * @param characteristicUuid the UUID of the GATT characteristic to enable notifications on.
+     */
     fun enableNotifications(characteristicUuid: UUID)
 
     /**
      * Writes [value] to the GATT characteristic with [uuid] (using Write Without Response or
      * Write With Response according to the characteristic's properties) and invokes
      * [Callback.onCharacteristicWrite] when completed.
+     *
+     * @param uuid the UUID of the GATT characteristic to write to.
+     * @param value the payload bytes to write.
      */
     fun writeCharacteristic(uuid: UUID, value: ByteString)
 
-    /** Initiates an L2CAP Connection-Oriented Channel to [psm] on the peripheral. */
+    /**
+     * Initiates an L2CAP Connection-Oriented Channel to [psm] on the peripheral.
+     *
+     * @param psm the L2CAP Protocol/Service Multiplexer (PSM) to connect to.
+     */
     fun connectL2cap(psm: Int)
 
     /** Cleans up any partially established L2CAP channel attempt before retrying. */
@@ -209,41 +309,87 @@ interface BlePeripheralHal {
      * Asynchronous callbacks invoked by a [BlePeripheralHal] implementation.
      */
     interface Callback {
-        /** Invoked when Bluetooth peripheral power-on check completes (or fails if [error] is non-null). */
+        /**
+         * Invoked when Bluetooth peripheral power-on check completes (or fails if [error] is non-null).
+         *
+         * @param error the error encountered while powering on, or `null` if successful.
+         */
         fun onPowerOn(error: Throwable?)
 
-        /** Invoked when an L2CAP server channel has been published with [psm] (or failed if [error] is non-null). */
+        /**
+         * Invoked when an L2CAP server channel has been published with [psm] (or failed if [error] is non-null).
+         *
+         * @param psm the published L2CAP PSM, or `null` if publishing failed.
+         * @param error the error encountered while publishing L2CAP, or `null` if successful.
+         */
         fun onL2capPublished(psm: Int?, error: Throwable?)
 
-        /** Invoked when the GATT server service has been registered. */
+        /**
+         * Invoked when the GATT server service has been registered.
+         *
+         * @param error the error encountered while adding the GATT service, or `null` if successful.
+         */
         fun onServiceAdded(error: Throwable?)
 
-        /** Invoked when BLE advertising has started. */
+        /**
+         * Invoked when BLE advertising has started.
+         *
+         * @param error the error encountered while starting advertising, or `null` if successful.
+         */
         fun onAdvertisingStarted(error: Throwable?)
 
-        /** Invoked when the connected central negotiates a GATT ATT [mtu]. */
+        /**
+         * Invoked when the connected central negotiates a GATT ATT [mtu].
+         *
+         * @param mtu the negotiated GATT ATT MTU in bytes.
+         */
         fun onMtuChanged(mtu: Int)
 
-        /** Invoked when a connected central requests to read characteristic [uuid]. */
+        /**
+         * Invoked when a connected central requests to read characteristic [uuid].
+         *
+         * @param requestId the identifier of the read request, to pass to [sendReadResponse].
+         * @param uuid the UUID of the GATT characteristic requested to be read.
+         */
         fun onCharacteristicReadRequest(requestId: Int, uuid: UUID)
 
-        /** Invoked when a connected central writes [value] to characteristic [uuid]. */
+        /**
+         * Invoked when a connected central writes [value] to characteristic [uuid].
+         *
+         * @param uuid the UUID of the GATT characteristic being written.
+         * @param value the bytes written by the central.
+         * @param maxWriteSizeForCentral maximum GATT write payload size for the connected central,
+         *   or `null` if unknown.
+         */
         fun onCharacteristicWriteRequest(
             uuid: UUID,
             value: ByteString,
             maxWriteSizeForCentral: Int?
         )
 
-        /** Invoked when a GATT notification for [uuid] has been sent (or failed if [error] is non-null). */
+        /**
+         * Invoked when a GATT notification for [uuid] has been sent (or failed if [error] is non-null).
+         *
+         * @param uuid the UUID of the GATT characteristic for which the notification was sent.
+         * @param error the error encountered while sending the notification, or `null` if successful.
+         */
         fun onNotificationSent(uuid: UUID, error: Throwable?)
 
-        /** Invoked when a central connects to the published L2CAP [channel]. */
+        /**
+         * Invoked when a central connects to the published L2CAP [channel].
+         *
+         * @param channel the connected client [BleL2capChannel].
+         */
         fun onL2capClientConnected(channel: BleL2capChannel)
 
         /** Invoked when the connected central disconnects. */
         fun onCentralDisconnected()
 
-        /** Invoked when an unrecoverable asynchronous transport error occurs. */
+        /**
+         * Invoked when an unrecoverable asynchronous transport error occurs.
+         *
+         * @param error the unrecoverable asynchronous transport error.
+         */
         fun onError(error: Throwable)
     }
 
@@ -254,7 +400,11 @@ interface BlePeripheralHal {
     val peripheralAddress: BlePeripheralAddress?
         get() = null
 
-    /** Registers the [Callback] receiver for asynchronous BLE peripheral events. */
+    /**
+     * Registers the [Callback] receiver for asynchronous BLE peripheral events.
+     *
+     * @param callback the [Callback] to receive BLE peripheral events.
+     */
     fun setCallback(callback: Callback)
 
     /** Checks or waits for the BLE peripheral radio/stack to power on, reporting via [Callback.onPowerOn]. */
@@ -269,7 +419,19 @@ interface BlePeripheralHal {
      */
     fun closeL2capServer()
 
-    /** Sets up the GATT server and registers the ISO/IEC 18013-5 service and characteristics. */
+    /**
+     * Sets up the GATT server and registers the ISO/IEC 18013-5 service and characteristics.
+     *
+     * @param serviceUuid the mdoc GATT service UUID to expose.
+     * @param stateCharacteristicUuid UUID of the `State` GATT characteristic.
+     * @param client2ServerCharacteristicUuid UUID of the `Client2Server` GATT characteristic.
+     * @param server2ClientCharacteristicUuid UUID of the `Server2Client` GATT characteristic.
+     * @param identCharacteristicUuid UUID of the `Ident` GATT characteristic, or `null` if unused.
+     * @param l2capCharacteristicUuid UUID of the optional `L2CAP` GATT characteristic, or `null`
+     *   if unused.
+     * @param encodedL2capPsm 4-byte big-endian encoded L2CAP PSM for the L2CAP characteristic, or
+     *   `null` if unused.
+     */
     fun setupGattServerAndAddService(
         serviceUuid: UUID,
         stateCharacteristicUuid: UUID,
@@ -280,16 +442,31 @@ interface BlePeripheralHal {
         encodedL2capPsm: ByteString?
     )
 
-    /** Starts BLE advertising for [serviceUuid]. */
+    /**
+     * Starts BLE advertising for [serviceUuid].
+     *
+     * @param serviceUuid the GATT service UUID to advertise.
+     */
     fun startAdvertising(serviceUuid: UUID)
 
     /** Stops BLE advertising. */
     fun stopAdvertising()
 
-    /** Sends a GATT read response for [requestId]. */
+    /**
+     * Sends a GATT read response for [requestId].
+     *
+     * @param requestId the identifier of the read request from [Callback.onCharacteristicReadRequest].
+     * @param statusSuccess `true` to indicate success, `false` to indicate an error response.
+     * @param value the characteristic value bytes to send in the response.
+     */
     fun sendReadResponse(requestId: Int, statusSuccess: Boolean, value: ByteString)
 
-    /** Sends a GATT notification with [value] for characteristic [uuid]. */
+    /**
+     * Sends a GATT notification with [value] for characteristic [uuid].
+     *
+     * @param uuid the UUID of the GATT characteristic to notify.
+     * @param value the notification payload bytes to send.
+     */
     fun notifyCharacteristicChanged(uuid: UUID, value: ByteString)
 
     /** Gracefully shuts down active BLE peripheral connections/controllers before [close]. */

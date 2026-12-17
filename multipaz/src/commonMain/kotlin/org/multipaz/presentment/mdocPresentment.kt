@@ -82,6 +82,7 @@ private const val TAG = "mdocPresentment"
  * @throws PresentmentCannotSatisfyRequestException if it's not possible to satisfy the request.
  * @throws TransactionDataRendererNotAvailableException if [presentmentData] holds a transaction type
  *   with no renderer in [source]'s transaction data renderer repository.
+ * @throws IllegalStateException if an unexpected error occurs while evaluating the request.
  */
 @Throws(
     CancellationException::class,
@@ -143,6 +144,7 @@ suspend fun mdocPresentmentObtainConsent(
  * @param selection The [PresentmentSelection] obtained from consent.
  * @return A [KeyUnlockDataProvider] containing preloaded unlock data for the credentials in [selection].
  * @throws AuthenticationFailedException if user authentication failed or was canceled.
+ * @throws IllegalStateException if an unexpected state error occurs during authentication.
  */
 @Throws(
     AuthenticationFailedException::class,
@@ -269,6 +271,7 @@ suspend fun mdocPerformFaceMatching(
  * @param faceMatchedCredentials the list of credentials for which face matching was performed and succeeded.
  * @return a [Iso18013Response] containing [DeviceResponse] and [EventPresentmentData].
  * @throws AuthenticationFailedException if user authentication failed or was canceled.
+ * @throws IllegalStateException if the selection, credential type, or transaction state is invalid.
  */
 @Throws(
     AuthenticationFailedException::class,
@@ -689,6 +692,10 @@ internal suspend fun mdocPresentmentGenerateResponseInternal(
  * @throws PresentmentCannotSatisfyRequestException if it's not possible to satisfy the request.
  * @throws TransactionDataRendererNotAvailableException if [presentmentData] holds a transaction type
  *   with no renderer in [source]'s transaction data renderer repository.
+ * @throws IllegalStateException if an error occurs while evaluating the request or generating
+ *   the response.
+ * @throws MdocTransportClosedException if the underlying transport is closed during presentment.
+ * @throws Iso18013PresentmentTimeoutException if a presentment timeout occurs.
  */
 @Throws(
     AuthenticationFailedException::class,

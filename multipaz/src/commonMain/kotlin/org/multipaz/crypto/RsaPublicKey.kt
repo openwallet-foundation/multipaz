@@ -84,6 +84,8 @@ data class RsaPublicKey(
 
     /**
      * Encode this public key as a DER-encoded PKCS#1 RSAPublicKey sequence.
+     *
+     * @return the DER-encoded PKCS#1 RSAPublicKey bytes.
      */
     fun toPkcs1(): ByteString = ASN1.encode(
         ASN1Sequence(
@@ -96,6 +98,8 @@ data class RsaPublicKey(
 
     /**
      * Encode this public key as a DER-encoded SubjectPublicKeyInfo sequence.
+     *
+     * @return the DER-encoded SubjectPublicKeyInfo bytes.
      */
     fun toSubjectPublicKeyInfo(): ByteString = ASN1.encode(
         ASN1Sequence(

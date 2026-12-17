@@ -26,6 +26,9 @@ object UtopiaMovieTicket {
 
     /**
      * Build the Movie Ticket Document Type.
+     *
+     * @param locale BCP-47 language tag used to resolve localized strings.
+     * @return the [DocumentType] definition for Utopia Movie Ticket.
      */
     fun getDocumentType(locale: String = LocalizedStrings.getCurrentLocale()): DocumentType {
         fun getLocalizedString(key: String) = LocalizedStrings.getString(key, locale)

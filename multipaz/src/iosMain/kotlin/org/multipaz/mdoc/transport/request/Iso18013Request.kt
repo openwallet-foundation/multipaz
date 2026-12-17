@@ -30,6 +30,7 @@ data class Iso18013Request(
      * @param requesterIdentities additional identities of the requester used for matching reader identifiers, if any.
      * @return the resulting [PresentmentData] if the query was successful.
      * @throws Iso18015ResponseException if it's not possible to satisfy the query.
+     * @throws Exception if an error occurs while constructing or executing the request.
      */
     @Throws(Iso18015ResponseException::class, Exception::class, CancellationException::class)
     suspend fun execute(

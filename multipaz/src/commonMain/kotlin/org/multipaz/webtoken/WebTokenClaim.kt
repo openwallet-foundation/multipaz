@@ -89,6 +89,7 @@ abstract class WebTokenClaim<T: Any>(
          * @receiver map that holds the claim (typically CWT body)
          * @param claim claim to query
          * @return claim value or `null` if the map does not contain this claim
+         * @throws IllegalArgumentException if [claim] has an unsupported [WebTokenClaim.kType].
          */
         operator fun<T: Any> CborMap.get(claim: WebTokenClaim<T>): T? {
             val hasKey = if (claim.numKey != null) hasKey(claim.numKey) else hasKey(claim.strKey)
@@ -115,6 +116,7 @@ abstract class WebTokenClaim<T: Any>(
          * @receiver map to add the claim to
          * @param claim claim
          * @param value value for the claim
+         * @throws IllegalArgumentException if [claim] has an unsupported [WebTokenClaim.kType].
          */
         fun<T: Any> MapBuilder<*>.put(claim: WebTokenClaim<T>, value: T) {
             val dataItem = when (claim.kType) {
@@ -140,6 +142,8 @@ abstract class WebTokenClaim<T: Any>(
          * @receiver object that holds the claim (typically JWT body)
          * @param claim claim to query
          * @return claim value or `null` if the object does not contain this claim
+         * @throws IllegalArgumentException if the JSON claim value is invalid for [claim] or [claim]
+         *   has an unsupported [WebTokenClaim.kType].
          */
         operator fun<T: Any> JsonObject.get(claim: WebTokenClaim<T>): T? {
             val json = this[claim.strKey] ?: return null
@@ -185,6 +189,7 @@ abstract class WebTokenClaim<T: Any>(
          * @receiver object builder to add the claim to
          * @param claim claim
          * @param value value for the claim
+         * @throws IllegalArgumentException if [claim] has an unsupported [WebTokenClaim.kType].
          */
         fun<T: Any> JsonObjectBuilder.put(claim: WebTokenClaim<T>, value: T) {
             when (claim.kType) {

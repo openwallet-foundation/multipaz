@@ -285,6 +285,8 @@ object JsonWebEncryption {
     /**
      * Returns the JWE `enc` content encryption algorithms supported on this platform in preference
      * order.
+     *
+     * @return the supported JWE `enc` algorithms in preference order.
      */
     fun supportedEncAlgorithms(): List<Algorithm> {
         val supportedCiphers = Crypto.supportedEncryptionAlgorithms
@@ -294,6 +296,8 @@ object JsonWebEncryption {
     /**
      * Returns the JOSE-HPKE Integrated Encryption algorithms (`HPKE-0`..`HPKE-7`, `HPKE-8`,
      * `HPKE-9`, `HPKE-10`, `HPKE-12`, `HPKE-13`) supported on this platform.
+     *
+     * @return the supported JOSE-HPKE Integrated Encryption algorithms.
      */
     fun supportedHpkeIntegratedAlgorithms(): List<Algorithm> =
         hpkeIntegratedOrder.filter(::isHpkeAlgSupportedOnPlatform)
@@ -301,6 +305,8 @@ object JsonWebEncryption {
     /**
      * Returns the JOSE-HPKE Key Encryption algorithms (`HPKE-0/1/2/3/5/7-KE`, `HPKE-8/9/10/12/13-KE`)
      * supported on this platform.
+     *
+     * @return the supported JOSE-HPKE Key Encryption algorithms.
      */
     fun supportedHpkeKeyEncryptionAlgorithms(): List<Algorithm> =
         hpkeKeyEncryptionOrder.filter(::isHpkeAlgSupportedOnPlatform)
@@ -308,6 +314,8 @@ object JsonWebEncryption {
     /**
      * Returns all JOSE-HPKE algorithms (both Integrated Encryption and Key Encryption) supported
      * on this platform.
+     *
+     * @return all supported JOSE-HPKE algorithms.
      */
     fun supportedHpkeAlgorithms(): List<Algorithm> =
         supportedHpkeIntegratedAlgorithms() + supportedHpkeKeyEncryptionAlgorithms()

@@ -10,6 +10,7 @@ package org.multipaz.util
  *
  * @param glob pattern that uses the syntax described above
  * @return regular expression object that matches the given pattern
+ * @throws IllegalArgumentException if [glob] contains an unsupported character.
  */
 fun Regex.Companion.fromGlob(glob: String): Regex {
     val regexPattern = StringBuilder()

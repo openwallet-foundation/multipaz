@@ -105,6 +105,7 @@ class CloudCreateKeySettings private constructor(
          * Sets whether the wallet passphrase is required to use the key.
          *
          * @param required whether the wallet passphrase is required.
+         * @return the builder.
          */
         fun setPassphraseRequired(required: Boolean) = apply {
             passphraseRequired = required

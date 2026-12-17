@@ -299,9 +299,11 @@ class LinuxHciSocketPacketIo(
      *
      * @throws IOException if opening or binding the HCI socket fails.
      * @throws CancellationException if the coroutine is cancelled.
+     * @throws IllegalStateException if JNA is not on the runtime classpath, the OS is not Linux,
+     *   or [open] has already been called.
      */
     @Throws(IOException::class, CancellationException::class)
-    suspend fun open() = withContext(Dispatchers.IO) {
+    suspend fun open(): Unit = withContext(Dispatchers.IO) {
         ensureJnaAvailable()
         val osName = System.getProperty("os.name") ?: ""
         if (!osName.contains("Linux", ignoreCase = true)) {

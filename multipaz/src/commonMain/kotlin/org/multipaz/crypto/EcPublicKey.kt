@@ -99,8 +99,8 @@ sealed class EcPublicKey(
          * Creates an [EcPublicKey] from a PEM encoded string.
          *
          * @param pemEncoding the PEM encoded string.
-         * @param curve the curve of the key.
          * @return a new [EcPublicKey].
+         * @throws IllegalStateException if the PEM contains an unexpected algorithm or curve OID.
          */
         @OptIn(ExperimentalEncodingApi::class)
         fun fromPem(pemEncoding: String): EcPublicKey {

@@ -109,14 +109,27 @@ sealed class RevocationStatus {
         override fun toJson() = json
     }
 
-    /** Revocation status expressed as CBOR to use in ISO mdoc credentials. */
+    /**
+     * Revocation status expressed as CBOR to use in ISO mdoc credentials.
+     *
+     * @return CBOR [DataItem] representation of this revocation status.
+     */
     abstract fun toDataItem(): DataItem
 
-    /** Revocation status expressed as JSON to use in SD-JWT credentials */
+    /**
+     * Revocation status expressed as JSON to use in SD-JWT credentials.
+     *
+     * @return [JsonElement] representation of this revocation status.
+     */
     abstract fun toJson(): JsonElement
 
     companion object {
-        /** Parses revocation status expressed as CBOR */
+        /**
+         * Parses revocation status expressed as CBOR.
+         *
+         * @param dataItem CBOR [DataItem] containing revocation status.
+         * @return parsed [RevocationStatus], or [UnknownCbor] if the format is not recognized.
+         */
         fun fromDataItem(dataItem: DataItem): RevocationStatus {
             if (dataItem.hasKey("status_list")) {
                 val map = dataItem["status_list"]
@@ -150,7 +163,12 @@ sealed class RevocationStatus {
             return UnknownCbor(dataItem)
         }
 
-        /** Parses revocation status expressed as JSON */
+        /**
+         * Parses revocation status expressed as JSON.
+         *
+         * @param json [JsonElement] containing revocation status.
+         * @return parsed [RevocationStatus], or [UnknownJson] if the format is not recognized.
+         */
         fun fromJson(json: JsonElement): RevocationStatus {
             if (json is JsonObject) {
                 val map = json["status_list"]

@@ -193,6 +193,10 @@ class RsaPrivateKey(
     /**
      * Encode this private key as a DER-encoded PKCS#1 RSAPrivateKey sequence.
      * Requires CRT parameters to be present.
+     *
+     * @return the DER-encoded PKCS#1 RSAPrivateKey bytes.
+     * @throws IllegalStateException if any CRT parameter (`p`, `q`, `dp`, `dq`, or `qInv`) is
+     *   missing, or if this key has already been destroyed.
      */
     fun toPkcs1(): ByteArray {
         checkNotDestroyed()
@@ -238,6 +242,8 @@ class RsaPrivateKey(
 
     /**
      * Encode this private key as a DER-encoded PKCS#8 PrivateKeyInfo sequence.
+     *
+     * @return the DER-encoded PKCS#8 PrivateKeyInfo bytes.
      */
     fun toPrivateKeyInfo(): ByteArray {
         checkNotDestroyed()

@@ -95,6 +95,7 @@ data class DisclosureMetadata(
          * Extension for determining if a Claim should be made Selectively Disclosable.
          *
          * @receiver the [DisclosureMetadata] to check.
+         * @param claimName the name of the claim to check.
          * @return true if the claim should be selectively disclosable, otherwise false. Returns
          *         false when the receiver is null.
          */
@@ -106,6 +107,8 @@ data class DisclosureMetadata(
          * Disclosable.
          *
          * @receiver the [DisclosureMetadata] to check.
+         * @param claimName the name of the array claim.
+         * @param index the element index within the array to check.
          * @return true if the index should be selectively disclosable, otherwise false. Returns
          *         false when the receiver is null.
          */
