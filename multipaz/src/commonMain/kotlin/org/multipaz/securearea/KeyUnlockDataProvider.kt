@@ -25,6 +25,7 @@ import org.multipaz.prompt.Reason
  * prompts.
  */
 interface KeyUnlockDataProvider : CoroutineContext.Element {
+    /** Coroutine context key for looking up a [KeyUnlockDataProvider]. */
     object Key: CoroutineContext.Key<KeyUnlockDataProvider>
 
     override val key: CoroutineContext.Key<KeyUnlockDataProvider>

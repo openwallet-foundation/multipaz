@@ -43,6 +43,11 @@ sealed class RevocationStatus {
      * list allows status codes with various number of bits, which may be required for SD-JWT.
      * However ISO mdoc is currently limited to one-bit status. This makes cross-format status
      * list sharing awkward.
+     *
+     * @property idx the index of the credential in the status list.
+     * @property uri the URI where the status list token can be fetched.
+     * @property certificate an optional [X509Cert] for verifying the status list token (ISO mdoc
+     *   only; not supported in JSON serialization).
      */
     data class StatusList(
         val idx: Int,
@@ -73,6 +78,10 @@ sealed class RevocationStatus {
      *
      * [org.multipaz.revocation.IdentifierList] can be used to determine revocation status of
      * a credential.
+     *
+     * @property id the unique identifier of the credential in the identifier list.
+     * @property uri the URI where the identifier list CWT can be fetched.
+     * @property certificate an optional [X509Cert] for verifying the identifier list token.
      */
     data class IdentifierList(
         val id: ByteString,
@@ -97,13 +106,21 @@ sealed class RevocationStatus {
     /** Revocation status that is present in the credential, but cannot be parsed by the library. */
     sealed class Unknown: RevocationStatus()
 
-    /** ISO mdoc revocation status that could not be parsed. */
+    /**
+     * ISO mdoc revocation status that could not be parsed.
+     *
+     * @property dataItem the unparsed CBOR [DataItem].
+     */
     data class UnknownCbor(val dataItem: DataItem): Unknown() {
         override fun toDataItem() = dataItem
         override fun toJson() = throw NotImplementedError("UnknownCbor.toJson")
     }
 
-    /** SD-JWT revocation status that cannot be parsed. */
+    /**
+     * SD-JWT revocation status that cannot be parsed.
+     *
+     * @property json the unparsed JSON [JsonElement].
+     */
     data class UnknownJson(val json: JsonElement): Unknown() {
         override fun toDataItem() = throw NotImplementedError("UnknownJson.toDataItem")
         override fun toJson() = json

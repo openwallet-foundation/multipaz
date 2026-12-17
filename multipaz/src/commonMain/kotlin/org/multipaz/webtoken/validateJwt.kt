@@ -417,4 +417,5 @@ private fun <T : Any> JsonObject.getValidatedClaim(tokenName: String, claim: Web
         throw InvalidRequestException("$tokenName: invalid '${claim.strKey}' claim: ${e.message}")
     }
 
+/** Log tag used by [validateJwt]. */
 const val TAG = "validateJwt"

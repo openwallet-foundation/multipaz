@@ -154,6 +154,11 @@ class NameSpacedData private constructor(
         dataElementName: String
     ) = Cbor.decode(getDataElement(nameSpaceName, dataElementName)).asBoolean
 
+    /**
+     * Encodes this [NameSpacedData] as a CBOR [DataItem] according to the CDDL in [encodeAsCbor].
+     *
+     * @return a [DataItem] representing this [NameSpacedData].
+     */
     fun toDataItem(): DataItem {
         return buildCborMap {
             for (namespaceName in map.keys) {
@@ -323,6 +328,14 @@ class NameSpacedData private constructor(
          */
         fun fromEncodedCbor(encodedCbor: ByteString) = fromDataItem(Cbor.decode(encodedCbor))
 
+        /**
+         * Creates a new [NameSpacedData] from a CBOR [DataItem].
+         *
+         * @param mapDataItem a [DataItem] encoded according to the CDDL in [encodeAsCbor].
+         * @return the decoded [NameSpacedData].
+         * @throws IllegalArgumentException if [mapDataItem] does not conform to the CDDL in
+         *   [encodeAsCbor].
+         */
         fun fromDataItem(mapDataItem: DataItem): NameSpacedData {
             val ret = mutableMapOf<String, Map<String, ByteString>>()
             require(mapDataItem is CborMap)

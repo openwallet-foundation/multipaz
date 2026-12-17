@@ -26,6 +26,7 @@ class ExternalNfcReaderStore(
 ) {
     private lateinit var storageTable: StorageTable
 
+    /** Mutable backing flow for [readers] holding the currently configured [ExternalNfcReader] instances. */
     val _readers = MutableStateFlow<List<ExternalNfcReader>>(emptyList())
 
     /**

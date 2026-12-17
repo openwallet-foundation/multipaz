@@ -25,6 +25,12 @@ import org.multipaz.util.Logger
 import org.multipaz.util.toHex
 import kotlin.time.Instant
 
+/**
+ * A signed RICAL according to ISO/IEC 18013-5 Second Edition Annex F.
+ *
+ * @property rical the [Rical] that is signed.
+ * @property ricalProviderCertificateChain the X.509 certificate chain of the RICAL provider.
+ */
 data class SignedRical(
     val rical: Rical,
     val ricalProviderCertificateChain: X509CertChain,

@@ -10,7 +10,9 @@ class CloudKeyLockedException: KeyLockedException {
      * Possible reasons for why a key is locked
      */
     enum class Reason {
+        /** The supplied passphrase was incorrect. */
         WRONG_PASSPHRASE,
+        /** User authentication on the device was not performed or failed. */
         USER_NOT_AUTHENTICATED
     }
 

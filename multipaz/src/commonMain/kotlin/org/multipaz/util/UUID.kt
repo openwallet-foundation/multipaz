@@ -7,6 +7,9 @@ import kotlin.random.Random
 
 /**
  * A 128-bit universally unique identifier (UUID).
+ *
+ * @property mostSignificantBits the 64 most significant bits of this UUID.
+ * @property leastSignificantBits the 64 least significant bits of this UUID.
  */
 data class UUID(
     val mostSignificantBits: ULong,
@@ -46,6 +49,15 @@ data class UUID(
             }
         }
 
+        /**
+         * Parses a [UUID] from its standard 36-character hyphenated string representation
+         * (for example `"550e8400-e29b-41d4-a716-446655440000"`).
+         *
+         * @param str the hyphenated UUID string.
+         * @return the parsed [UUID].
+         * @throws IllegalStateException if [str] does not have length 36 or hyphens at expected positions.
+         * @throws IllegalArgumentException if any hexadecimal segment cannot be parsed.
+         */
         fun fromString(str: String): UUID {
             check(str.length == 36)
             check(str[8] == '-' && str[13] == '-' && str[18] == '-' && str[23] == '-')

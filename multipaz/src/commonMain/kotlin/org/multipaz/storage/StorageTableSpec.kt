@@ -30,6 +30,16 @@ open class StorageTableSpec(
     val supportExpiration: Boolean,
     val schemaVersion: Long = 0
 ) {
+    /**
+     * Upgrades an existing table whose persisted [schemaVersion] differs from this spec's
+     * [schemaVersion].
+     *
+     * The default implementation throws [IllegalStateException]. Subclasses can override this to
+     * migrate or clear data from [oldTable] before the upgraded table is created.
+     *
+     * @param oldTable the existing [BaseStorageTable] using the previous schema.
+     * @throws IllegalStateException if schema upgrades are not supported by this table spec.
+     */
     open suspend fun schemaUpgrade(oldTable: BaseStorageTable) {
         throw IllegalStateException("Schema change is not supported for '${oldTable.spec.name}'")
     }

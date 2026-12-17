@@ -5,6 +5,11 @@ import kotlinx.io.bytestring.ByteStringBuilder
 import kotlinx.io.bytestring.append
 
 
+/**
+ * ASN.1 SEQUENCE constructed value containing an ordered list of [ASN1Object] elements.
+ *
+ * @property elements the ordered list of ASN.1 objects in the sequence.
+ */
 class ASN1Sequence(val elements: List<ASN1Object>): ASN1Object(
         cls = ASN1TagClass.UNIVERSAL,
         enc = ASN1Encoding.CONSTRUCTED,
@@ -39,6 +44,7 @@ class ASN1Sequence(val elements: List<ASN1Object>): ASN1Object(
     }
 
     companion object {
+        /** The universal ASN.1 tag number for SEQUENCE (`0x10`). */
         const val TAG_NUMBER = 0x10
 
         /**

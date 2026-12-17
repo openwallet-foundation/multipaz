@@ -40,6 +40,11 @@ class ASN1BitString(
         return "ASN1BitString(${renderBitString()})"
     }
 
+    /**
+     * Converts the bit string into a [BooleanArray], excluding any trailing [numUnusedBits].
+     *
+     * @return a [BooleanArray] with one element per bit, ordered from most significant to least significant.
+     */
     fun asBooleans(): BooleanArray {
         val result = mutableListOf<Boolean>()
         for (n in IntRange(0, value.size*8 - numUnusedBits - 1)) {
@@ -73,6 +78,7 @@ class ASN1BitString(
     }
 
     companion object {
+        /** The universal ASN.1 tag number for BIT STRING (`0x03`). */
         const val TAG_NUMBER = 0x03
 
         private fun encodeBooleans(booleanValues: BooleanArray): ByteString {

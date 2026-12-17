@@ -3,6 +3,9 @@ package org.multipaz.asn1
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
 
+/**
+ * ASN.1 NULL primitive value.
+ */
 class ASN1Null(): ASN1PrimitiveValue(tag = TAG_NUMBER) {
 
     override fun encode(builder: ByteStringBuilder) {
@@ -18,6 +21,7 @@ class ASN1Null(): ASN1PrimitiveValue(tag = TAG_NUMBER) {
     }
 
     companion object {
+        /** The universal ASN.1 tag number for NULL (`0x05`). */
         const val TAG_NUMBER = 0x05
 
         /**

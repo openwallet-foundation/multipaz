@@ -83,8 +83,11 @@ class SecureAreaRepository private constructor(
      * Builder for [SecureAreaRepository].
      */
     class Builder {
+        /** Map of directly registered [SecureArea] instances keyed by [SecureArea.identifier]. */
         val byIdentifier = mutableMapOf<String, SecureArea>()
+        /** Map of lazy factory functions keyed by identifier prefix (the substring before `'?'`). */
         val factories = mutableMapOf<String, suspend (String) -> SecureArea?>()
+        /** List of [SecureAreaProvider] instances registered with [addProvider]. */
         val providers = mutableListOf<SecureAreaProvider<*>>()
 
         /**

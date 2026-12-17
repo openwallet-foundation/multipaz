@@ -24,6 +24,7 @@ import kotlin.reflect.cast
  * generated State.register method.
  */
 class RpcDispatcherLocal private constructor(
+    /** [BackendEnvironment] installed in the coroutine context when dispatching RPC calls. */
     val environment: BackendEnvironment,
     private val cipher: SimpleCipher,
     private val targetMap: Map<String, TargetItem<*>>,
@@ -33,9 +34,22 @@ class RpcDispatcherLocal private constructor(
         Pair(pair.second.stateClass, pair.first)
     }.toMap()
 
+    /**
+     * Builder for constructing an [RpcDispatcherLocal] by registering RPC state endpoints and
+     * their method handlers.
+     */
     class Builder {
         private val targetMap = mutableMapOf<String, TargetItem<*>>()
 
+        /**
+         * Registers an RPC endpoint [target] backed by state class [stateClass].
+         *
+         * @param target endpoint path name for the RPC state class.
+         * @param stateClass [KClass] of the state object handled by this endpoint.
+         * @param stateSerializer function that serializes a [StateT] instance to a CBOR [DataItem].
+         * @param stateDeserializer function that deserializes a CBOR [DataItem] into a [StateT] instance.
+         * @param block configuration block invoked on [TargetBuilder] to register method handlers.
+         */
         fun<StateT: Any> addEndpoint(
             target: String,
             stateClass: KClass<StateT>,
@@ -47,6 +61,14 @@ class RpcDispatcherLocal private constructor(
             targetMap[target] = builder.build()
         }
 
+        /**
+         * Builds an [RpcDispatcherLocal] with the registered endpoints.
+         *
+         * @param environment [BackendEnvironment] made available to dispatched RPC calls.
+         * @param cipher [SimpleCipher] used to encrypt and decrypt serialized state blobs.
+         * @param exceptionMap [RpcExceptionMap] used to serialize exceptions thrown by RPC methods.
+         * @return the configured [RpcDispatcherLocal] instance.
+         */
         fun build(
             environment: BackendEnvironment,
             cipher: SimpleCipher,
@@ -56,6 +78,11 @@ class RpcDispatcherLocal private constructor(
         }
     }
 
+    /**
+     * Builder for configuring RPC method handlers and creation behavior for a single [StateT] endpoint.
+     *
+     * @param StateT backend state class type handled by this endpoint.
+     */
     class TargetBuilder<StateT: Any>(
         private val stateClass: KClass<StateT>,
         private val stateSerializer: (StateT) -> DataItem,
@@ -64,10 +91,20 @@ class RpcDispatcherLocal private constructor(
         private var creatable = false
         private val postMap = mutableMapOf<String, suspend (RpcDispatcherLocal, StateT, List<DataItem>) -> DataItem>()
 
+        /**
+         * Registers a handler for RPC method [method] on this endpoint.
+         *
+         * @param method RPC method name.
+         * @param impl suspending handler invoked with the dispatcher, state object, and decoded
+         *   argument list, returning the CBOR [DataItem] result.
+         */
         fun dispatch(method: String, impl: suspend (RpcDispatcherLocal, StateT, List<DataItem>) -> DataItem) {
             postMap[method] = impl
         }
 
+        /**
+         * Marks this endpoint as directly creatable by clients using an empty initial state.
+         */
         fun creatable() {
             this.creatable = true
         }
@@ -86,6 +123,13 @@ class RpcDispatcherLocal private constructor(
         }
     }
 
+    /**
+     * Decodes and decrypts a serialized RPC stub parameter into its backend state object.
+     *
+     * @param stateParameter CBOR array `[target, encryptedState]` representing an RPC stub parameter.
+     * @return the deserialized backend state object.
+     * @throws SimpleCipher.DataTamperedException if decrypting the state blob fails.
+     */
     suspend fun decodeStateParameter(stateParameter: DataItem): Any {
         val stateArray = stateParameter.asArray
         val item = targetMap[stateArray[0].asTstr]!!
@@ -94,6 +138,13 @@ class RpcDispatcherLocal private constructor(
         )
     }
 
+    /**
+     * Serializes and encrypts a backend state object returned by an RPC method as `[target, encryptedState]`.
+     *
+     * @param result the backend state object to encode.
+     * @return a CBOR array containing the endpoint target name and encrypted state bytes.
+     * @throws IllegalStateException if [result]'s class was not registered as an endpoint.
+     */
     suspend fun encodeStateResult(result: Any): DataItem {
         val target = stateMap[result::class]
             ?: throw IllegalStateException("${result::class.simpleName} was not registered")

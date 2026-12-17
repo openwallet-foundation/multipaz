@@ -22,8 +22,13 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 
+/**
+ * Holds the validated session identifier and the next single-use nonce issued to a client.
+ */
 class RpcNonceAndSession(
+    /** Encrypted next nonce that the client must present on its subsequent RPC call. */
     val nextNonce: ByteString,
+    /** Identifier of the active client authorization session. */
     val sessionId: String
 ) {
     companion object {

@@ -13,7 +13,10 @@ import org.multipaz.documenttype.DocumentAttributeSensitivity
  * See https://ageverification.dev/ for more details about this document type.
  */
 object AgeVerification {
+    /** The ISO mdoc docType used for Age Verification. */
     const val AV_DOCTYPE = "eu.europa.ec.av.1"
+
+    /** The ISO mdoc namespace used for Age Verification. */
     const val AV_NAMESPACE = "eu.europa.ec.av.1"
 
     /**

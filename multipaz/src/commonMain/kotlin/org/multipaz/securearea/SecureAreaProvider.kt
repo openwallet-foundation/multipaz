@@ -34,5 +34,10 @@ class SecureAreaProvider<out T: SecureArea>(
     private val deferred: Deferred<T> =
         CoroutineScope(context).async(context, CoroutineStart.LAZY, provider)
 
+    /**
+     * Awaits creation of and returns the [SecureArea] instance.
+     *
+     * @return the initialized [SecureArea] instance.
+     */
     suspend fun get(): T = deferred.await()
 }

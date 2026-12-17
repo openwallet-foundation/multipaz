@@ -455,6 +455,12 @@ class SoftwareSecureArea private constructor(
         return listOf(unlockData)
     }
 
+    /**
+     * Default [KeyUnlockDataProvider] used when no provider is present in the coroutine context.
+     *
+     * Prompts the user via [PromptModel] for a passphrase and/or device user authentication as
+     * required by the key.
+     */
     object DefaultKeyUnlockDataProvider: KeyUnlockDataProvider {
         override suspend fun getKeyUnlockData(
             secureArea: SecureArea,
@@ -535,6 +541,7 @@ class SoftwareSecureArea private constructor(
     companion object {
         private const val TAG = "SoftwareSecureArea"
 
+        /** Identifier for [SoftwareSecureArea] instances (`"SoftwareSecureArea"`). */
         const val IDENTIFIER = "SoftwareSecureArea"
 
         /**

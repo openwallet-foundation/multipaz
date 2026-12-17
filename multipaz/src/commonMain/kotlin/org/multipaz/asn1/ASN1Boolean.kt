@@ -3,7 +3,11 @@ package org.multipaz.asn1
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
 
+/**
+ * ASN.1 BOOLEAN primitive value.
+ */
 class ASN1Boolean internal constructor(
+    /** The boolean value. */
     val value: Boolean,
     /**
      * The content octet this value was decoded from, or the canonical octet when the value was
@@ -39,6 +43,7 @@ class ASN1Boolean internal constructor(
     }
 
     companion object {
+        /** The universal ASN.1 tag number for BOOLEAN (`0x01`). */
         const val TAG_NUMBER = 0x01
 
         /**

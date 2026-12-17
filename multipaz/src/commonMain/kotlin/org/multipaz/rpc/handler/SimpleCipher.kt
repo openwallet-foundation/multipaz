@@ -26,5 +26,8 @@ interface SimpleCipher {
      */
     suspend fun decrypt(ciphertext: ByteString): ByteString
 
+    /**
+     * Exception thrown by [decrypt] when ciphertext authentication fails or data was tampered with.
+     */
     class DataTamperedException : IllegalArgumentException()
 }

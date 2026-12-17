@@ -348,6 +348,16 @@ sealed class EcPrivateKey(
             }
         }
 
+        /**
+         * Gets an [EcPrivateKey] from a CBOR [DataItem] encoding a COSE_Key.
+         *
+         * @param dataItem the [DataItem] encoding the key, must have been encoded with [toDataItem].
+         * @return the parsed [EcPrivateKey].
+         * @throws IllegalArgumentException if [dataItem] is not a valid COSE_Key for an EC private
+         *   key or uses an unsupported curve or key type.
+         * @throws IllegalStateException if [dataItem] has invalid COSE_Key label keys or fails
+         *   key-parameter validation.
+         */
         fun fromDataItem(dataItem: DataItem): EcPrivateKey {
             return fromCoseKey(CoseKey.fromDataItem(dataItem))
         }

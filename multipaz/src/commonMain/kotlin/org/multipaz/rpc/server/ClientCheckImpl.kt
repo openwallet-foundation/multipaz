@@ -6,6 +6,10 @@ import org.multipaz.rpc.auth.ClientCheck
 import org.multipaz.rpc.backend.RpcAuthBackendDelegate
 import org.multipaz.rpc.handler.RpcAuthInspector
 
+/**
+ * Server-side [ClientCheck] implementation that echoes ping messages after verifying client
+ * authorization via [RpcAuthBackendDelegate].
+ */
 @RpcState(
     endpoint = "client_check",
     creatable = true

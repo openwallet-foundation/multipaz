@@ -29,7 +29,10 @@ import org.multipaz.documenttype.Icon
  * Document Type.
  */
 object VaccinationDocument {
+    /** The MICOV attestation ISO mdoc namespace. */
     const val MICOV_ATT_NAMESPACE = "org.micov.attestation.1"
+
+    /** The MICOV vaccination and test record (`vtr`) ISO mdoc namespace. */
     const val MICOV_VTR_NAMESPACE = "org.micov.vtr.1"
 
     /**

@@ -18,6 +18,17 @@ import org.multipaz.prompt.PromptDismissedException
 import org.multipaz.prompt.TransactionDataRendererNotAvailableException
 import org.multipaz.prompt.checkMissingTransactionDataRenderer
 
+/**
+ * Composable dialog that prompts the user for consent when presenting credentials.
+ *
+ * Driven by a [PromptDialogModel], this displays a [ConsentModalBottomSheet] while a consent
+ * request is active and refuses requests whose transaction data has no usable
+ * [TransactionDataRendererCompose] in the repository.
+ *
+ * @param model the dialog model managing the consent prompt request state and result channel.
+ * @param imageLoader an [ImageLoader] to load images from the network, or `null`.
+ * @param maxHeight the maximum height of the bottom sheet, or `null` if not restricted.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ConsentPromptDialog(

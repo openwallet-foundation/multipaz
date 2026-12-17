@@ -77,6 +77,13 @@ enum class EcCurve(
             "brainpoolP512r1" to BRAINPOOLP512R1,
         )
 
+        /**
+         * Gets an [EcCurve] from its COSE curve identifier.
+         *
+         * @param coseCurveIdentifier the COSE curve identifier.
+         * @return the corresponding [EcCurve].
+         * @throws IllegalArgumentException if there is no [EcCurve] for [coseCurveIdentifier].
+         */
         fun fromInt(coseCurveIdentifier: Int): EcCurve =
             EcCurve.values().find { it.coseCurveIdentifier == coseCurveIdentifier }
                 ?: throw IllegalArgumentException("No curve with COSE identifier $coseCurveIdentifier")
@@ -178,6 +185,10 @@ enum class EcCurve(
             X448 -> Algorithm.UNSET
         }
 
+    /**
+     * The default key agreement algorithm for the curve, or [Algorithm.UNSET] if the curve does not
+     * support key agreement.
+     */
     val defaultKeyAgreementAlgorithm: Algorithm
         get() = when (this) {
             P256 -> Algorithm.ECDH_P256

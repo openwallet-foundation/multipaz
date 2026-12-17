@@ -33,6 +33,12 @@ class RpcNotifierPoll(private val poll: RpcPoll) : RpcNotifier {
         pollSetFlow.emit(PollItem(key, null))
     }
 
+    /**
+     * Runs the long-polling notification loop until the coroutine is cancelled.
+     *
+     * Tracks active subscriptions added via [register] and [unregister], polls [poll] for events,
+     * and dispatches deserialized notifications to their registered flows.
+     */
     suspend fun loop() {
         val pollMap = mutableMapOf<RpcPoll.PollKey, Target<*>>()
         var consumeToken = ""

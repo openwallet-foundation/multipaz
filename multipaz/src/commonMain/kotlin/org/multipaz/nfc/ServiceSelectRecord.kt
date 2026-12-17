@@ -5,10 +5,23 @@ import org.multipaz.util.getUInt8
 import kotlinx.io.bytestring.ByteStringBuilder
 import kotlinx.io.bytestring.decodeToString
 
+/**
+ * Service Select Record.
+ *
+ * Reference: NFC Forum Tag NDEF Exchange Protocol (TNEP) specification.
+ *
+ * @property serviceName the name URI of the TNEP service to select.
+ */
 data class ServiceSelectRecord(
     val serviceName: String
 ) {
 
+    /**
+     * Converts this record into an [NdefRecord].
+     *
+     * @return an [NdefRecord] encoding this Service Select record.
+     * @throws IllegalArgumentException if [serviceName] length is 256 or greater.
+     */
     fun toNdefRecord(): NdefRecord {
         require(serviceName.length < 256) { "Service Name length must be shorter than 256" }
         val bsb = ByteStringBuilder()
@@ -22,6 +35,14 @@ data class ServiceSelectRecord(
     }
 
     companion object {
+        /**
+         * Checks if [record] is a Service Select record and parses it if so.
+         *
+         * @param record the [NdefRecord] to check and parse.
+         * @return a [ServiceSelectRecord], or `null` if [record] is not a Service Select record.
+         * @throws IllegalArgumentException if [record] has the Service Select type but an invalid
+         *   payload length.
+         */
         fun fromNdefRecord(record: NdefRecord): ServiceSelectRecord? {
             if (record.tnf != NdefRecord.Tnf.WELL_KNOWN ||
                 record.type != Nfc.RTD_SERVICE_SELECT) {

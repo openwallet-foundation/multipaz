@@ -40,6 +40,7 @@ import kotlin.coroutines.CoroutineContext
 abstract class PromptModel protected constructor(
     builder: Builder
 ) : CoroutineContext.Element {
+    /** [CoroutineContext.Key] used to retrieve a [PromptModel] from a [CoroutineContext]. */
     object Key: CoroutineContext.Key<PromptModel>
 
     override val key: CoroutineContext.Key<PromptModel>
@@ -59,6 +60,10 @@ abstract class PromptModel protected constructor(
 
     abstract val promptModelScope: CoroutineScope
 
+    /**
+     * Function to convert a [Reason] into human-readable [Reason.HumanReadable] text for prompt
+     * dialogs.
+     */
     val toHumanReadable: ConvertToHumanReadableFn = builder.toHumanReadable
 
     init {
@@ -89,13 +94,22 @@ abstract class PromptModel protected constructor(
     /**
      * Builder for [PromptModel].
      *
-     *
+     * @property toHumanReadable function to convert a [Reason] into human-readable
+     *   [Reason.HumanReadable] text for prompt dialogs.
      */
     abstract class Builder(
         val toHumanReadable: ConvertToHumanReadableFn
     ) {
         internal val promptDialogModels = mutableMapOf<PromptDialogModel.DialogType<*>, PromptDialogModel<*,*>>()
 
+        /**
+         * Registers a [PromptDialogModel] with this builder.
+         *
+         * @param dialogModel the [PromptDialogModel] instance to register.
+         * @return the [Builder].
+         * @throws IllegalStateException if a dialog model with the same [PromptDialogModel.dialogType]
+         *   is already registered.
+         */
         fun<PromptDialogModelT: PromptDialogModel<*,*>> addPromptDialogModel(
             dialogModel: PromptDialogModelT
         ) = apply {
@@ -104,6 +118,13 @@ abstract class PromptModel protected constructor(
             promptDialogModels[dialogType] = dialogModel
         }
 
+        /**
+         * Registers the common [PromptDialogModel] implementations ([PassphrasePromptDialogModel],
+         * [ConsentPromptDialogModel], [FaceMatcherPromptDialogModel],
+         * [FaceMatcherLivenessPromptDialogModel], and [ScanNfcPromptDialogModel]).
+         *
+         * @return the [Builder].
+         */
         open fun addCommonDialogs() = apply {
             addPromptDialogModel(PassphrasePromptDialogModel())
             addPromptDialogModel(ConsentPromptDialogModel())
@@ -112,6 +133,11 @@ abstract class PromptModel protected constructor(
             addPromptDialogModel(ScanNfcPromptDialogModel())
         }
 
+        /**
+         * Builds the [PromptModel] with the registered dialog models.
+         *
+         * @return the constructed [PromptModel].
+         */
         abstract fun build(): PromptModel
     }
 

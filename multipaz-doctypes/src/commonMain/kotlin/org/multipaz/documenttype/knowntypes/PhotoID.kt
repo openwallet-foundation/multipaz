@@ -21,9 +21,16 @@ import org.multipaz.documenttype.PortraitEquivalenceRequest
  * (This is based on ISO/IEC JTC 1/SC 17/WG 4 N 4862 from 2025-12-04)
  */
 object PhotoID {
+    /** The ISO mdoc docType used for PhotoID according to ISO/IEC 23220-4. */
     const val PHOTO_ID_DOCTYPE = "org.iso.23220.photoid.1"
+
+    /** The ISO/IEC TS 23220-2 mdoc namespace used for core PhotoID data elements. */
     const val ISO_23220_2_NAMESPACE = "org.iso.23220.1"
+
+    /** The ISO/IEC 23220-4 mdoc namespace used for PhotoID-specific data elements. */
     const val PHOTO_ID_NAMESPACE = "org.iso.23220.photoid.1"
+
+    /** The ISO/IEC 23220-4 mdoc namespace used for ICAO 9303 Part 10 eMRTD data groups. */
     const val DATAGROUPS_NAMESPACE = "org.iso.23220.datagroups.1"
 
     /**

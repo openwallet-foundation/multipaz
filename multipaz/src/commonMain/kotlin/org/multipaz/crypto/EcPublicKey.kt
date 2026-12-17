@@ -271,6 +271,15 @@ sealed class EcPublicKey(
             }
         }
 
+        /**
+         * Gets an [EcPublicKey] from a CBOR [DataItem] encoding a COSE_Key.
+         *
+         * @param dataItem the [DataItem] encoding the key, must have been encoded with [toDataItem].
+         * @return the parsed [EcPublicKey].
+         * @throws IllegalArgumentException if [dataItem] is malformed, uses an unsupported key type
+         *   or curve, or contains invalid or off-curve key parameters.
+         * @throws IllegalStateException if [dataItem] contains a non-integer, non-text label key.
+         */
         fun fromDataItem(dataItem: DataItem): EcPublicKey {
             return CoseKey.fromDataItem(dataItem).ecPublicKey
         }

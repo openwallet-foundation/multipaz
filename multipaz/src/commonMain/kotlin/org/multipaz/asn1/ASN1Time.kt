@@ -16,6 +16,12 @@ import kotlinx.io.bytestring.decodeToString
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
+/**
+ * ASN.1 UTCTime or GeneralizedTime primitive value.
+ *
+ * @property value the point in time represented by this ASN.1 time value.
+ * @param tag the ASN.1 time tag number (see [ASN1TimeTag]), defaulting to [pickDefaultTag].
+ */
 class ASN1Time(
     val value: Instant,
     tag: Int = pickDefaultTag(value).tag
@@ -156,9 +162,16 @@ class ASN1Time(
         private val twoDigitYearRangeStart = Instant.parse("1950-01-01T00:00:00Z")
         private val twoDigitYearRangeEnd = Instant.parse("2050-01-01T00:00:00Z")
 
-        // For time in certificates the rule is to use 2 digit year through year 2049 and
-        // four-digit year after that. We might as well use it as a general default.
-        // See https://datatracker.ietf.org/doc/html/rfc5280#section-4.1.2.5
+        /**
+         * Selects the default ASN.1 time tag for [value] according to RFC 5280 section 4.1.2.5.
+         *
+         * Uses [ASN1TimeTag.UTC_TIME] (2-digit year) for instants from 1950 through 2049 UTC and
+         * [ASN1TimeTag.GENERALIZED_TIME] (4-digit year) outside that range. See
+         * https://datatracker.ietf.org/doc/html/rfc5280#section-4.1.2.5
+         *
+         * @param value the [Instant] to choose a time tag for.
+         * @return the recommended [ASN1TimeTag] for encoding [value].
+         */
         fun pickDefaultTag(value: Instant): ASN1TimeTag {
             return if (twoDigitYearRangeStart <= value && value < twoDigitYearRangeEnd) {
                 ASN1TimeTag.UTC_TIME

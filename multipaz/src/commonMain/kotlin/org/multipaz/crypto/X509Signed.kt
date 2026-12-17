@@ -36,10 +36,16 @@ import kotlin.io.encoding.ExperimentalEncodingApi
  *  - extensions
  */
 sealed class X509Signed() {
+    /** The DER-encoded bytes of this signed X.509 structure. */
     abstract val encoded: ByteString
     protected abstract val name: String
     protected abstract val extensionTag: Int
 
+    /**
+     * Serializes this signed X.509 structure as a CBOR [Bstr] containing [encoded].
+     *
+     * @return a CBOR [DataItem] encoding [encoded].
+     */
     fun toDataItem(): DataItem = Bstr(encoded)
 
     /**
@@ -205,6 +211,13 @@ sealed class X509Signed() {
     val nonCriticalExtensionOIDs: Set<String>
         get() = getExtensionOIDs(false)
 
+    /**
+     * Extracts the ASN.1 `SEQUENCE` of X.509 extensions from the TBS structure, if present.
+     *
+     * @return the decoded [ASN1Sequence] of extensions, or `null` if no extensions block is present.
+     * @throws IllegalArgumentException if multiple extension blocks are present or the extensions
+     *   block does not decode as an [ASN1Sequence].
+     */
     fun getExtensionsSeq(): ASN1Sequence? {
         var found: ASN1Sequence? = null
         for (elem in tbs.elements) {

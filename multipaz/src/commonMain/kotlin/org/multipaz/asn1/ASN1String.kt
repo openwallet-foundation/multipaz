@@ -4,6 +4,12 @@ import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.ByteStringBuilder
 import kotlinx.io.bytestring.decodeToString
 
+/**
+ * ASN.1 string primitive value.
+ *
+ * @property value the string value.
+ * @param tag the ASN.1 string tag number (see [ASN1StringTag]), defaulting to [ASN1StringTag.UTF8_STRING].
+ */
 class ASN1String(
     val value: String,
     tag: Int = ASN1StringTag.UTF8_STRING.tag

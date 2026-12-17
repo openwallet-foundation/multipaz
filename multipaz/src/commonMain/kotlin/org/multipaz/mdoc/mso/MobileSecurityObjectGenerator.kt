@@ -105,6 +105,14 @@ class MobileSecurityObjectGenerator(
         valueDigestsInner.end()
     }
 
+    /**
+     * Populates the `ValueDigests` mapping by calculating digests for all items in
+     * [issuerNamespaces].
+     *
+     * @param issuerNamespaces the [IssuerNamespaces] containing items whose digests are calculated
+     *   using the configured digest algorithm.
+     * @return the [MobileSecurityObjectGenerator].
+     */
     suspend fun addValueDigests(
         issuerNamespaces: IssuerNamespaces
     ) = apply {

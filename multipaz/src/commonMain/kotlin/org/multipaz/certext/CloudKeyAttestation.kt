@@ -40,6 +40,11 @@ data class CloudKeyAttestation(
     val passphrase: Boolean,
     val userAuthentication: Set<CloudUserAuthType>
 ) {
+    /**
+     * Encodes this [CloudKeyAttestation] as a CBOR [DataItem].
+     *
+     * @return a CBOR map representing this attestation.
+     */
     fun toDataItem() = buildCborMap {
         put("challenge", challenge)
         put("passphrase", passphrase)
@@ -47,6 +52,14 @@ data class CloudKeyAttestation(
     }
 
     companion object {
+        /**
+         * Decodes a [CloudKeyAttestation] from a CBOR [DataItem].
+         *
+         * @param dataItem a CBOR map encoding a [CloudKeyAttestation].
+         * @return the decoded [CloudKeyAttestation].
+         * @throws IllegalArgumentException if [dataItem] is not a CBOR map or a field has an unexpected type.
+         * @throws IllegalStateException if a required field is missing from [dataItem].
+         */
         fun fromDataItem(dataItem: DataItem) = CloudKeyAttestation(
             challenge = dataItem["challenge"].asBstr,
             passphrase = dataItem["passphrase"].asBoolean,

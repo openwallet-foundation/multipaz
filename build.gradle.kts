@@ -199,7 +199,6 @@ subprojects {
 
         extensions.configure<io.gitlab.arturbosch.detekt.extensions.DetektExtension> {
             config.setFrom(files("$rootDir/config/detekt/detekt.yml"))
-            baseline = file("$projectDir/config/detekt/baseline.xml")
             val mainSourceDirs = file("src").listFiles()
                 ?.filter { it.isDirectory && (it.name == "main" || it.name.endsWith("Main")) }
                 ?.flatMap { listOf(File(it, "kotlin"), File(it, "java")) }

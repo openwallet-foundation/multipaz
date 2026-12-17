@@ -165,6 +165,7 @@ class SdJwt private constructor(
         jwtBody["cnf"]?.jsonObject["jwk"]?.jsonObject?.let { PublicKey.fromJwk(it) }
     }
 
+    /** The parsed `status` claim in the issuer-signed JWT, if present. */
     val revocationStatus: RevocationStatus? by lazy {
         jwtBody["status"]?.let { RevocationStatus.fromJson(it) }
     }

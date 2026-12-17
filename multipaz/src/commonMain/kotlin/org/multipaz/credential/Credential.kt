@@ -104,6 +104,9 @@ abstract class Credential {
      */
     abstract val credentialType: String
 
+    /**
+     * A stable unique identifier for this credential within its [document].
+     */
     val identifier: String
         get() = _identifier!!
 
@@ -180,6 +183,11 @@ abstract class Credential {
         this.document = document
     }
 
+    /**
+     * Persists this credential to [DocumentStore]-managed storage and adds it to [document].
+     *
+     * @throws IllegalStateException if this credential has already been added to a document.
+     */
     suspend fun addToDocument() {
         check(_identifier == null)
         val table = document.store.storage.getTable(credentialTableSpec)
@@ -257,6 +265,10 @@ abstract class Credential {
      */
     val document: Document
 
+    /**
+     * The identifier of the existing [Credential] that this credential will replace upon
+     * certification, or `null` if it is not a replacement or has already been certified.
+     */
     @Volatile
     var replacementForIdentifier: String? = null
         private set

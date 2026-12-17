@@ -69,6 +69,15 @@ data class X509Crl(override val encoded: ByteString): X509Signed() {
         }
 
 
+    /**
+     * Builder for an [X509Crl].
+     *
+     * @param signingKey the key to sign the TBS CRL with.
+     * @param issuer the issuer of the CRL.
+     * @param thisUpdate the point in time when the CRL is issued (truncated to whole seconds).
+     * @param nextUpdate the point in time when the next CRL is expected to be issued (truncated
+     *   to whole seconds), or `null` to omit `nextUpdate`.
+     */
     class Builder(
         signingKey: AsymmetricKey,
         issuer: X500Name,
@@ -79,6 +88,13 @@ data class X509Crl(override val encoded: ByteString): X509Signed() {
         override val extensionTag: Int = EXTENSION_TAG
         private val revoked = mutableListOf<ASN1Sequence>()
 
+        /**
+         * Adds a revoked certificate entry to the CRL.
+         *
+         * @param serial the serial number of the revoked certificate.
+         * @param time the revocation timestamp (truncated to whole seconds).
+         * @return this builder.
+         */
         fun addRevoked(serial: ASN1Integer, time: Instant): Builder {
             if (time.nanosecondsOfSecond != 0) {
                 Logger.w(TAG, "Truncating fractional seconds of revocation time")
@@ -91,6 +107,13 @@ data class X509Crl(override val encoded: ByteString): X509Signed() {
             return this
         }
 
+        /**
+         * Builds the signed [X509Crl].
+         *
+         * @return the built [X509Crl].
+         * @throws IllegalArgumentException if [signingKey]'s algorithm is not supported for X.509
+         *   signing.
+         */
         suspend fun build(): X509Crl =
             X509Crl(ASN1.encode(buildASN1()))
 
@@ -177,6 +200,7 @@ data class X509Crl(override val encoded: ByteString): X509Signed() {
         private const val NAME = "X509 CRL"
         private const val EXTENSION_TAG = 0
 
+        /** Log tag used by [X509Crl]. */
         const val TAG = "X509Crl"
 
         /**
@@ -201,6 +225,19 @@ data class X509Crl(override val encoded: ByteString): X509Signed() {
     }
 }
 
+/**
+ * Builds a new [X509Crl].
+ *
+ * @param signingKey the key to sign the TBS CRL with.
+ * @param issuer the issuer of the CRL.
+ * @param thisUpdate the point in time when the CRL is issued (truncated to whole seconds).
+ * @param nextUpdate the point in time when the next CRL is expected to be issued (truncated
+ *   to whole seconds), or `null` to omit `nextUpdate`.
+ * @param block the builder action.
+ * @return an [X509Crl].
+ * @throws IllegalArgumentException if [signingKey]'s algorithm is not supported for X.509
+ *   signing.
+ */
 suspend inline fun buildX509Crl(
     signingKey: AsymmetricKey,
     issuer: X500Name,

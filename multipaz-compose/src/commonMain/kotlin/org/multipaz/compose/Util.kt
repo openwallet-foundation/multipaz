@@ -10,6 +10,12 @@ import org.multipaz.facematch.OverlayFrame
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 
+/**
+ * Information about an installed application.
+ *
+ * @property name the display name of the application.
+ * @property icon the application's icon as an [ImageBitmap].
+ */
 data class ApplicationInfo(
     val name: String,
     val icon: ImageBitmap

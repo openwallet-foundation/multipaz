@@ -15,6 +15,15 @@ import org.multipaz.rpc.handler.RpcAuthException
  */
 @RpcInterface
 interface ClientCheck {
+    /**
+     * Echoes [message] back from the server to verify that client RPC authorization works end-to-end.
+     *
+     * When invoked through an authorized RPC dispatcher, fails with [RpcAuthException] if client
+     * authentication fails.
+     *
+     * @param message string to send to the server and receive back unchanged.
+     * @return the echoed [message] string.
+     */
     @RpcMethod
     suspend fun ping(message: String): String
 }

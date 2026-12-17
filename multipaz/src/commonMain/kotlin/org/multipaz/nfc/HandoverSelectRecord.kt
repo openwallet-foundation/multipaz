@@ -10,12 +10,21 @@ import kotlinx.io.bytestring.ByteStringBuilder
  *
  * Reference: NFC Forum Connection Handover section 6.1 Handover Select Record
  *
+ * @property version the Connection Handover version byte.
+ * @property embeddedMessage the nested [NdefMessage] embedded in the record.
  */
 data class HandoverSelectRecord(
     val version: Int,
     val embeddedMessage: NdefMessage
 ) {
 
+    /**
+     * Generates an [NdefRecord] representing this Handover Select record.
+     *
+     * @return an [NdefRecord] encoding this record.
+     * @throws IllegalStateException if [version] is 256 or greater.
+     * @throws IllegalArgumentException if [version] is negative.
+     */
     fun generateNdefRecord(): NdefRecord {
         check(version < 256) { "Version must fit in one byte" }
         val bsb = ByteStringBuilder()
@@ -29,6 +38,14 @@ data class HandoverSelectRecord(
     }
 
     companion object {
+        /**
+         * Checks if [record] is a Handover Select record and parses it if so.
+         *
+         * @param record the [NdefRecord] to check and parse.
+         * @return a [HandoverSelectRecord], or `null` if [record] is not a Handover Select record.
+         * @throws IllegalArgumentException if [record] has the Handover Select type but has an
+         *   empty payload or an invalid embedded NDEF message.
+         */
         fun fromNdefRecord(record: NdefRecord): HandoverSelectRecord? {
             if (record.tnf != NdefRecord.Tnf.WELL_KNOWN ||
                 record.type != Nfc.RTD_HANDOVER_SELECT) {

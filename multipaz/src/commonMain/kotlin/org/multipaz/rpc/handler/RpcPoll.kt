@@ -21,17 +21,35 @@ interface RpcPoll {
      */
     suspend fun poll(consumeToken: String, pollKeys: List<PollKey>): PollResult
 
-    data class PollKey(val target: String, val opaqueState: DataItem)
+    /**
+     * Identifies a backend RPC object to poll for notifications.
+     */
+    data class PollKey(
+        /** Target RPC endpoint name. */
+        val target: String,
+        /** Opaque CBOR [DataItem] identifying the backend object state. */
+        val opaqueState: DataItem
+    )
 
+    /**
+     * Notification result returned by [poll].
+     */
     data class PollResult(
+        /** Token to pass to the next [poll] call to acknowledge receipt of this notification. */
         val consumeToken: String,
+        /** Zero-based index into `pollKeys` identifying the object that produced the notification. */
         val index: Int,
+        /** CBOR [DataItem] payload of the notification. */
         val notification: DataItem
     )
 
+    /**
+     * Exception thrown by [poll] when no notification arrives before the poll timeout expires.
+     */
     class TimeoutException : Exception()
 
     companion object {
+        /** An [RpcPoll] implementation that emits no notifications and times out after 1 second. */
         val SILENT = object : RpcPoll {
             override suspend fun poll(consumeToken: String, pollKeys: List<PollKey>): PollResult {
                 delay(1.seconds)

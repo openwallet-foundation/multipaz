@@ -3,6 +3,8 @@ package org.multipaz.cbor
 
 /**
  * CBOR major types.
+ *
+ * @property type the numeric CBOR major type identifier (0..7).
  */
 enum class MajorType(val type: Int) {
     /**

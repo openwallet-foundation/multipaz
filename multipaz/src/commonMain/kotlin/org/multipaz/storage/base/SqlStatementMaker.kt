@@ -2,14 +2,27 @@ package org.multipaz.storage.base
 
 import org.multipaz.storage.StorageTableSpec
 
+/**
+ * Generates SQL statements and `WHERE` condition fragments for operations on a SQL table described
+ * by [spec].
+ *
+ * When a non-null `collationCharset` is provided, text columns (`id` and `partitionId`) are created
+ * with `COLLATE latin1_bin`.
+ */
 class SqlStatementMaker(
+    /** Specification of the table for which SQL statements are generated. */
     val spec: StorageTableSpec,
+    /** SQL column type used for text columns (`id` and, when partitioned, `partitionId`). */
     val textType: String,
+    /** SQL column type used for the binary payload column (`data`). */
     val blobType: String,
+    /** SQL column type used for the 64-bit expiration timestamp column (`expiration`). */
     val longType: String,
+    /** Whether `UPDATE` and `DELETE` statements append a `RETURNING 1` clause. */
     val useReturningClause: Boolean,
     collationCharset: String?
 ) {
+    /** SQL table name derived by prefixing [StorageTableSpec.name] with `"Mz"`. */
     val tableName = "Mz${spec.name}"
 
     private val collation = if (collationCharset != null) "COLLATE latin1_bin" else ""
@@ -50,6 +63,7 @@ class SqlStatementMaker(
         "PRIMARY KEY(id)"
     }
 
+    /** SQL `CREATE TABLE IF NOT EXISTS` statement for creating the table. */
     val createTableStatement =
         """
             CREATE TABLE IF NOT EXISTS $tableName (
@@ -61,6 +75,10 @@ class SqlStatementMaker(
             )
         """.trimIndent()
 
+    /**
+     * SQL `SELECT` statement to fetch `data` for a non-expired record by `id` (and `partitionId`
+     * if partitioned).
+     */
     val getStatement get() =
         """
             SELECT data
@@ -87,6 +105,10 @@ class SqlStatementMaker(
         return "id = ? $partitionCondition $expirationCheck"
     }
 
+    /**
+     * SQL `DELETE` statement to remove a specific record by `id` (and `partitionId` if
+     * partitioned) when expired.
+     */
     val purgeExpiredWithIdStatement =
         """
             DELETE
@@ -107,6 +129,7 @@ class SqlStatementMaker(
         return "id = ? $partitionCondition AND expiration < $timeSeconds"
     }
 
+    /** SQL `INSERT` statement to insert a new record into the table. */
     val insertStatement: String = run {
         val names = StringBuilder()
         val values = StringBuilder()
@@ -125,6 +148,7 @@ class SqlStatementMaker(
         "INSERT INTO $tableName ($names) VALUES($values)"
     }
 
+    /** SQL `UPDATE` statement to update `data` for an existing non-expired record. */
     val updateStatement =
         """
             UPDATE $tableName SET data = ?
@@ -132,6 +156,10 @@ class SqlStatementMaker(
             $returning
         """.trimIndent()
 
+    /**
+     * SQL `UPDATE` statement to update both `data` and `expiration` for an existing non-expired
+     * record.
+     */
     val updateWithExpirationStatement =
         """
             UPDATE $tableName SET data = ?, expiration = ?
@@ -139,6 +167,12 @@ class SqlStatementMaker(
             $returning
         """.trimIndent()
 
+    /**
+     * Builds a SQL `SELECT` statement to enumerate records in lexicographic order by `id`.
+     *
+     * @param withData `true` to select both `id` and `data`, or `false` to select only `id`.
+     * @return SQL `SELECT` query string ordered by `id`.
+     */
     fun enumerateStatement(withData: Boolean) =
         """
             SELECT ${if (withData) "id, data" else "id"}
@@ -147,6 +181,13 @@ class SqlStatementMaker(
             ORDER BY id
         """.trimIndent()
 
+    /**
+     * Builds a SQL `SELECT` statement with a `LIMIT` clause to enumerate records in lexicographic
+     * order by `id`.
+     *
+     * @param withData `true` to select both `id` and `data`, or `false` to select only `id`.
+     * @return SQL `SELECT` query string ordered by `id` with a `LIMIT ?` placeholder.
+     */
     fun enumerateWithLimitStatement(withData: Boolean) =
         """
             SELECT ${if (withData) "id, data" else "id"}
@@ -176,12 +217,20 @@ class SqlStatementMaker(
         return "id > ? $partitionCondition $expirationCheck"
     }
 
+    /**
+     * SQL `SELECT 1` statement to check whether a non-expired record exists before updating or
+     * deleting.
+     */
     val deleteOrUpdateCheckStatement =
         """
             SELECT 1 FROM $tableName
             WHERE (id = ? $partitionCondition $expirationCondition)
         """.trimIndent()
 
+    /**
+     * SQL `DELETE` statement to delete a non-expired record by `id` (and `partitionId` if
+     * partitioned).
+     */
     val deleteStatement =
         """
             DELETE FROM $tableName
@@ -189,17 +238,20 @@ class SqlStatementMaker(
             $returning
         """.trimIndent()
 
+    /** SQL `DELETE` statement to remove all rows from the table. */
     val deleteAllStatement =
         """
             DELETE FROM $tableName
         """.trimIndent()
 
+    /** SQL `DELETE` statement to remove all rows belonging to a specific `partitionId`. */
     val deleteAllInPartitionStatement =
         """
             DELETE FROM $tableName
             WHERE (partitionId = ?)
         """.trimIndent()
 
+    /** SQL `DELETE` statement to remove all rows whose `expiration` is before the given time. */
     val purgeExpiredStatement =
         """
             DELETE

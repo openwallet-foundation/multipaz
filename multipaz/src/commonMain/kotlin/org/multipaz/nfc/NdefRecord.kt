@@ -27,6 +27,8 @@ data class NdefRecord(
 ) {
     /**
      * Type-Name-Field values.
+     *
+     * @property value the 3-bit numeric TNF value.
      */
     enum class Tnf(val value: Int) {
         /**
