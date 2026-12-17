@@ -147,6 +147,9 @@ class PresentmentActivity: FragmentActivity() {
     companion object {
         private const val TAG = "PresentmentActivity"
 
+        /**
+         * The shared [AndroidPromptModel] bound to [PresentmentActivity] for displaying prompt dialogs.
+         */
         val promptModel = AndroidPromptModel.Builder(
             uiLauncher = { dialogModel ->
                 Logger.i(TAG, "Launching UI for $dialogModel")
@@ -159,6 +162,9 @@ class PresentmentActivity: FragmentActivity() {
             }
         ).apply { addCommonDialogs() }.build()
 
+        /**
+         * The shared [PresentmentModel] driven by [PresentmentActivity].
+         */
         val presentmentModel = PresentmentModel()
 
         private val imageLoader by lazy {
@@ -167,6 +173,9 @@ class PresentmentActivity: FragmentActivity() {
             }.build()
         }
 
+        /**
+         * Starts [PresentmentActivity] in a new task using the application context.
+         */
         fun startActivity() {
             val intent = Intent(applicationContext, PresentmentActivity::class.java)
             intent.addFlags(

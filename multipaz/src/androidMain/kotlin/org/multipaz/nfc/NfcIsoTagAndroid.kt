@@ -8,6 +8,13 @@ import java.io.IOException
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Clock
 
+/**
+ * Android [NfcIsoTag] implementation backed by an [IsoDep] NFC tag.
+ *
+ * @param tag connected Android [IsoDep] tag handle.
+ * @param context coroutine context used to execute blocking [IsoDep.transceive] calls.
+ * @param updateMessage callback invoked when [updateDialogMessage] updates user-facing status text.
+ */
 class NfcIsoTagAndroid(
     private val tag: IsoDep,
     private val context: CoroutineContext,

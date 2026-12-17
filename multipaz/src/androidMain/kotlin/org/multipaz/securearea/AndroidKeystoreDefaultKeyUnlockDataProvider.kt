@@ -6,6 +6,10 @@ import org.multipaz.prompt.PromptModelNotAvailableException
 import org.multipaz.prompt.Reason
 import org.multipaz.prompt.showBiometricPrompt
 
+/**
+ * Default [KeyUnlockDataProvider] for [AndroidKeystoreSecureArea] using [AndroidPromptModel] to
+ * present a biometric or lock-screen authentication prompt when unlocking keys.
+ */
 object AndroidKeystoreDefaultKeyUnlockDataProvider: KeyUnlockDataProvider {
     override suspend fun getKeyUnlockData(
         secureArea: SecureArea,

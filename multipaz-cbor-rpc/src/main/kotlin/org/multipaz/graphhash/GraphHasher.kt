@@ -17,6 +17,8 @@ import kotlinx.io.bytestring.encodeToByteString
  * assigned hash is considered changed if and only if its assigned hash changes.
  *
  * Loops in the graph are allowed only if one member of a loop has an assigned hash.
+ *
+ * @property hashBuilderFactory factory creating a fresh [HashBuilder] for each node hash computation.
  */
 class GraphHasher(
     val hashBuilderFactory: () -> HashBuilder
@@ -100,7 +102,7 @@ class GraphHasher(
         return hash
     }
 
-    companion object {
+    private companion object {
         val VISITING = ByteString()
         val END_MARK = ByteString(0)
         val LEAF_MARK = ByteString(1)

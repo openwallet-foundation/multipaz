@@ -19,7 +19,10 @@ import org.multipaz.documenttype.DocumentAttributeSensitivity
  * non-normative. Field names, semantics, and sample values are subject to change.
  */
 object DigitalPaymentCredential {
+    /** ISO mdoc document type identifier for the Digital Payment Credential. */
     const val CARD_DOCTYPE = "org.multipaz.payment.sca.1"
+
+    /** ISO mdoc namespace identifier for Digital Payment Credential attributes. */
     const val CARD_NAMESPACE = "org.multipaz.payment.sca.1"
 
     /**

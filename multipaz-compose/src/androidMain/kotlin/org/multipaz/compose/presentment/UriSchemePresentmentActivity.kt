@@ -64,8 +64,14 @@ abstract class UriSchemePresentmentActivity: FragmentActivity() {
 
     private val promptModel = AndroidPromptModel.Builder().apply { addCommonDialogs() }.build()
 
+    /**
+     * The [PresentmentModel] used to coordinate credential presentment state and UI.
+     */
     val presentmentModel = PresentmentModel()
 
+    /**
+     * Optional redirect URI to open in a browser when presentment finishes.
+     */
     var openRedirectUri: String? = null
 
     @OptIn(ExperimentalMaterial3Api::class)

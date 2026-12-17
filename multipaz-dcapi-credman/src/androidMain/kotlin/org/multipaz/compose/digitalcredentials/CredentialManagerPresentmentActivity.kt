@@ -83,6 +83,9 @@ abstract class CredentialManagerPresentmentActivity: FragmentActivity() {
 
     private val promptModel = AndroidPromptModel.Builder().apply { addCommonDialogs() }.build()
 
+    /**
+     * The [PresentmentModel] used to coordinate credential presentment state and UI.
+     */
     val presentmentModel = PresentmentModel()
 
     @OptIn(ExperimentalMaterial3Api::class)

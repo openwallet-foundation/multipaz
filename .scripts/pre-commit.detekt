@@ -1,4 +1,4 @@
 #!/bin/bash
 
-echo "Running Detekt doc coverage check"
-./gradlew detektMetadataCommonMain
+echo "Running Detekt checks"
+./gradlew detekt -Pdisable.web.targets=true

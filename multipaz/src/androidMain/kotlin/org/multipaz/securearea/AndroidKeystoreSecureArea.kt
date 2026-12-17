@@ -925,13 +925,13 @@ class AndroidKeystoreSecureArea private constructor(
         private val teeFeatureLevel = getFeatureVersionKeystore(applicationContext, false)
         private val sbFeatureLevel = getFeatureVersionKeystore(applicationContext, true)
 
+        /**
+         * Whether a Secure Lock Screen has been set up.
+         *
+         * This checks whether the device currently has a secure lock
+         * screen (either PIN, pattern, or password).
+         */
         val secureLockScreenSetup: Boolean
-            /**
-             * Whether a Secure Lock Screen has been set up.
-             *
-             * This checks whether the device currently has a secure lock
-             * screen (either PIN, pattern, or password).
-             */
             get() = keyguardManager.isDeviceSecure
 
         /**
@@ -1250,11 +1250,11 @@ class AndroidKeystoreSecureArea private constructor(
     )
 
     companion object {
+        private const val TAG = "AndroidKeystoreSA" // limit to <= 23 chars
+
         /**
          * The Secure Area identifier for the Android Keystore Secure Area.
          */
-        private const val TAG = "AndroidKeystoreSA" // limit to <= 23 chars
-
         const val IDENTIFIER = "AndroidKeystoreSecureArea"
 
         /**

@@ -179,12 +179,17 @@ subprojects {
 val detektModules = listOf(
     ":multipaz",
     ":multipaz-bthci",
+    ":multipaz-cbor-rpc",
     ":multipaz-compose",
+    ":multipaz-csa",
     ":multipaz-dcapi-credman",
     ":multipaz-dcapi-ios",
     ":multipaz-doctypes",
+    ":multipaz-facenet",
+    ":multipaz-jpeg2000",
     ":multipaz-longfellow",
     ":multipaz-nci",
+    ":multipaz-utopia",
 )
 
 subprojects {
@@ -194,11 +199,20 @@ subprojects {
         extensions.configure<io.gitlab.arturbosch.detekt.extensions.DetektExtension> {
             config.setFrom(files("$rootDir/config/detekt/detekt.yml"))
             baseline = file("$projectDir/config/detekt/baseline.xml")
+            val mainSourceDirs = file("src").listFiles()
+                ?.filter { it.isDirectory && (it.name == "main" || it.name.endsWith("Main")) }
+                ?.flatMap { listOf(File(it, "kotlin"), File(it, "java")) }
+                ?.filter { it.isDirectory }
+                ?.sortedBy { it.path }
+                ?: emptyList()
+            source.setFrom(mainSourceDirs)
         }
 
-        tasks.withType<io.gitlab.arturbosch.detekt.Detekt>().configureEach {
-            dependsOn(tasks.matching { it.name == "kspCommonMainKotlinMetadata" })
-        }
+        tasks.withType<io.gitlab.arturbosch.detekt.Detekt>()
+            .matching { it.name == "detektMetadataCommonMain" }
+            .configureEach {
+                dependsOn(tasks.matching { it.name == "kspCommonMainKotlinMetadata" })
+            }
 
         dependencies {
             add("detektPlugins", "org.multipaz:detekt-rules")

@@ -13,6 +13,7 @@ import org.multipaz.documenttype.knowntypes.SampleData
  * Naturalization Certificate of the fictional State of Utopia.
  */
 object UtopiaNaturalization {
+    /** Verifiable Credential Type (VCT) URI for the Utopia Naturalization Certificate. */
     const val VCT = "http://utopia.example.com/vct/naturalization"
 
     /**

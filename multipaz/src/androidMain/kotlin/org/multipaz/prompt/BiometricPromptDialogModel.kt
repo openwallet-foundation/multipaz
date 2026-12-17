@@ -11,6 +11,9 @@ import org.multipaz.securearea.UserAuthenticationType
  */
 class BiometricPromptDialogModel:
     PromptDialogModel<BiometricPromptDialogModel.BiometricPromptState, Boolean>() {
+    /**
+     * Dialog type token identifying [BiometricPromptDialogModel] within a [PromptModel].
+     */
     object DialogType: PromptDialogModel.DialogType<BiometricPromptDialogModel>
 
     override val dialogType: DialogType get() = DialogType

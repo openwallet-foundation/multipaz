@@ -14,7 +14,10 @@ import kotlin.time.Clock
  *
  */
 object UtopiaBoardingPass {
+    /** ISO mdoc document type identifier for Utopia Boarding Pass credentials. */
     const val BOARDING_PASS_DOCTYPE = "org.multipaz.example.boarding-pass.1"
+
+    /** ISO mdoc namespace identifier for Utopia Boarding Pass attributes. */
     const val BOARDING_PASS_NS = "org.multipaz.example.boarding-pass.1"
 
     /**

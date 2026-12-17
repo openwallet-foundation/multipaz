@@ -11,6 +11,12 @@ import kotlinx.io.bytestring.ByteString
 import java.sql.SQLException
 import org.multipaz.crypto.Crypto
 
+/**
+ * [BaseStorageTable] implementation backed by a JDBC SQL database via [JdbcStorage].
+ *
+ * @param storage owning [JdbcStorage] instance providing JDBC connections and clock.
+ * @param sql SQL statement templates generated for this table's [StorageTableSpec].
+ */
 class JdbcStorageTable(
     override val storage: JdbcStorage,
     private val sql: SqlStatementMaker

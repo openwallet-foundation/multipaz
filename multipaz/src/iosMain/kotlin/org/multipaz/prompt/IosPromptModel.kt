@@ -14,6 +14,11 @@ class IosPromptModel private constructor(builder: Builder): PromptModel(builder)
     override val promptModelScope =
         CoroutineScope(Dispatchers.Main.immediate + SupervisorJob() + this)
 
+    /**
+     * Builder for constructing an [IosPromptModel].
+     *
+     * @param toHumanReadable converter mapping [Reason] values to user-visible prompt text.
+     */
     class Builder(
         toHumanReadable: ConvertToHumanReadableFn = ::defaultConvertToHumanReadable
     ): PromptModel.Builder(toHumanReadable) {

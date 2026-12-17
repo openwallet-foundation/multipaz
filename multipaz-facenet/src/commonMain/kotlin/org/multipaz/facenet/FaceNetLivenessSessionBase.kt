@@ -57,6 +57,13 @@ private val fallbackJpegBytes = ByteString(
  *   [FacePose.LOOK_UP], and [FacePose.LOOK_DOWN].
  * - High-resolution portrait photo capture for each pose across 2 consecutive valid frames.
  * - Dynamic visual feedback via [OverlayFrame] and segmented ring.
+ *
+ * @property config model and threshold configuration for detection and passive liveness checks.
+ * @property debug whether debug overlays and tap-to-complete shortcuts are enabled.
+ * @property matcherName stable machine identifier for this face matcher implementation.
+ * @property matcherDisplayName human-readable display name for this face matcher implementation.
+ * @property clock time source returning epoch milliseconds.
+ * @property enablePoseSmoothing whether temporal smoothing is applied to head-pose estimates.
  */
 abstract class FaceNetLivenessSessionBase<TFace : DetectedFacePose>(
     val config: FaceNetModelConfig,
@@ -69,16 +76,29 @@ abstract class FaceNetLivenessSessionBase<TFace : DetectedFacePose>(
     val enablePoseSmoothing: Boolean = true
 ) : FaceMatcherLivenessSession(poses) {
 
+    /**
+     * Lifecycle phases of a liveness and pose-capture session.
+     */
     enum class Phase {
+        /** Waiting for the first camera frame to finish loading ML pipelines. */
         INITIALIZING,
+        /** Guiding the user through the requested [poses] and checking passive liveness. */
         POSITIONING,
+        /** All requested poses were captured successfully. */
         COMPLETED,
+        /** Liveness or pose capture timed out or encountered an unrecoverable error. */
         FAILED
     }
 
+    /**
+     * Current lifecycle phase of this liveness session.
+     */
     var phase = Phase.INITIALIZING
         protected set
 
+    /**
+     * Zero-based index of the pose currently being captured in [poses].
+     */
     var currentPoseIndex = 0
         protected set
 
@@ -87,10 +107,16 @@ abstract class FaceNetLivenessSessionBase<TFace : DetectedFacePose>(
     private var startTime: Long? = null
     private var phaseStartTime: Long = 0L
 
+    /**
+     * Whether [cancel] has been called on this session.
+     */
     @Volatile
     var isCancelled: Boolean = false
         protected set
 
+    /**
+     * Highest passive anti-spoofing liveness score observed during this session.
+     */
     var bestLivenessScore: Float = 0.0f
         protected set
     private var initializationAttempted = false
@@ -106,7 +132,14 @@ abstract class FaceNetLivenessSessionBase<TFace : DetectedFacePose>(
     @Volatile
     private var cheatModeRequested = false
 
+    /**
+     * Maximum time in milliseconds allowed per pose/liveness step before timing out.
+     */
     val livenessTimeoutMs = 8000L
+
+    /**
+     * Maximum overall session duration in milliseconds before timing out.
+     */
     val sessionTimeoutMs = 25000L
 
     init {
@@ -166,6 +199,15 @@ abstract class FaceNetLivenessSessionBase<TFace : DetectedFacePose>(
      */
     protected abstract suspend fun captureHighResolutionImage(frame: CameraFrame): ByteString?
 
+    /**
+     * Renders an [OverlayFrame] for [frame] depicting [faces], current ring progress, and optional
+     * passive liveness diagnostics.
+     *
+     * @param frame current camera frame being processed.
+     * @param faces detected faces with head pose estimates.
+     * @param currentLivenessScore latest passive anti-spoofing score, if evaluated.
+     * @return rendered [OverlayFrame], or `null` if no overlay should be displayed.
+     */
     protected open fun createOverlay(
         frame: CameraFrame,
         faces: List<TFace>,
@@ -498,6 +540,12 @@ abstract class FaceNetLivenessSessionBase<TFace : DetectedFacePose>(
         }
     }
 
+    /**
+     * Transitions the session to [Phase.FAILED] and updates the UI state with [message] and optional [overlay].
+     *
+     * @param message user-visible failure message.
+     * @param overlay optional overlay frame to display alongside the failure state.
+     */
     protected fun failSession(
         message: String,
         overlay: OverlayFrame? = null

@@ -27,6 +27,13 @@ private const val TAG = "FaceNetSessionBase"
  * - Head pose guidance: detects head pitch, yaw, and roll with contextual user guidance.
  * - Timeout handling: 8-second match timeout, 25-second total session timeout.
  * - Dynamic visual feedback via [OverlayFrame]: pulsing ring during positioning, green highlight upon verification.
+ *
+ * @property config model and threshold configuration for detection, embedding, and liveness checks.
+ * @property debug whether debug overlays and tap-to-complete shortcuts are enabled.
+ * @property matcherName stable machine identifier for this face matcher implementation.
+ * @property matcherDisplayName human-readable display name for this face matcher implementation.
+ * @property clock time source returning epoch milliseconds.
+ * @property enablePoseSmoothing whether temporal smoothing is applied to head-pose estimates.
  */
 abstract class FaceNetSessionBase<TFace : DetectedFacePose>(
     referencePortrait: ByteString,
@@ -45,26 +52,47 @@ abstract class FaceNetSessionBase<TFace : DetectedFacePose>(
         }
     }
 
+    /**
+     * Lifecycle phases of a face verification session.
+     */
     enum class Phase {
+        /** Waiting for the first camera frame to finish loading ML pipelines and the reference portrait. */
         INITIALIZING,
+        /** Guiding the user's face position and evaluating biometric match and liveness frames. */
         POSITIONING,
+        /** Verification succeeded and the session has finished. */
         COMPLETED,
+        /** Verification timed out or encountered an unrecoverable error. */
         FAILED
     }
 
+    /**
+     * Current lifecycle phase of this verification session.
+     */
     var phase = Phase.INITIALIZING
         protected set
 
     private var startTime: Long? = null
     private var phaseStartTime: Long = 0L
 
+    /**
+     * Whether [cancel] has been called on this session.
+     */
     @Volatile
     var isCancelled: Boolean = false
         protected set
 
     protected var referenceEmbedding: FaceEmbedding? = null
+
+    /**
+     * Highest cosine similarity observed against the reference portrait during this session.
+     */
     var bestSimilarity: Float = 0.0f
         protected set
+
+    /**
+     * Highest passive anti-spoofing liveness score observed during this session.
+     */
     var bestLivenessScore: Float = 0.0f
         protected set
     private var initializationAttempted = false
@@ -78,7 +106,14 @@ abstract class FaceNetSessionBase<TFace : DetectedFacePose>(
     private var straightFaceStartTime: Long? = null
     private val headPoseFilter = HeadPoseFilter()
 
+    /**
+     * Maximum time in milliseconds allowed in [Phase.POSITIONING] before timing out.
+     */
     val matchTimeoutMs = 8000L
+
+    /**
+     * Maximum overall session duration in milliseconds before timing out.
+     */
     val sessionTimeoutMs = 25000L
 
     init {
@@ -116,6 +151,16 @@ abstract class FaceNetSessionBase<TFace : DetectedFacePose>(
      */
     protected abstract fun onSessionClosed()
 
+    /**
+     * Renders an [OverlayFrame] for [frame] depicting [faces], current ring progress, and optional
+     * similarity/liveness diagnostics.
+     *
+     * @param frame current camera frame being processed.
+     * @param faces detected faces with head pose estimates.
+     * @param currentSimilarity latest face-embedding similarity score, or `null` if unavailable.
+     * @param currentLivenessScore latest passive anti-spoofing score, if evaluated.
+     * @return rendered [OverlayFrame], or `null` if no overlay should be displayed.
+     */
     protected open fun createOverlay(
         frame: CameraFrame,
         faces: List<TFace>,
@@ -406,6 +451,12 @@ abstract class FaceNetSessionBase<TFace : DetectedFacePose>(
         }
     }
 
+    /**
+     * Transitions the session to [Phase.FAILED] and updates the UI state with [message] and optional [overlay].
+     *
+     * @param message user-visible failure message.
+     * @param overlay optional overlay frame to display alongside the failure state.
+     */
     protected fun failSession(
         message: String,
         overlay: OverlayFrame? = null

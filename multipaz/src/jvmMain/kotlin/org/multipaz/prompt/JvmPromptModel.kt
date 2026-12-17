@@ -16,6 +16,11 @@ class JvmPromptModel private constructor(builder: Builder) : PromptModel(builder
     override val promptModelScope =
         CoroutineScope(resolveDispatcher() + SupervisorJob() + this)
 
+    /**
+     * Builder for constructing a [JvmPromptModel].
+     *
+     * @param toHumanReadable converter mapping [Reason] values to user-visible prompt text.
+     */
     class Builder(
         toHumanReadable: ConvertToHumanReadableFn = ::defaultConvertToHumanReadable
     ) : PromptModel.Builder(toHumanReadable) {

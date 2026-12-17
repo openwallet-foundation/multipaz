@@ -8,6 +8,17 @@ import kotlinx.io.bytestring.ByteString
  * Computes hash of the input data.
  */
 interface HashBuilder {
+    /**
+     * Feeds [data] into the running hash computation.
+     *
+     * @param data bytes to incorporate into the digest.
+     */
     fun update(data: ByteString)
+
+    /**
+     * Finalizes and returns the computed hash digest.
+     *
+     * @return the computed hash digest as a [ByteString].
+     */
     fun build(): ByteString
 }

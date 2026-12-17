@@ -19,6 +19,19 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.time.Duration.Companion.minutes
 
+/**
+ * [BaseStorage] implementation backed by a JDBC SQL database.
+ *
+ * Uses a single shared connection for SQLite URLs and a pooled connection queue for other
+ * JDBC drivers (MySQL, PostgreSQL, HSQLDB, etc.).
+ *
+ * @param jdbc JDBC connection URL.
+ * @param user database username.
+ * @param password database password.
+ * @param clock time source used for record expiration checks.
+ * @param executor executor used to dispatch blocking JDBC operations.
+ * @property keySize generated random key length in bytes (exposed for testing).
+ */
 class JdbcStorage(
     private val jdbc: String,
     private val user: String = "",
@@ -138,9 +151,16 @@ class JdbcStorage(
         }
     }
 
+    /**
+     * Pooled JDBC connection paired with the timestamp it was last returned to the pool.
+     *
+     * @property connection underlying JDBC [Connection].
+     * @property timeLastUsed timestamp when [connection] was last used.
+     */
     class ConnectionPoolEntry(val connection: Connection, val timeLastUsed: Instant)
 
     companion object {
+        /** Maximum idle lifetime of a pooled JDBC connection before it is closed and replaced. */
         val MAX_CONNECTION_LIFE = 3.minutes
     }
 }

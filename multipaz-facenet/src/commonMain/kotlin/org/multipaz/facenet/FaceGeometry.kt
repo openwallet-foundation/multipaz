@@ -2,6 +2,9 @@ package org.multipaz.facenet
 
 /**
  * 2D point representation for facial landmarks.
+ *
+ * @property x horizontal coordinate in pixels or normalized image space.
+ * @property y vertical coordinate in pixels or normalized image space.
  */
 data class FacePoint2D(val x: Double, val y: Double) {
     constructor(x: Float, y: Float) : this(x.toDouble(), y.toDouble())
@@ -9,6 +12,11 @@ data class FacePoint2D(val x: Double, val y: Double) {
 
 /**
  * 2D bounding box representation for detected faces.
+ *
+ * @property left X coordinate of the left edge.
+ * @property top Y coordinate of the top edge.
+ * @property width width of the bounding box.
+ * @property height height of the bounding box.
  */
 data class FaceBoundingBox(
     val left: Double,
@@ -16,9 +24,16 @@ data class FaceBoundingBox(
     val width: Double,
     val height: Double
 ) {
+    /** X coordinate of the right edge (`left + width`). */
     val right: Double get() = left + width
+
+    /** Y coordinate of the bottom edge (`top + height`). */
     val bottom: Double get() = top + height
+
+    /** X coordinate of the bounding box center. */
     val centerX: Double get() = left + width / 2.0
+
+    /** Y coordinate of the bounding box center. */
     val centerY: Double get() = top + height / 2.0
 }
 
@@ -30,6 +45,11 @@ data class FaceBoundingBox(
  * `y' = b * x + a * y + ty`
  *
  * where `a = scale * cos(theta)` and `b = scale * sin(theta)`.
+ *
+ * @property a cosine-scaled rotation component (`scale * cos(theta)`).
+ * @property b sine-scaled rotation component (`scale * sin(theta)`).
+ * @property tx horizontal translation offset.
+ * @property ty vertical translation offset.
  */
 data class SimilarityTransform2D(
     val a: Double,

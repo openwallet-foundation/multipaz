@@ -12,6 +12,11 @@ import kotlin.math.sqrt
 
 /**
  * 2D anchor box for SSD detection.
+ *
+ * @property xCenter normalized horizontal center coordinate.
+ * @property yCenter normalized vertical center coordinate.
+ * @property w normalized anchor box width.
+ * @property h normalized anchor box height.
  */
 data class BlazeFaceAnchor(
     val xCenter: Float,
@@ -23,6 +28,17 @@ data class BlazeFaceAnchor(
 /**
  * Detection result from BlazeFace detector containing bounding box,
  * 6 facial landmarks, confidence score, and estimated head pose.
+ *
+ * @property score detection confidence score in `[0.0, 1.0]`.
+ * @property boundingBox face bounding box in pixel coordinates.
+ * @property rightEye viewer's left (subject's right) eye center landmark.
+ * @property leftEye viewer's right (subject's left) eye center landmark.
+ * @property noseTip nose tip landmark.
+ * @property mouthCenter mouth center landmark.
+ * @property rightEarTragus subject's right ear tragion landmark.
+ * @property leftEarTragus subject's left ear tragion landmark.
+ * @property imageWidth width of the source image in pixels, or `0` if unspecified.
+ * @property imageHeight height of the source image in pixels, or `0` if unspecified.
  */
 data class BlazeFaceDetection(
     val score: Float,
@@ -48,12 +64,22 @@ data class BlazeFaceDetection(
  */
 object BlazeFaceDecoder {
 
+    /** Expected square input image dimension in pixels for the BlazeFace short-range model. */
     const val INPUT_SIZE = 128
+
+    /** Total number of SSD anchor boxes emitted by the BlazeFace short-range model. */
     const val NUM_ANCHORS = 896
+
+    /** Number of regression coordinates per anchor (4 box values + 6 `(x, y)` landmarks). */
     const val NUM_COORDS = 16
+
+    /** Default minimum confidence threshold for retaining face detections. */
     const val DEFAULT_SCORE_THRESHOLD = 0.6f
+
+    /** Default Intersection-over-Union threshold for non-maximum suppression. */
     const val DEFAULT_IOU_THRESHOLD = 0.3f
 
+    /** Precomputed list of [NUM_ANCHORS] SSD anchor boxes for BlazeFace decoding. */
     val ANCHORS: List<BlazeFaceAnchor> = generateAnchors()
 
     /**

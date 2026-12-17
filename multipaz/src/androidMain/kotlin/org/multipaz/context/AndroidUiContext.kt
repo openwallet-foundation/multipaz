@@ -27,9 +27,15 @@ class AndroidUiContext(private val context: Context): UiContext(), CoroutineCont
     override val key: CoroutineContext.Key<*>
         get() = Key
 
+    /**
+     * Error thrown when [current] is called from a coroutine without an [AndroidUiContext].
+     */
     class NotUiBoundCoroutineError:
         Error("Current coroutine is not UiContext-bound")
 
+    /**
+     * Companion utilities for retrieving the [AndroidUiContext] bound to the current coroutine.
+     */
     companion object Companion {
         /**
          * Gets the activity associated with the coroutine.

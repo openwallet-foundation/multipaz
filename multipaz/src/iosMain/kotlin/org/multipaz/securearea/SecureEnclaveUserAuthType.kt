@@ -2,6 +2,8 @@ package org.multipaz.securearea
 
 /**
  * An enumeration for different user authentication types when using keys in the Secure Enclave.
+ *
+ * @property flagValue bitmask value representing this authentication type.
  */
 enum class SecureEnclaveUserAuthType(val flagValue: Long) {
     /**

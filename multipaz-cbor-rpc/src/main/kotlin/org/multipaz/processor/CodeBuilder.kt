@@ -184,6 +184,11 @@ class CodeBuilder(
         endLine()
     }
 
+    /**
+     * Appends [code] to the current line and finishes it with a newline.
+     *
+     * @param code code fragment to append before finishing the line.
+     */
     fun finishLine(code: String) {
         append(code)
         endLine()

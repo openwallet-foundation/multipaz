@@ -15,6 +15,11 @@ class WebPromptModel private constructor(builder: Builder): PromptModel(builder)
     override val promptModelScope =
         CoroutineScope(Dispatchers.Main.immediate + SupervisorJob() + this)
 
+    /**
+     * Builder for constructing a [WebPromptModel].
+     *
+     * @param toHumanReadable converter mapping [Reason] values to user-visible prompt text.
+     */
     class Builder(
         toHumanReadable: ConvertToHumanReadableFn = ::defaultConvertToHumanReadable
     ): PromptModel.Builder(toHumanReadable) {

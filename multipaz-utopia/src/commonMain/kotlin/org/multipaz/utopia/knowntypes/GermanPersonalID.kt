@@ -20,6 +20,7 @@ import org.multipaz.documenttype.DocumentAttributeSensitivity
  * TODO: read this (and other) VCTs for their URLs.
  */
 object GermanPersonalID {
+    /** Verifiable Credential Type (VCT) URI for German Personal ID credentials. */
     const val EUPID_VCT = "https://example.bmi.bund.de/credential/pid/1.0"
 
     /**

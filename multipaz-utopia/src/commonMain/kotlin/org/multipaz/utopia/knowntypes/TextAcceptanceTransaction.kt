@@ -54,6 +54,8 @@ object TextAcceptanceTransaction : TransactionType<TextAcceptanceTransaction.Pay
      * The value is not included in the device-signed response: the response already contains the
      * statement itself and is signed by the selected credential's device key, which proves that
      * the holder approved that exact statement.
+     *
+     * @property accepted whether the holder explicitly confirmed acceptance of the statement.
      */
     data class UserInput(
         val accepted: Boolean = false,

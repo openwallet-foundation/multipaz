@@ -14,6 +14,7 @@ import org.multipaz.utopia.localization.LocalizedStrings
  * Compliant with the EMVCo DPC Card Credential JSON Schema (urn:emvco:dpc:card:1).
  */
 object DigitalPaymentCredentialSdJwt {
+    /** Verifiable Credential Type (VCT) URI for the SD-JWT Digital Payment Credential. */
     const val CARD_VCT = "urn:emvco:dpc:card:1"
 
     /**

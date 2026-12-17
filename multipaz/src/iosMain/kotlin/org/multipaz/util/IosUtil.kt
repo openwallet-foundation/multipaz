@@ -22,6 +22,11 @@ import kotlin.time.toDuration
 // Various iOS related utilities.
 //
 
+/**
+ * Copies the bytes in this [NSData] into a newly allocated [ByteArray].
+ *
+ * @return a new [ByteArray] containing a copy of the data.
+ */
 @OptIn(ExperimentalForeignApi::class)
 fun NSData.toByteArray(): ByteArray {
     return if (length == 0UL) {
@@ -35,11 +40,21 @@ fun NSData.toByteArray(): ByteArray {
     }
 }
 
+/**
+ * Creates an [NSData] copy of the bytes in this [ByteArray].
+ *
+ * @return a new [NSData] containing a copy of the bytes.
+ */
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 fun ByteArray.toNSData(): NSData = memScoped {
     NSData.create(bytes = allocArrayOf(this@toNSData), length = this@toNSData.size.toULong())
 }
 
+/**
+ * Converts this iOS [NSError] to a Kotlin [Error] carrying its domain, code, and description.
+ *
+ * @return an [Error] describing this [NSError].
+ */
 fun NSError.toKotlinError(): Error {
     return Error("NSError domain=${this.domain} code=${this.code}: ${this.localizedDescription}")
 }
@@ -55,9 +70,19 @@ fun NSDate.toKotlinInstant(): Instant {
     return Instant.fromEpochSeconds(epochSeconds, nanosecondAdjustment)
 }
 
+/**
+ * Returns the system [Clock] instance ([Clock.System]) for Swift interop callers.
+ *
+ * @return [Clock.System].
+ */
 fun Clock.Companion.getSystem(): Clock = Clock.System
 
-// Helper to create duration from simple seconds (Double)
+/**
+ * Creates a [Duration] from a floating-point number of [seconds].
+ *
+ * @param seconds duration in seconds.
+ * @return the corresponding [Duration].
+ */
 fun Duration.Companion.fromSeconds(seconds: Double): Duration = seconds.toDuration(DurationUnit.SECONDS)
 
 /**

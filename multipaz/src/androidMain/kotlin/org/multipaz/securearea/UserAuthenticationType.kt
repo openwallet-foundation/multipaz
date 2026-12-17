@@ -2,6 +2,8 @@ package org.multipaz.securearea
 
 /**
  * An enumeration for different user authentication types.
+ *
+ * @property flagValue bitmask value representing this authentication type.
  */
 enum class UserAuthenticationType(val flagValue: Long) {
     /**

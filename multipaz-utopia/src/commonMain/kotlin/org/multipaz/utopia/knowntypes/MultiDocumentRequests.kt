@@ -5,6 +5,9 @@ import org.multipaz.doctypes.localization.LocalizedStrings
 import org.multipaz.documenttype.MultiDocumentCannedRequest
 import org.multipaz.documenttype.knowntypes.wellKnownMultipleDocumentRequests
 
+/**
+ * Well-known multi-document DCQL canned requests including Utopia payment credential scenarios.
+ */
 val wellKnownMultipleDocumentRequests = buildList {
     addAll(wellKnownMultipleDocumentRequests)
     add(MultiDocumentCannedRequest(

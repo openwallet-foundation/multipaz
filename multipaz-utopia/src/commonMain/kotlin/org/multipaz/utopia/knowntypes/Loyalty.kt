@@ -14,8 +14,14 @@ import org.multipaz.documenttype.knowntypes.SampleData
 import org.multipaz.documenttype.DocumentAttributeGroup
 import org.multipaz.documenttype.DocumentAttributeSensitivity
 
+/**
+ * Object containing the metadata of the Loyalty Card Document Type.
+ */
 object Loyalty {
+    /** ISO mdoc document type identifier for Loyalty Card credentials. */
     const val LOYALTY_DOCTYPE = "org.multipaz.loyalty.1"
+
+    /** ISO mdoc namespace identifier for Loyalty Card attributes. */
     const val LOYALTY_NAMESPACE = "org.multipaz.loyalty.1"
 
     /**

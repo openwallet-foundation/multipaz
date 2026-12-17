@@ -13,6 +13,13 @@ import java.security.spec.ECParameterSpec
 import java.security.spec.ECPrivateKeySpec
 import java.security.spec.PKCS8EncodedKeySpec
 
+/**
+ * Converts this JCA [PrivateKey] to a Multipaz [EcPrivateKey] paired with [publicKey] on [curve].
+ *
+ * @param publicKey the corresponding JCA public key.
+ * @param curve the elliptic curve of the key pair.
+ * @return the corresponding [EcPrivateKey].
+ */
 fun PrivateKey.toEcPrivateKey(publicKey: PublicKey, curve: EcCurve): EcPrivateKey =
     when (curve) {
         EcCurve.P256,
@@ -53,6 +60,11 @@ fun PrivateKey.toEcPrivateKey(publicKey: PublicKey, curve: EcCurve): EcPrivateKe
         }
     }
 
+/**
+ * Converts this [EcPrivateKey] to a JCA [PrivateKey].
+ *
+ * @throws IllegalStateException if this key has already been destroyed.
+ */
 val EcPrivateKey.javaPrivateKey: PrivateKey
     get() {
         check(!isDestroyed) { "PrivateKey has already been destroyed" }

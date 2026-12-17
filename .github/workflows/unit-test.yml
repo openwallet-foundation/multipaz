@@ -26,14 +26,16 @@ jobs:
         cache: gradle
     - name: Grant execute permission for gradlew
       run: chmod +x gradlew
-    - name: Run Detekt to check for doc coverage
+    - name: Run Detekt
       id: detekt
       continue-on-error: true
-      run: ./gradlew detektMetadataCommonMain -Pdisable.web.targets=true
+      run: |
+        ./gradlew -p build-logic :detekt-rules:test
+        ./gradlew detekt -Pdisable.web.targets=true
     - name: Build with Gradle
       run: ./gradlew assemble lint -Pdisable.web.targets=true
     - name: Run unit tests
-      run: ./gradlew check -x lint -x detektMetadataCommonMain -Pdisable.web.targets=true
+      run: ./gradlew check -x lint -x detekt -Pdisable.web.targets=true
     - name: Enable KVM
       run: |
         echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -62,7 +64,7 @@ jobs:
     - name: Fail if Detekt failed
       if: ${{ !cancelled() && steps.detekt.outcome == 'failure' }}
       run: |
-        echo "Detekt found violations. Please ensure doc coverage."
+        echo "Detekt found violations. Run ./gradlew detekt -Pdisable.web.targets=true to inspect."
         exit 1
 
   build_and_test_ios:

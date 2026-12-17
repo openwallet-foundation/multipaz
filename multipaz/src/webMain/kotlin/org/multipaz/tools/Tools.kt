@@ -9,6 +9,13 @@ import org.multipaz.util.fromHex
 import kotlin.js.ExperimentalJsExport
 import kotlin.js.JsExport
 
+/**
+ * Decodes hex-encoded CBOR bytes in [text] and formats them as diagnostic notation, or returns
+ * an error message string if decoding fails.
+ *
+ * @param text hex-encoded CBOR payload.
+ * @return pretty-printed CBOR diagnostic string or an error description.
+ */
 @JsExport
 fun cborToDiagnostic(text: String): String {
     try {

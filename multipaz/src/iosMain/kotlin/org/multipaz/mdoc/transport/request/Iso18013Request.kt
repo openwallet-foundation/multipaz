@@ -12,7 +12,11 @@ import org.multipaz.presentment.PresentmentData
 import org.multipaz.presentment.PresentmentSource
 import org.multipaz.request.RequesterIdentity
 
-// Kotlin version of ISO18013MobileDocumentRequest
+/**
+ * Kotlin representation of an iOS `ISO18013MobileDocumentRequest`.
+ *
+ * @property presentmentRequests list of alternative presentment request options.
+ */
 data class Iso18013Request(
     val presentmentRequests: List<Iso18013PresentmentRequest>
 ) {

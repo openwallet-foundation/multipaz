@@ -12,8 +12,8 @@ actual fun rememberImagePicker(
 }
 
 actual class ImagePicker actual constructor(
-    val allowMultiple: Boolean,
-    val onLaunch: () -> Unit
+    allowMultiple: Boolean,
+    private val onLaunch: () -> Unit
 ) {
     actual fun launch() {
         onLaunch()
