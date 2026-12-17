@@ -9,8 +9,13 @@ import kotlinx.io.bytestring.ByteString
  * Common pose interface for detected faces across platforms.
  */
 interface DetectedFacePose {
+    /** Horizontal head rotation angle in degrees (left/right turn). */
     val yaw: Float
+
+    /** Vertical head tilt angle in degrees (up/down nod). */
     val pitch: Float
+
+    /** In-plane head tilt angle in degrees. */
     val roll: Float
 }
 
@@ -18,10 +23,15 @@ interface DetectedFacePose {
  * Head pose directions requested during active liveness challenges.
  */
 enum class ChallengeDirection {
+    /** Head turned left. */
     LEFT,
+    /** Head turned right. */
     RIGHT,
+    /** Head tilted upward. */
     UP,
+    /** Head tilted downward. */
     DOWN,
+    /** Head facing straight ahead toward the camera. */
     CENTER
 }
 

@@ -170,6 +170,10 @@ internal fun injectContent(
     }
 }
 
+/**
+ * `WKURLSchemeHandlerProtocol` implementation serving embedded Compose webview resources and
+ * caller-supplied assets to `WKWebView`.
+ */
 class URLHandler(
     @Volatile
     internal var assets: Map<String, ByteString>,
@@ -291,6 +295,10 @@ internal class WebViewClient : NSObject(), WKNavigationDelegateProtocol {
     }
 }
 
+/**
+ * `WKScriptMessageHandlerProtocol` implementation updating Compose [contentHeight] from
+ * JavaScript height measurements.
+ */
 class ScriptHandler(
     private val contentHeight: MutableIntState
 ) : NSObject(), WKScriptMessageHandlerProtocol {

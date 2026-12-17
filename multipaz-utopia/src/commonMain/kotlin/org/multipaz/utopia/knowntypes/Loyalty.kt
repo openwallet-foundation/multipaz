@@ -14,12 +14,21 @@ import org.multipaz.documenttype.knowntypes.SampleData
 import org.multipaz.documenttype.DocumentAttributeGroup
 import org.multipaz.documenttype.DocumentAttributeSensitivity
 
+/**
+ * Object containing the metadata of the Loyalty Card Document Type.
+ */
 object Loyalty {
+    /** ISO mdoc document type identifier for Loyalty Card credentials. */
     const val LOYALTY_DOCTYPE = "org.multipaz.loyalty.1"
+
+    /** ISO mdoc namespace identifier for Loyalty Card attributes. */
     const val LOYALTY_NAMESPACE = "org.multipaz.loyalty.1"
 
     /**
      * Build the Loyalty ID Document Type.
+     *
+     * @param locale BCP-47 language tag used to resolve localized strings.
+     * @return the [DocumentType] definition for Loyalty Card.
      */
     fun getDocumentType(locale: String = LocalizedStrings.getCurrentLocale()): DocumentType {
         fun getLocalizedString(key: String) = LocalizedStrings.getString(key, locale)

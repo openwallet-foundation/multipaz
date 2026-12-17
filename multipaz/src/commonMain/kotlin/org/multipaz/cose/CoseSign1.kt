@@ -28,6 +28,8 @@ data class CoseSign1(
 ) {
     /**
      * Encodes the COSE_Sign1 as a CBOR data item.
+     *
+     * @return the encoded COSE_Sign1 CBOR array [DataItem].
      */
     fun toDataItem(): DataItem {
         val serializedProtectedHeaders =

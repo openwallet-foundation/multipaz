@@ -40,6 +40,9 @@ data class Disclosure(
 
     /**
      * Calculates the base64url-encoded digest of this disclosure using the given [digestAlgorithm].
+     *
+     * @param digestAlgorithm the hash algorithm to use.
+     * @return the base64url-encoded digest string.
      */
     suspend fun calculateDigest(digestAlgorithm: Algorithm): String {
         return Crypto.digest(digestAlgorithm, disclosureString.encodeToByteString()).toBase64Url()

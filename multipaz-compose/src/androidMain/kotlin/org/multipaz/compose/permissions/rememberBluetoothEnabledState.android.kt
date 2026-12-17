@@ -39,7 +39,7 @@ actual class BluetoothEnabledState internal constructor(
         }
     }
 
-    fun unregister() {
+    internal fun unregister() {
         context.unregisterReceiver(receiver)
     }
 }

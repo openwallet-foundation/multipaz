@@ -72,6 +72,7 @@ class MapBuilder<T>(private val parent: T, private val map: CborMap) {
      *
      * @param key the key.
      * @param encodedCbor the bytes of the encoded CBOR.
+     * @return the builder.
      */
     fun putTaggedEncodedCbor(key: DataItem, encodedCbor: ByteString) = apply {
         putTagged(key, Tagged.ENCODED_CBOR, Bstr(encodedCbor))
@@ -219,7 +220,7 @@ class MapBuilder<T>(private val parent: T, private val map: CborMap) {
      *
      * @param key the key.
      * @param tagNumber the number of the tag to use.
-     * @param taggedItem the item to add.
+     * @param value the item to add.
      * @return the builder.
      */
     fun putTagged(key: String, tagNumber: Long, value: DataItem) = apply {
@@ -231,6 +232,7 @@ class MapBuilder<T>(private val parent: T, private val map: CborMap) {
      *
      * @param key the key.
      * @param encodedCbor the bytes of the encoded CBOR.
+     * @return the builder.
      */
     fun putTaggedEncodedCbor(key: String, encodedCbor: ByteString) = apply {
         putTaggedEncodedCbor(key.toDataItem(), encodedCbor)
@@ -375,7 +377,7 @@ class MapBuilder<T>(private val parent: T, private val map: CborMap) {
      *
      * @param key the key.
      * @param tagNumber the number of the tag to use.
-     * @param taggedItem the item to add.
+     * @param value the item to add.
      * @return the builder.
      */
     fun putTagged(key: Long, tagNumber: Long, value: DataItem): MapBuilder<T> =
@@ -387,6 +389,7 @@ class MapBuilder<T>(private val parent: T, private val map: CborMap) {
      *
      * @param key the key.
      * @param encodedCbor the bytes of the encoded CBOR.
+     * @return the builder.
      */
     fun putTaggedEncodedCbor(key: Long, encodedCbor: ByteString) = apply {
         putTaggedEncodedCbor(key.toDataItem(), encodedCbor)

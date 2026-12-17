@@ -81,6 +81,7 @@ sealed class Claim(
          * @param fallbackDocumentType if not `null`, will be used to look up a [DocumentAttribute] if not found in
          *   [documentTypeRepository] (e.g., from [org.multipaz.document.Document.getDocumentType]).
          * @return a [Claim].
+         * @throws IllegalStateException if [dataItem] is missing required fields or has an unexpected type.
          */
         fun fromDataItem(
             dataItem: DataItem,

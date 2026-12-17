@@ -64,6 +64,7 @@ class DocumentTypeRepository {
      * Add a Document Type to the repository.
      *
      * @param documentType the Document Type to add
+     * @return `true` if the document type was added.
      */
     fun addDocumentType(documentType: DocumentType) =
         _documentTypes.add(documentType)

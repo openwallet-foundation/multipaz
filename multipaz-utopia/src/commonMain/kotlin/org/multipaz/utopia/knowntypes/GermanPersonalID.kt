@@ -20,10 +20,14 @@ import org.multipaz.documenttype.DocumentAttributeSensitivity
  * TODO: read this (and other) VCTs for their URLs.
  */
 object GermanPersonalID {
+    /** Verifiable Credential Type (VCT) URI for German Personal ID credentials. */
     const val EUPID_VCT = "https://example.bmi.bund.de/credential/pid/1.0"
 
     /**
      * Build the EU Personal ID Document Type.
+     *
+     * @param locale BCP-47 language tag used to resolve localized strings.
+     * @return the [DocumentType] definition for German Personal ID.
      */
     fun getDocumentType(locale: String = LocalizedStrings.getCurrentLocale()): DocumentType {
         fun getLocalizedString(key: String) = LocalizedStrings.getString(key, locale)

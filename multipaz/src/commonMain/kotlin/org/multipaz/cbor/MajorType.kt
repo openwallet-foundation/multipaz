@@ -101,6 +101,7 @@ enum class MajorType(val type: Int) {
          *
          * @param value an integer between 0 and 7, both inclusive
          * @return a [MajorType] for the given value.
+         * @throws IllegalArgumentException if [value] is not a valid major type (0..7).
          */
         fun fromInt(value: Int): MajorType {
             return MajorType.values().find {it.type == value}

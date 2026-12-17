@@ -53,7 +53,7 @@ bash ./.scripts/install-precommit-git-hook
 
 The hook runs:
 
-- `./gradlew detektMetadataCommonMain`
+- `./gradlew detekt -Pdisable.web.targets=true`
 
 If either check fails, the commit is blocked until the issues are fixed.
 
@@ -63,7 +63,7 @@ To run detekt and check for documentation coverage violations before pushing you
 code, please run the following command:
 
 ```bash
-./gradlew detektMetadataCommonMain -Pdisable.web.targets=true
+./gradlew detekt -Pdisable.web.targets=true
 ```
 
 This will analyze your code and report any documentation issues or other code

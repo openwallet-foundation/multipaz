@@ -441,6 +441,10 @@ class CertifiedKeyManager(
          * @param numKeys the target number of keys to maintain in the pool, defaults to 10.
          * @param createKeySettings settings passed when creating keys in the [SecureArea].
          * @param tableName the storage table name for persisting certified keys.
+         * @param replenishThresholdFraction pool threshold fraction below which replenishing is triggered,
+         *   defaults to `0.5`.
+         * @param refreshThresholdFraction certificate lifetime fraction after which a key is refreshed,
+         *   defaults to `2.0 / 3.0`.
          * @param certifySingleKey a suspend function that certifies a single [KeyAttestation].
          * @return a new [CertifiedKeyManager] instance.
          */

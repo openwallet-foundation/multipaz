@@ -127,6 +127,7 @@ data class IssuerSignedItem(
      * Calculates the digest of `IssuerSignedItemBytes`.
      *
      * @param algorithm the digest algorithm to use, e.g. [Algorithm.SHA256].
+     * @return the calculated digest bytes.
      */
     suspend fun calculateDigest(algorithm: Algorithm): ByteString {
         val encodeIssuerSignedItemBytes =

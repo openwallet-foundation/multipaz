@@ -67,7 +67,7 @@ class DeviceRequestGenerator(
      * @param readerKeySecureArea the [SecureArea] that holds the key to sign with.
      * @param readerKeyAlias the alias for the key to sign with
      * @param readerKeyCertificateChain the certification for the reader key.
-     * @param keyUnlockData a [KeyUnlockData] for unlocking the key in the [SecureArea].
+     * @param unlockReason the [Reason] for unlocking the reader key in the [SecureArea].
      * @return the [DeviceRequestGenerator].
      */
     suspend fun addDocumentRequest(
@@ -157,6 +157,7 @@ class DeviceRequestGenerator(
      * @param signatureAlgorithm [Algorithm.UNSET] if readerKey is null, otherwise algorithm to use.
      * @param readerKeyCertificateChain null if readerKey is null, otherwise the certificate chain
      * for readerKey.
+     * @param zkSystemSpecs zero-knowledge proof system specs to include in `requestInfo`, or empty.
      * @return the [DeviceRequestGenerator].
      */
     suspend fun addDocumentRequest(

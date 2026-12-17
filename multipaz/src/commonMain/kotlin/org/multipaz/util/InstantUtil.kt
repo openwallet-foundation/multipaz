@@ -16,6 +16,8 @@ import kotlin.time.Instant
 
 /**
  * Returns a new [Instant] with the fractional part of seconds removed.
+ *
+ * @return a new [Instant] truncated to whole seconds.
  */
 fun Instant.truncateToWholeSeconds() = Instant.fromEpochSeconds(this.epochSeconds)
 

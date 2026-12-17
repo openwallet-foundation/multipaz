@@ -14,5 +14,7 @@ data class CoseTextLabel(val text: String) : CoseLabel() {
 
 /**
  * Gets a [CoseLabel] from a string.
+ *
+ * @return a [CoseTextLabel] wrapping this string.
  */
 fun String.toCoseLabel() = CoseTextLabel(this)

@@ -11,16 +11,23 @@ import org.multipaz.util.currentLocale
 object LocalizedStrings {
     /**
      * Returns the normalized current platform locale used for translation lookup.
+     *
+     * @return the normalized current platform locale identifier.
      */
     fun getCurrentLocale(): String = normalizeLocale(currentLocale)
 
     /**
      * Returns all available locales for which translations are bundled.
+     *
+     * @return list of available locale identifiers.
      */
     fun getAllLocales(): List<String> = GeneratedTranslations.allLanguages
 
     /**
      * Returns a localized value for [key] using the current platform locale.
+     *
+     * @param key translation key to look up.
+     * @return localized string for [key], falling back to English or [key] if missing.
      */
     fun getString(key: String): String {
         val locale = getCurrentLocale()
@@ -29,6 +36,10 @@ object LocalizedStrings {
 
     /**
      * Returns a localized value for [key] using the provided [locale].
+     *
+     * @param key translation key to look up.
+     * @param locale locale identifier used to select translations.
+     * @return localized string for [key] in [locale], falling back to English or [key] if missing.
      */
     fun getString(key: String, locale: String): String {
         val normalizedLocale = normalizeLocale(locale)
@@ -40,6 +51,11 @@ object LocalizedStrings {
     /**
      * Returns a localized value for [key] using [locale], replacing placeholders in the form
      * `{placeholder}` with values from [placeholders].
+     *
+     * @param key translation key to look up.
+     * @param locale locale identifier used to select translations.
+     * @param placeholders mapping from placeholder names to replacement values.
+     * @return localized string for [key] in [locale] with placeholders substituted.
      */
     fun getString(key: String, locale: String, placeholders: Map<String, String>): String {
         val template = getString(key, locale)

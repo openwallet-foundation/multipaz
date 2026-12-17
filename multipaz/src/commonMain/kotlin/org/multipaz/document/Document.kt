@@ -234,6 +234,7 @@ class Document internal constructor(
      *
      * @param locales BCP 47 language tags, most preferred first (e.g., `["ja-JP", "en-US"]`).
      *   If empty, the current platform locale is used.
+     * @return a synthesized [DocumentType], or `null` if no metadata is available on this document.
      */
     suspend fun getDocumentType(locales: List<String> = emptyList()): DocumentType? {
         val currentData = data
@@ -392,6 +393,8 @@ class Document internal constructor(
 
     /**
      * Returns the list of identifiers for all credentials for this document.
+     *
+     * @return list of credential identifiers for this document.
      */
     suspend fun getCredentialIdentifiers(): List<String> {
         return Credential.enumerate(this)
@@ -399,6 +402,8 @@ class Document internal constructor(
 
     /**
      * Returns the list of all credentials for this document.
+     *
+     * @return list of all [Credential]s for this document.
      */
     suspend fun getCredentials(): List<Credential> {
         return lock.withLock {
@@ -414,6 +419,9 @@ class Document internal constructor(
 
     /**
      * Returns the credential with the given identifier.
+     *
+     * @param credentialIdentifier the identifier of the credential to look up.
+     * @return the [Credential] with [credentialIdentifier], or `null` if not found.
      */
     suspend fun lookupCredential(credentialIdentifier: String): Credential? {
         return lock.withLock {
@@ -445,6 +453,8 @@ class Document internal constructor(
 
     /**
      * Returns the list of all pending credentials.
+     *
+     * @return list of all pending (uncertified) [Credential]s for this document.
      */
     suspend fun getPendingCredentials(): List<Credential> {
         return getCredentials().filter { !it.isCertified }
@@ -452,6 +462,9 @@ class Document internal constructor(
 
     /**
      * Returns the list of all pending credentials for the given domain.
+     *
+     * @param domain the domain to filter credentials by.
+     * @return list of all pending (uncertified) [Credential]s in [domain].
      */
     suspend fun getPendingCredentialsForDomain(domain: String): List<Credential> {
         return getCredentials().filter { !it.isCertified && it.domain == domain }
@@ -460,6 +473,9 @@ class Document internal constructor(
     /**
      * Returns the credential which is a replacement for the credential with the given
      * [credentialIdentifier].
+     *
+     * @param credentialIdentifier the identifier of the credential being replaced.
+     * @return the replacement [Credential] for [credentialIdentifier], or `null` if none exists.
      */
     suspend fun getReplacementCredentialFor(credentialIdentifier: String): Credential? {
         return getCredentials().firstOrNull { it.replacementForIdentifier == credentialIdentifier }
@@ -467,6 +483,8 @@ class Document internal constructor(
 
     /**
      * Returns all certified credentials.
+     *
+     * @return list of all certified [Credential]s for this document.
      */
     suspend fun getCertifiedCredentials(): List<Credential> {
         return getCredentials().filter { it.isCertified }
@@ -474,6 +492,9 @@ class Document internal constructor(
 
     /**
      * Returns all certified credentials for the given domain.
+     *
+     * @param domain the domain to filter credentials by.
+     * @return list of all certified [Credential]s in [domain].
      */
     suspend fun getCertifiedCredentialsForDomain(domain: String): List<Credential> {
         return getCredentials().filter { it.isCertified && it.domain == domain }
@@ -495,6 +516,8 @@ class Document internal constructor(
 
     /**
      * Deletes the credential with the given identifier.
+     *
+     * @param credentialIdentifier the identifier of the credential to delete.
      */
     suspend fun deleteCredential(credentialIdentifier: String) {
         lookupCredential(credentialIdentifier)?.let { credential ->
@@ -567,7 +590,7 @@ class Document internal constructor(
      * Returns whether a usable credential exists at a given point in time.
      *
      * @param at the point in time to check for.
-     * @returns `true` if an usable credential exists for the given time, `false` otherwise
+     * @return `true` if a usable credential exists for the given time, `false` otherwise.
      */
     suspend fun hasUsableCredential(at: Instant = Clock.System.now()): Boolean {
         val credentials = getCertifiedCredentials()
@@ -588,10 +611,11 @@ class Document internal constructor(
     )
 
     /**
-     * Returns whether an usable credential exists at a given point in time.
+     * Counts total certified credentials and those usable (valid and unused) at a given point in time.
      *
-     * @param at the point in time to check for.
-     * @returns `true` if an usable credential exists for the given time, `false` otherwise
+     * @param at the point in time to check validity against.
+     * @return a [UsableCredentialResult] containing the total certified credential count and the count
+     *   of usable credentials at [at].
      */
     suspend fun countUsableCredentials(at: Instant = Clock.System.now()): UsableCredentialResult {
         val credentials = getCertifiedCredentials()

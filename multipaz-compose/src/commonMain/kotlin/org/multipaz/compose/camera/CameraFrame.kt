@@ -45,6 +45,8 @@ data class CameraFrame(
 
 /**
  * Converts this compose [CameraFrame] to an [FacematchCameraFrame].
+ *
+ * @return the corresponding [FacematchCameraFrame].
  */
 fun CameraFrame.toCameraFrame(): FacematchCameraFrame {
     return FacematchCameraFrame(
@@ -57,5 +59,7 @@ fun CameraFrame.toCameraFrame(): FacematchCameraFrame {
 
 /**
  * Converts this compose [CameraFrame] to an [FacematchCameraFrame].
+ *
+ * @return the corresponding [FacematchCameraFrame].
  */
 fun CameraFrame.toPromptCameraFrame(): FacematchCameraFrame = toCameraFrame()

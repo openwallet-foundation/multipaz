@@ -12,6 +12,11 @@ import kotlin.math.sqrt
 
 /**
  * 2D anchor box for SSD detection.
+ *
+ * @property xCenter normalized horizontal center coordinate.
+ * @property yCenter normalized vertical center coordinate.
+ * @property w normalized anchor box width.
+ * @property h normalized anchor box height.
  */
 data class BlazeFaceAnchor(
     val xCenter: Float,
@@ -23,6 +28,17 @@ data class BlazeFaceAnchor(
 /**
  * Detection result from BlazeFace detector containing bounding box,
  * 6 facial landmarks, confidence score, and estimated head pose.
+ *
+ * @property score detection confidence score in `[0.0, 1.0]`.
+ * @property boundingBox face bounding box in pixel coordinates.
+ * @property rightEye viewer's left (subject's right) eye center landmark.
+ * @property leftEye viewer's right (subject's left) eye center landmark.
+ * @property noseTip nose tip landmark.
+ * @property mouthCenter mouth center landmark.
+ * @property rightEarTragus subject's right ear tragion landmark.
+ * @property leftEarTragus subject's left ear tragion landmark.
+ * @property imageWidth width of the source image in pixels, or `0` if unspecified.
+ * @property imageHeight height of the source image in pixels, or `0` if unspecified.
  */
 data class BlazeFaceDetection(
     val score: Float,
@@ -48,16 +64,28 @@ data class BlazeFaceDetection(
  */
 object BlazeFaceDecoder {
 
+    /** Expected square input image dimension in pixels for the BlazeFace short-range model. */
     const val INPUT_SIZE = 128
+
+    /** Total number of SSD anchor boxes emitted by the BlazeFace short-range model. */
     const val NUM_ANCHORS = 896
+
+    /** Number of regression coordinates per anchor (4 box values + 6 `(x, y)` landmarks). */
     const val NUM_COORDS = 16
+
+    /** Default minimum confidence threshold for retaining face detections. */
     const val DEFAULT_SCORE_THRESHOLD = 0.6f
+
+    /** Default Intersection-over-Union threshold for non-maximum suppression. */
     const val DEFAULT_IOU_THRESHOLD = 0.3f
 
+    /** Precomputed list of [NUM_ANCHORS] SSD anchor boxes for BlazeFace decoding. */
     val ANCHORS: List<BlazeFaceAnchor> = generateAnchors()
 
     /**
      * Generates canonical 896 SSD anchors for 128x128 BlazeFace short-range model.
+     *
+     * @return list of [NUM_ANCHORS] generated [BlazeFaceAnchor] boxes.
      */
     fun generateAnchors(): List<BlazeFaceAnchor> {
         val anchors = ArrayList<BlazeFaceAnchor>(NUM_ANCHORS)
@@ -127,6 +155,7 @@ object BlazeFaceDecoder {
      * @param imageHeight Original input image height in pixels.
      * @param scoreThreshold Confidence threshold in range [0, 1].
      * @param iouThreshold Overlap threshold for Non-Maximum Suppression.
+     * @return list of non-maximum-suppressed [BlazeFaceDetection] results in original image coordinates.
      */
     fun decode(
         rawBoxes: FloatArray,
@@ -210,6 +239,13 @@ object BlazeFaceDecoder {
 
     /**
      * Estimates head pose (yaw, pitch, roll in degrees) from 2D facial keypoints.
+     *
+     * @param rightEye detected 2D coordinates of the subject's right eye.
+     * @param leftEye detected 2D coordinates of the subject's left eye.
+     * @param noseTip detected 2D coordinates of the subject's nose tip.
+     * @param mouthCenter detected 2D coordinates of the subject's mouth center.
+     * @return a [Triple] of `(yaw, pitch, roll)` angles in degrees, or `(0f, 0f, 0f)` if eye
+     *   separation is at most 1 pixel.
      */
     fun computePose(
         rightEye: FacePoint2D,

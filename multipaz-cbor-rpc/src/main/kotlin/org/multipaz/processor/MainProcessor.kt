@@ -14,7 +14,10 @@ class MainProcessor(
     private val logger: KSPLogger,
     private val codeGenerator: CodeGenerator,
 ) : SymbolProcessor {
+    /** Processor handling `@CborSerializable` code generation. */
     val cborSymbolProcessor = CborSymbolProcessor(options, logger, codeGenerator)
+
+    /** Processor handling `@RpcState`, `@RpcInterface`, and `@RpcException` code generation. */
     val rpcSymbolProcessor = RpcSymbolProcessor(options, logger, codeGenerator)
 
     override fun process(resolver: Resolver): List<KSAnnotated> {

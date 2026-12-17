@@ -46,6 +46,13 @@ typealias ShowConsentPromptFn = suspend (
  *
  * Nothing is shown, so transaction data can never be approved here: it is refused.
  *
+ * @param requester the relying party which is requesting the data.
+ * @param trustedRequesterIdentity conveys the level of trust in the requester, if any.
+ * @param presentmentData the combinations of credentials and claims that the user can select.
+ * @param preselectedDocuments a list of documents the user may have preselected earlier (for
+ *   example an OS-provided credential picker like Android's Credential Manager) or the empty list
+ *   if the user didn't preselect.
+ * @param onDocumentsInFocus called with the documents currently selected for the user.
  * @return the result of calling [PresentmentData.select] passing [preselectedDocuments].
  * @throws TransactionDataRendererNotAvailableException if [presentmentData] holds transaction data.
  */
@@ -100,6 +107,7 @@ suspend fun promptModelSilentConsent(
  *   the consent prompt.
  * @return `null` if the user dismissed the prompt, otherwise a [PresentmentSelection] object
  *   conveying which credentials the user selected, if multiple options are available.
+ * @throws IllegalStateException if [PromptModel] does not have [ConsentPromptDialogModel] registered.
  * @throws PromptModelNotAvailableException if `coroutineContext` does not have [PromptModel].
  * @throws PromptUiNotAvailableException if the UI layer hasn't bound any UI for [PromptModel].
  * @throws TransactionDataRendererNotAvailableException if the transaction data holds a type with no

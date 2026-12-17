@@ -10,6 +10,7 @@ import kotlinx.io.bytestring.ByteString
  *
  * @param  allowMultiple whether multiple image selection is supported.
  * @param onResult callback invoked with selected image bytes. Empty when cancelled.
+ * @return the remembered [ImagePicker] instance.
  */
 @Composable
 expect fun rememberImagePicker(

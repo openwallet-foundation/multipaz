@@ -101,6 +101,7 @@ class SecureAreaRepository private constructor(
          *     areas created by the factory
          * @param factory a function to create a new Secure Area with the requested identifier.
          * @return the builder.
+         * @throws IllegalArgumentException if a factory for [identifierPrefix] is already registered.
          */
         fun addFactory(identifierPrefix: String, factory: suspend (identifierPrefix: String) -> SecureArea?): Builder {
             if (factories.contains(identifierPrefix)) {
@@ -115,6 +116,7 @@ class SecureAreaRepository private constructor(
          *
          * @param secureArea the [SecureArea] to add.
          * @return the builder.
+         * @throws IllegalArgumentException if a [SecureArea] with the same identifier is already registered.
          */
         fun add(secureArea: SecureArea): Builder {
             if (byIdentifier.contains(secureArea.identifier)) {

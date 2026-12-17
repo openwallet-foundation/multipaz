@@ -105,6 +105,8 @@ class LinuxI2cNciPacketIo(
         /**
          * Resolves the default I2C device path from `-Dorg.multipaz.nfc.i2cDevice`,
          * `MULTIPAZ_NFC_I2C_DEV`, or `"/dev/i2c-1"`.
+         *
+         * @return the resolved I2C device path.
          */
         fun defaultI2cDevicePath(): String {
             System.getProperty("org.multipaz.nfc.i2cDevice")?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
@@ -115,6 +117,8 @@ class LinuxI2cNciPacketIo(
         /**
          * Resolves the default 7-bit I2C address from `-Dorg.multipaz.nfc.i2cAddress`,
          * `MULTIPAZ_NFC_I2C_ADDR`, or `0x28`.
+         *
+         * @return the resolved 7-bit I2C address.
          */
         fun defaultI2cAddress(): Int {
             parseHexOrDecInt(System.getProperty("org.multipaz.nfc.i2cAddress"))?.let { return it }
@@ -125,6 +129,8 @@ class LinuxI2cNciPacketIo(
         /**
          * Resolves the default GPIO chip path from `-Dorg.multipaz.nfc.gpioChip`,
          * `MULTIPAZ_NFC_GPIO_CHIP`, or `"/dev/gpiochip0"`.
+         *
+         * @return the resolved GPIO character device path.
          */
         fun defaultGpioChipPath(): String {
             System.getProperty("org.multipaz.nfc.gpioChip")?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
@@ -135,6 +141,8 @@ class LinuxI2cNciPacketIo(
         /**
          * Resolves the default `IRQ` GPIO line offset from `-Dorg.multipaz.nfc.irqPin`,
          * `MULTIPAZ_NFC_IRQ_PIN`, or `23` (Raspberry Pi physical pin 16 on NXP OM27160A1EVK).
+         *
+         * @return the resolved `IRQ` GPIO line offset.
          */
         fun defaultIrqGpioPin(): Int {
             System.getProperty("org.multipaz.nfc.irqPin")?.trim()?.toIntOrNull()?.let { return it }
@@ -145,6 +153,8 @@ class LinuxI2cNciPacketIo(
         /**
          * Resolves the default `VEN` GPIO line offset from `-Dorg.multipaz.nfc.venPin`,
          * `MULTIPAZ_NFC_VEN_PIN`, or `24` (Raspberry Pi physical pin 18 on NXP OM27160A1EVK).
+         *
+         * @return the resolved `VEN` GPIO line offset.
          */
         fun defaultVenGpioPin(): Int {
             System.getProperty("org.multipaz.nfc.venPin")?.trim()?.toIntOrNull()?.let { return it }

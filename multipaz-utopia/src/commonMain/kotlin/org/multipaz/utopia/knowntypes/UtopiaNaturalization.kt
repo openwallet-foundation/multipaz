@@ -13,10 +13,14 @@ import org.multipaz.documenttype.knowntypes.SampleData
  * Naturalization Certificate of the fictional State of Utopia.
  */
 object UtopiaNaturalization {
+    /** Verifiable Credential Type (VCT) URI for the Utopia Naturalization Certificate. */
     const val VCT = "http://utopia.example.com/vct/naturalization"
 
     /**
      * Build the Utopia Naturalization Certificate Document Type.
+     *
+     * @param locale BCP-47 language tag used to resolve localized strings.
+     * @return the [DocumentType] definition for Utopia Naturalization Certificate.
      */
     fun getDocumentType(locale: String = LocalizedStrings.getCurrentLocale()): DocumentType {
         fun getLocalizedString(key: String) = LocalizedStrings.getString(key, locale)

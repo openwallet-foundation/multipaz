@@ -128,6 +128,7 @@ class FaceNetFaceMatcher(
      * @param portraitB second portrait image bytes.
      * @return cosine similarity value typically in range [-1.0, 1.0].
      * @throws IllegalArgumentException if no face is detected in either portrait.
+     * @throws IllegalStateException if crop extraction or embedding computation fails for either portrait.
      * @throws UnsupportedOperationException if face matching is not supported on this platform.
      */
     @Throws(

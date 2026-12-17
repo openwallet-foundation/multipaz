@@ -47,6 +47,7 @@ class TransactionData<PayloadT: Any>(
     /**
      * Computes hash of the transaction data.
      *
+     * @param algorithm hash algorithm to use, defaults to [Algorithm.SHA256].
      * @return hash of the serialized transaction data
      */
     suspend fun computeHash(algorithm: Algorithm = Algorithm.SHA256): ByteString =
@@ -105,7 +106,7 @@ class TransactionData<PayloadT: Any>(
      *
      * @param responseElements key-value-map for values returned in the mdoc presentation
      */
-    suspend fun verifyMdocResponse(responseElements: Map<String, DataItem>) =
+    suspend fun verifyMdocResponse(responseElements: Map<String, DataItem>): Unit =
         type.verifyMdocResponse(this, responseElements)
 
     /**
@@ -113,11 +114,13 @@ class TransactionData<PayloadT: Any>(
      *
      * @param responseClaims claims returned in the Key Binding JWT
      */
-    suspend fun verifySdJwtResponse(responseClaims: Map<String, JsonElement>) =
+    suspend fun verifySdJwtResponse(responseClaims: Map<String, JsonElement>): Unit =
         type.verifySdJwtResponse(this, responseClaims)
 
     /**
      * Creates equivalent transaction data for use in ISO 18013-5 protocols.
+     *
+     * @return serialized transaction data as a CBOR map.
      */
     fun serializeIso18013Request(): DataItem = type.serializeIso18013Request(payload)
 }

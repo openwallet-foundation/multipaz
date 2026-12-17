@@ -107,6 +107,9 @@ private fun toJsNumberFromDouble(value: Double): JsAny = js("value")
 
 /**
  * [Storage] implementation based on IndexedDB for both Kotlin/JS and Kotlin/Wasm.
+ *
+ * @property dbName name of the IndexedDB database opened for storage.
+ * @param clock time source used for entry expiration timestamps.
  */
 class WebStorage(
     val dbName: String = "MultipazStorage",

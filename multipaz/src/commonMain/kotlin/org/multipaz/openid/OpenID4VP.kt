@@ -221,6 +221,7 @@ object OpenID4VP {
         /**
          * Converts this response payload into a typed [org.multipaz.openid.vp.AuthorizationResponse.Success].
          *
+         * @return the corresponding [AuthorizationResponse.Success].
          * @throws IllegalArgumentException if [vpToken] or [state] is malformed.
          */
         @Throws(IllegalArgumentException::class)
@@ -261,6 +262,7 @@ object OpenID4VP {
      * @throws FaceNotMatchedException if face matching failed or was canceled.
      * @throws PresentmentCanceledException if the user canceled in a consent prompt.
      * @throws PresentmentCannotSatisfyRequestException if it's not possible to satisfy the request.
+     * @throws Exception if an unexpected error occurs while generating or encrypting the response.
      */
     @Throws(
         AuthenticationFailedException::class,
@@ -369,6 +371,7 @@ object OpenID4VP {
      * @throws FaceNotMatchedException if face matching failed or was canceled.
      * @throws PresentmentCanceledException if the user canceled in a consent prompt.
      * @throws PresentmentCannotSatisfyRequestException if it's not possible to satisfy the request.
+     * @throws Exception if an unexpected error occurs while generating or encrypting the response.
      */
     @Throws(
         AuthenticationFailedException::class,
@@ -825,6 +828,8 @@ object OpenID4VP {
      * @param credential credential which transactions are targeting, must be key-bound if any
      *   transactions are present (i.e. [transactionData] is not empty)
      * @param transactionData transaction data for the credential
+     * @param transactionUserInput map from transaction type identifier to [TransactionUserInput]
+     *   collected during consent.
      * @param docRequestId index of the specific document request in the context of ISO 18013
      *   presentation
      * @return additional attributes to add to the SD-JWT+KB body

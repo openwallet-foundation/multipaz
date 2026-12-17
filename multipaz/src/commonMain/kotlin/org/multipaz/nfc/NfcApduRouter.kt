@@ -102,6 +102,8 @@ abstract class NfcApduRouter : NfcApduRouterBase() {
 
     /**
      * Returns a service mapping from AID to [NfcApduService].
+     *
+     * @return a map from AID byte strings to [NfcApduService] instances.
      */
     abstract fun buildServices(): Map<ByteString, NfcApduService>
 

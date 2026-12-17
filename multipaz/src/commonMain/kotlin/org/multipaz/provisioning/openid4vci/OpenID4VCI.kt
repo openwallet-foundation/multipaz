@@ -52,7 +52,7 @@ object OpenID4VCI {
      * @param issuerUrl issuer identifier (server URL)
      * @param httpClient HTTP client
      * @param clientPreferences OpenID4VCI client parameters
-     * @returns metadata that includes all supported credential configurations
+     * @return metadata that includes all supported credential configurations
      */
     suspend fun getMetadata(
         issuerUrl: String,

@@ -22,10 +22,19 @@ class AndroidPromptModel private constructor(builder: Builder): PromptModel(buil
         uiLauncher.invoke(dialogModel)
     }
 
+    /**
+     * Cancels [promptModelScope] and any active prompt operations managed by this model.
+     */
     fun cancel() {
         promptModelScope.cancel()
     }
 
+    /**
+     * Builder for constructing an [AndroidPromptModel].
+     *
+     * @property uiLauncher callback invoked to launch UI when a prompt dialog needs to bind.
+     * @param toHumanReadable converter mapping [Reason] values to user-visible prompt text.
+     */
     class Builder(
         val uiLauncher: suspend (PromptDialogModel<*,*>) -> Unit = {},
         toHumanReadable: ConvertToHumanReadableFn = ::defaultConvertToHumanReadable
@@ -42,12 +51,25 @@ class AndroidPromptModel private constructor(builder: Builder): PromptModel(buil
     }
 
     companion object {
+        /**
+         * Returns the [AndroidPromptModel] bound to the current coroutine context.
+         *
+         * @return the bound [AndroidPromptModel].
+         * @throws PromptModelNotAvailableException if no [PromptModel] is bound.
+         * @throws ClassCastException if the bound [PromptModel] is not an [AndroidPromptModel].
+         */
         suspend fun get() = PromptModel.get() as AndroidPromptModel
 
         /**
          * Converts [Reason] to human-readable form.
          *
          * This is default implementation of [ConvertToHumanReadableFn].
+         *
+         * @param unlockReason the [Reason] describing why authentication or unlocking is requested.
+         * @param passphraseConstraints optional [PassphraseConstraints] used to tailor the prompt for
+         *   PIN or passphrase entry, or `null` when passphrase entry is not used.
+         * @return the resulting [Reason.HumanReadable] prompt text (returning [unlockReason] directly
+         *   if it is already a [Reason.HumanReadable]).
          */
         suspend fun defaultConvertToHumanReadable(
             unlockReason: Reason,

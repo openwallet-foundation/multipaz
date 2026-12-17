@@ -927,6 +927,10 @@ object VerificationUtil {
      * @return a [OpenID4VPDcResponse] or [MdocApiDcResponse] with the cleartext response.
      * @throws OpenID4VPErrorResponseException if the wallet returned an OpenID4VP 1.0 Section 8.5
      *   error response.
+     * @throws IllegalStateException if [responseEncryptionKey] is `null` for an encrypted `org-iso-mdoc`
+     *   response or an OpenID4VP response envelope is invalid.
+     * @throws IllegalArgumentException if the exchange protocol is unsupported or the response payload is
+     *   malformed.
      */
     suspend fun decryptDcResponse(
         response: JsonObject,
@@ -1074,6 +1078,7 @@ object VerificationUtil {
      *   [JsonVerifiedPresentation.delegation] on each returned presentation if delegation is
      *   expected only for some of them.
      * @return a list of [VerifiedPresentation], one for each credential in the response.
+     * @throws IllegalStateException if [vpToken] is invalid or presentation verification fails.
      */
     suspend fun verifyOpenID4VPResponse(
         now: Instant,
@@ -1147,6 +1152,9 @@ object VerificationUtil {
      *   [DelegatedSdJwt.verify] and the result is available in
      *   [JsonVerifiedPresentation.delegation].
      * @return a [VerifiedPresentation] instance.
+     * @throws IllegalStateException if presentation verification fails (for example, unexpected delegated
+     *   SD-JWT, missing or disallowed Key Binding JWT, unsupported algorithm, or invalid signature or
+     *   certificate chain).
      */
     suspend fun verifySdJwtPresentation(
         compactSerialization: String,
@@ -1500,6 +1508,9 @@ object VerificationUtil {
      *  type — check [JsonVerifiedPresentation.delegation] on each returned presentation if
      *  delegation is expected only for some of them.
      * @return a list of [VerifiedPresentation], one for each document in the response.
+     * @throws IllegalStateException if `deviceResponse` status is not [DeviceResponse.STATUS_OK],
+     *   contains unexpected encrypted documents, fails cryptographic verification, or does not satisfy
+     *   [request].
      */
     suspend fun verifyMdocDeviceResponse(
         now: Instant,
@@ -2071,20 +2082,24 @@ object VerificationUtil {
      *  be created and sent, typically only one of these requests will be responded to
      * @param dcql DCQL representation of the request, this gives the list of needed credentials
      *   and which claims are needed from each credential
+     * @param verifierIdentities a list of verifier identities used to sign the request; empty list
+     *  for unsigned request
      * @param origin protocol and authority of the server that makes the request (e.g.
      *   `https://example.com:8000`) or an appropriate platform-specific origin for
      *   app-to-app requests
-     * @param verifierIdentities a list of verifier identities used to sign the request; empty list
-     *  for unsigned request
      * @param transactionData transaction data in OpenID4VP JSON format
      *   (before Base64Url encoding), note that credentialId uses credential ids used in DCQL
      * @param nonce nonce to use, for OpenID4VP it will be Base64Url encoded
      * @param encryptResponse true if response must be encrypted
-     * @param deviceEngagement ISO 18013-5 device engagement data
-     * @param handover ISO 18013-5 handover data
+     * @param responseUri optional `response_uri` for `OPENID4VP_URI_SCHEME` (`direct_post` response
+     *   endpoint); required when [VerificationSession.RequestType.OPENID4VP_URI_SCHEME] is requested.
      * @param documentTypeRepository repository that contains all transaction types for
      *   transaction data that are used in the request; if no transaction data is used it can
      *   be `null`
+     * @param deviceEngagement ISO 18013-5 device engagement data
+     * @param handover ISO 18013-5 handover data
+     * @param eReaderKey optional ephemeral reader private key for ISO 18013-5 proximity requests;
+     *   required when [VerificationSession.RequestType.ISO_18013_PROXIMITY] is requested.
      * @param state optional state parameter for OpenID4VP protocol
      * @param uniqueDocSetRequired whether `uniqueDocSetRequired` is set on ISO 18013-5 requests
      * @param multiple whether `multiple` is set on OpenID4VP DCQL requests
@@ -2104,6 +2119,9 @@ object VerificationUtil {
      *   Only applies to OpenID4VP requests; `DC_ISO_18013` always uses P-256 HPKE.
      * @return a pair of the DC request and the session that is needed to process the response
      *  to that request
+     * @throws IllegalArgumentException if any request type configuration, algorithm, curve, origin,
+     *   `expectedOrigins`, `verifierIdentities`, `responseUri`, or `clientMetadata` is invalid or
+     *   incompatible.
      */
     suspend fun generateVerificationSessionForDcql(
         requestTypes: Collection<VerificationSession.RequestType>,

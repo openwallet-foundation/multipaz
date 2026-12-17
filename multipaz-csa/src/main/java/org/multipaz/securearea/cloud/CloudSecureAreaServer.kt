@@ -71,6 +71,8 @@ import java.security.MessageDigest
 
 /**
  * RPC state endpoint for registering device attestations with [CloudSecureAreaServer].
+ *
+ * @property registrationChallenge the outstanding attestation challenge issued for registration, if any.
  */
 @RpcState(
     endpoint = "client_registration",
@@ -123,6 +125,12 @@ class CloudClientRegistrationState(
 
 /**
  * Encrypted per-key context stored by the client and sent back to the server when using a key.
+ *
+ * @property clientId the identifier of the registered client owning the key.
+ * @property passphraseSalt random salt used when deriving the client's passphrase verifier.
+ * @property keyConfiguration key configuration parameters enforced by the server.
+ * @property cloudKeyStorage server-encrypted cloud key material.
+ * @property localKey public key attested on the client device for key agreement or signing.
  */
 @CborSerializable
 data class CloudKeyContext(
@@ -137,6 +145,18 @@ data class CloudKeyContext(
 
 /**
  * RPC state endpoint implementing [CloudSecureAreaProtocol] on the server.
+ *
+ * @property registrationComplete whether client registration has completed for this RPC state.
+ * @property clientId the authenticated client identifier associated with this RPC state.
+ * @property clientPassphraseSalt salt bound to the registered client's passphrase verifier.
+ * @property clientSaltedPassphrase salted passphrase verifier bound to the registered client.
+ * @property pendingKeyConfiguration key configuration awaiting local key attestation completion.
+ * @property pendingCloudChallenge challenge issued for an in-progress key setup or signing flow.
+ * @property pendingKeyContext key context for the currently challenged operation.
+ * @property pendingDataToSign digest or payload awaiting a signature for the pending operation.
+ * @property pendingOtherPublicKey peer public key for an in-progress key agreement operation.
+ * @property pendingKemCiphertext encapsulated ciphertext for an in-progress KEM decapsulation operation.
+ * @property pendingCloudNonce server nonce protecting against replay in the pending operation.
  */
 @RpcState(
     endpoint = "cloud_secure_area",
@@ -576,6 +596,9 @@ class CloudSecureAreaServer(
         return passphraseLocks[index].withLock { block() }
     }
 
+    /**
+     * [BackendEnvironment] providing server dependencies to RPC state handlers.
+     */
     val environment: BackendEnvironment = object : BackendEnvironment {
         override fun <T : Any> getInterface(clazz: KClass<T>): T? {
             return when (clazz) {
@@ -589,17 +612,26 @@ class CloudSecureAreaServer(
         }
     }
 
+    /**
+     * Exception serialization registry for Cloud Secure Area RPC errors.
+     */
     val exceptionMap: RpcExceptionMap = RpcExceptionMap.Builder().apply {
         CloudWrongPassphraseException.register(this)
         CloudTooManyPassphraseAttemptsException.register(this)
     }.build()
 
+    /**
+     * Local RPC dispatcher handling registered [CloudSecureAreaServer] endpoints.
+     */
     val dispatcher: RpcDispatcherLocal = RpcDispatcherLocal.Builder().apply {
         CloudClientRegistrationState.register(this)
         ClientCheckImpl.register(this)
         CloudSecureAreaState.register(this)
     }.build(environment, cipher, exceptionMap)
 
+    /**
+     * HTTP handler exposing [dispatcher] over the Multipaz RPC transport.
+     */
     val httpHandler: HttpHandler = HttpHandler(dispatcher, RpcPoll.SILENT)
 
     override fun close() {

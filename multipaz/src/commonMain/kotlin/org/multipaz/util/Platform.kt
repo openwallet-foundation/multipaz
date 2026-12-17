@@ -46,6 +46,7 @@ expect object Platform {
      * Gets a [SecureArea] implementation suitable for the platform.
      *
      * @param storage the [Storage] to use for metadata.
+     * @return a [SecureArea] implementation suitable for the platform.
      * @throws NotImplementedError if not implemented on the platform.
      */
     suspend fun getSecureArea(

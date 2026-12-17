@@ -30,6 +30,7 @@ import kotlin.time.Instant
  * @param type CWT type as String
  * @param key private key to sign CWT and provide key identifying information in the CWT header
  * @param protectedHeaders headers that are covered by the signature
+ * @param unprotectedHeaders headers that are not covered by the signature
  * @param creationTime CWT issuance timestamp (`iat`)
  * @param expiresIn validity duration for the CWT (if any)
  * @param body JSON object builder block for CWT body
@@ -57,6 +58,7 @@ suspend fun buildCwt(
  * @param type CWT type as [DataItem], must be a [Tstr] or an [Uint]
  * @param key private key to sign CWT and provide key identifying information in the CWT header
  * @param protectedHeaders headers that are covered by the signature
+ * @param unprotectedHeaders headers that are not covered by the signature
  * @param creationTime CWT issuance timestamp (`iat`)
  * @param expiresIn validity duration for the CWT (if any)
  * @param builderAction JSON object builder block for CWT body

@@ -46,6 +46,7 @@ open class SecureByteString(
     /**
      * Returns true if this byte string is empty.
      *
+     * @return `true` if this byte string has zero length, `false` otherwise.
      * @throws IllegalStateException if this byte string has been destroyed.
      */
     @Throws(IllegalStateException::class)
@@ -54,6 +55,7 @@ open class SecureByteString(
     /**
      * Returns true if this byte string is not empty.
      *
+     * @return `true` if this byte string has non-zero length, `false` otherwise.
      * @throws IllegalStateException if this byte string has been destroyed.
      */
     @Throws(IllegalStateException::class)
@@ -62,6 +64,8 @@ open class SecureByteString(
     /**
      * Returns the byte at the specified [index].
      *
+     * @param index the zero-based byte index to read.
+     * @return the byte at [index].
      * @throws IllegalStateException if this byte string has been destroyed.
      * @throws IndexOutOfBoundsException if [index] is out of bounds.
      */
@@ -91,6 +95,7 @@ open class SecureByteString(
      * Callers should zero the returned array using [ByteArray.secureZero]
      * once finished with it.
      *
+     * @return a newly allocated [ByteArray] containing a copy of the data.
      * @throws IllegalStateException if this byte string has been destroyed.
      */
     @Throws(IllegalStateException::class)
@@ -158,5 +163,7 @@ open class SecureByteString(
 
 /**
  * Creates a [SecureByteString] from this byte array. A defensive copy of the data is stored.
+ *
+ * @return a new [SecureByteString] containing a copy of this byte array.
  */
 fun ByteArray.toSecureByteString(): SecureByteString = SecureByteString(this)

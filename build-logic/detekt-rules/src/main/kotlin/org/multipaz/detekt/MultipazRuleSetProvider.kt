@@ -14,6 +14,9 @@ class MultipazRuleSetProvider : RuleSetProvider {
         ruleSetId,
         listOf(
             NoByteArrayInDataClass(config),
+            MissingKDocParam(config),
+            MissingKDocReturn(config),
+            MissingKDocThrows(config),
         )
     )
 }

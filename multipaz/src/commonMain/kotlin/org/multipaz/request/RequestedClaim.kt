@@ -60,6 +60,7 @@ sealed class RequestedClaim(
          *
          * @param dataItem a [DataItem].
          * @return a [RequestedClaim].
+         * @throws IllegalStateException if [dataItem] is missing required fields or has an unexpected type.
          */
         fun fromDataItem(dataItem: DataItem): RequestedClaim {
             val id = dataItem.getOrNull("id")?.asTstr

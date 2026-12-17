@@ -504,6 +504,8 @@ class LongfellowZkSystem(): ZkSystem {
      *
      * @param circuitFilename the name of the circuit file
      * @param circuitBytes the bytes of the circuit file
+     * @return `true` if the circuit was parsed and added, or `false` if [circuitFilename] could
+     *   not be parsed.
      * @throws IllegalArgumentException if the circuitFilename is invalid
      */
     fun addCircuit(circuitFilename: String, circuitBytes: ByteString): Boolean {

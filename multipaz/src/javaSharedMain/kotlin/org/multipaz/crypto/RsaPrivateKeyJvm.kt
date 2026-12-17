@@ -10,6 +10,11 @@ import java.security.spec.RSAPrivateCrtKeySpec
 import java.security.spec.RSAPrivateKeySpec
 import java.security.PrivateKey as JavaPrivateKey
 
+/**
+ * Converts this [RsaPrivateKey] to a JCA [RSAPrivateKey].
+ *
+ * @throws IllegalStateException if this key has already been destroyed.
+ */
 val RsaPrivateKey.javaPrivateKey: RSAPrivateKey
     get() {
         check(!isDestroyed) { "PrivateKey has already been destroyed" }
@@ -41,6 +46,15 @@ val RsaPrivateKey.javaPrivateKey: RSAPrivateKey
         }
     }
 
+/**
+ * Converts this JCA [JavaPrivateKey] to a Multipaz [RsaPrivateKey].
+ *
+ * @param publicKey optional corresponding [RsaPublicKey]; derived from CRT parameters when omitted
+ *   if available.
+ * @return the corresponding [RsaPrivateKey].
+ * @throws IllegalArgumentException if this key is not an [RSAPrivateKey], or is non-CRT and
+ *   [publicKey] is `null`.
+ */
 fun JavaPrivateKey.toRsaPrivateKey(publicKey: RsaPublicKey? = null): RsaPrivateKey {
     return if (this is RSAPrivateCrtKey) {
         val pub = publicKey ?: RsaPublicKey(

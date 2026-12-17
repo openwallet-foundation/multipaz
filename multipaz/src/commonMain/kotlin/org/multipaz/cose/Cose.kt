@@ -448,6 +448,7 @@ object Cose {
      * @param includeMessageInPayload whether to include the message in the COSE_Sign1 payload.
      * @param protectedHeaders the protected headers to include.
      * @param unprotectedHeaders the unprotected headers to include.
+     * @return the created [CoseSign1].
      */
     suspend fun coseSign1Sign(
         signingKey: AsymmetricKey,
@@ -513,7 +514,8 @@ object Cose {
      * @param includeMessageInPayload whether to include the message in the COSE_Sign1 payload.
      * @param protectedHeaders the protected headers to include.
      * @param unprotectedHeaders the unprotected headers to include.
-     * @param keyUnlockData a [KeyUnlockData] for unlocking the key in the [SecureArea].
+     * @param unlockReason the [Reason] for unlocking the key in the [SecureArea].
+     * @return the created [CoseSign1].
      */
     @Deprecated(message = "Use SigningKey-based method instead")
     suspend fun coseSign1Sign(
@@ -580,6 +582,7 @@ object Cose {
      * @param signatureAlgorithm the signature algorithm to use.
      * @param protectedHeaders the protected headers to include.
      * @param unprotectedHeaders the unprotected headers to include.
+     * @return the created [CoseSign1].
      */
     @Deprecated(message = "Use SigningKey-based method instead")
     suspend fun coseSign1Sign(
@@ -615,6 +618,7 @@ object Cose {
      * @param includeMessageInPayload whether to include the message in the payload.
      * @param protectedHeaders the protected headers to include.
      * @param unprotectedHeaders the unprotected headers to include.
+     * @return the created [CoseMac0].
      */
     suspend fun coseMac0(
         algorithm: Algorithm,

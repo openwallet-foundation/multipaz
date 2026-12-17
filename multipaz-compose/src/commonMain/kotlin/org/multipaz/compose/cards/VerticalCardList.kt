@@ -193,6 +193,8 @@ fun rememberVerticalCardListState(
  * @param cardMaxHeight An optional max height constraint for the cards. Useful for foldables and wide screens.
  * @param paddingTop The top padding for the card list. Defaults to 16.dp.
  * @param paddingBottom The bottom padding for the card list. Defaults to 16.dp.
+ * @param animateListTransitions If true, animates card focus transitions from the previous focused
+ *   card state instead of snapping immediately. Defaults to false.
  * @param state The state object to be used to control or observe the list's state.
  * @param showTopContent Whether the [topContent] composable should be shown when no card is focused.
  * @param showPlaceholderWhenEmpty Whether to show a dashed placeholder card when the card list is empty.

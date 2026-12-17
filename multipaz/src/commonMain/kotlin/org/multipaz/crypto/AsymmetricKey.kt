@@ -360,7 +360,11 @@ sealed class AsymmetricKey : AutoCloseable {
         abstract override val certChain: X509CertChain
         override val subject: String get() = commonName(certChain)
 
-        /** Returns key's certificate subject as X500Name. */
+        /**
+         * Returns key's certificate subject as X500Name.
+         *
+         * @return the [X500Name] subject of the first certificate in [certChain].
+         */
         fun getX500Subject(): X500Name = certChain.certificates.first().subject
     }
 
@@ -650,6 +654,16 @@ sealed class AsymmetricKey : AutoCloseable {
          * Private key can either be given as JWK object or as a reference to a
          * [SecureArea]-resident key using `secure_area` and `alias` fields. In either case, key
          * identification must be specified using `kid` or `x5c` fields.
+         *
+         * @param json JSON string describing the private key.
+         * @param secureAreaRepository repository to resolve `secure_area` references, or `null` if
+         *   only explicit software keys are supported.
+         * @param unlockReason reason for unlocking a [SecureArea]-based key.
+         * @return the parsed [AsymmetricKey].
+         * @throws IllegalArgumentException if [json] is malformed, missing required fields, or
+         *   references an unknown key alias.
+         * @throws IllegalStateException if a `secure_area` is referenced but [secureAreaRepository]
+         *   is `null` or does not contain the requested [SecureArea].
          */
         @Throws(
             IllegalArgumentException::class,
@@ -668,6 +682,16 @@ sealed class AsymmetricKey : AutoCloseable {
 
         /**
          * Parses json object that describes the private key.
+         *
+         * @param json JSON element describing the private key (must be a [JsonObject]).
+         * @param secureAreaRepository repository to resolve `secure_area` references, or `null` if
+         *   only explicit software keys are supported.
+         * @param unlockReason reason for unlocking a [SecureArea]-based key.
+         * @return the parsed [AsymmetricKey].
+         * @throws IllegalArgumentException if [json] is not a valid key JSON object, is missing
+         *   required fields, or references an unknown key alias.
+         * @throws IllegalStateException if a `secure_area` is referenced but [secureAreaRepository]
+         *   is `null` or does not contain the requested [SecureArea].
          */
         @Throws(
             IllegalArgumentException::class,
@@ -706,6 +730,11 @@ sealed class AsymmetricKey : AutoCloseable {
          *
          * Similar to [parse], but does not handle [SecureArea]-based keys. It is suitable for
          * calling in non-coroutine contexts.
+         *
+         * @param json JSON string describing the private key.
+         * @return the parsed explicit [AsymmetricKey].
+         * @throws IllegalArgumentException if [json] is malformed, missing required fields, or
+         *   cannot be parsed as an explicit key.
          */
         @Throws(IllegalArgumentException::class)
         fun parseExplicit(json: String): AsymmetricKey =
@@ -716,6 +745,11 @@ sealed class AsymmetricKey : AutoCloseable {
          *
          * Similar to [parse], but does not handle [SecureArea]-based keys. It is suitable for
          * calling in non-coroutine contexts.
+         *
+         * @param json JSON element describing the private key (must be a [JsonObject]).
+         * @return the parsed explicit [AsymmetricKey].
+         * @throws IllegalArgumentException if [json] is not a [JsonObject], is missing required
+         *   fields, contains an invalid private key, or its `x5c` chain does not certify the key.
          */
         @Throws(IllegalArgumentException::class)
         fun parseExplicit(json: JsonElement): AsymmetricKey {

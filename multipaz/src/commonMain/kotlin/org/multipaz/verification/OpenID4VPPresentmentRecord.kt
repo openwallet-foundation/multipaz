@@ -46,6 +46,7 @@ class OpenID4VPPresentmentRecord(
     /**
      * Parses [vpToken] into a strongly-typed [VpToken].
      *
+     * @return the parsed [VpToken].
      * @throws IllegalArgumentException if [vpToken] is malformed or violates Section 8.1 encoding.
      */
     @Throws(IllegalArgumentException::class)

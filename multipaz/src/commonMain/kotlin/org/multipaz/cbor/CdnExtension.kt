@@ -23,11 +23,17 @@ interface CdnExtension {
      *
      * @param content The text within the quotes or delimiters of the extension.
      * @param delimiter The delimiter character used (' or " or `).
+     * @return The parsed [DataItem].
      */
     fun parseLiteral(content: String, delimiter: Char): DataItem
 
     /**
      * Formats a [DataItem] into CDN extension syntax, or returns `null` if not applicable.
+     *
+     * @param item The [DataItem] to format.
+     * @param options Options controlling CDN generation.
+     * @param indent The current indentation level for pretty-printed output.
+     * @return The formatted CDN extension literal, or `null` if this extension does not apply.
      */
     fun format(item: DataItem, options: CdnGeneratorOptions, indent: Int = 0): String?
 }
@@ -40,6 +46,8 @@ class CdnExtensionRegistry {
 
     /**
      * Registers a [CdnExtension] with this registry.
+     *
+     * @param extension The [CdnExtension] to register under its [CdnExtension.identifier].
      */
     fun register(extension: CdnExtension) {
         extensions[extension.identifier] = extension
@@ -47,6 +55,9 @@ class CdnExtensionRegistry {
 
     /**
      * Gets a registered [CdnExtension] by its identifier.
+     *
+     * @param identifier The extension identifier to look up.
+     * @return The matching [CdnExtension], or `null` if none is registered for [identifier].
      */
     fun get(identifier: String): CdnExtension? = extensions[identifier]
 

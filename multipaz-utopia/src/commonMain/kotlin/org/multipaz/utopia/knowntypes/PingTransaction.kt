@@ -37,6 +37,15 @@ object PingTransaction: TransactionType<PingTransaction.Payload>(
     identifier = "org.multipaz.transaction.ping",
     kbJwtResponseClaimName = "org.multipaz.transaction.ping.response"
 ) {
+    /**
+     * OpenID4VP JSON wire format for [PingTransaction].
+     *
+     * @property type transaction type identifier.
+     * @property credentialIds DCQL credential IDs this transaction applies to.
+     * @property transactionDataHashesAlg JOSE hash algorithms accepted for transaction data hashes.
+     * @property string optional string payload echoed through the presentation.
+     * @property blob optional base64url-encoded binary payload echoed through the presentation.
+     */
     @Serializable
     data class JsonData(
         val type: String,
@@ -46,6 +55,12 @@ object PingTransaction: TransactionType<PingTransaction.Payload>(
         val blob: String?  // use base64url-encoded String, could also write custom KSerializer
     )
 
+    /**
+     * Parsed payload for a [PingTransaction] request.
+     *
+     * @property string optional string payload to round-trip.
+     * @property blob optional binary payload to round-trip.
+     */
     data class Payload(
         val string: String?,
         val blob: ByteString?

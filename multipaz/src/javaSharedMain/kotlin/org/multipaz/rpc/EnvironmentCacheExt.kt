@@ -16,6 +16,12 @@ import kotlin.reflect.cast
  *
  * This method is thread-safe. The same object is returned for all threads, however, when the
  * object is being created, multiple copies might be created if there is a race condition.
+ *
+ * @param clazz the [KClass] key identifying the cached resource type.
+ * @param key optional cache sub-key distinguishing multiple instances of [clazz].
+ * @param factory suspending factory invoked with [Configuration] and [Resources] to create the
+ *   resource on a cache miss.
+ * @return the cached or newly created [ResourceT] instance.
  */
 suspend fun<ResourceT : Any> BackendEnvironment.cache(
     clazz: KClass<ResourceT>,
@@ -34,6 +40,15 @@ suspend fun<ResourceT : Any> BackendEnvironment.cache(
         .obtain(configuration, resources, clazz, key, factory)
 }
 
+/**
+ * Convenience wrapper for [BackendEnvironment.cache] using the [BackendEnvironment] bound to the
+ * current coroutine context.
+ *
+ * @param clazz resource class key.
+ * @param key optional cache sub-key distinguishing multiple instances of [clazz].
+ * @param factory suspending factory invoked to create the cached resource on a miss.
+ * @return the cached or newly created resource instance.
+ */
 suspend fun<ResourceT : Any> BackendEnvironment.Companion.cache(
     clazz: KClass<ResourceT>,
     key: Any = "",

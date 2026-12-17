@@ -23,6 +23,9 @@ class CodeBuilder(
 
     /**
      * Add and import for a function from a given package.
+     *
+     * @param function simple name of the function to import.
+     * @param packageName package name containing [function].
      */
     fun importFunctionName(function: String, packageName: String) {
         functionsToImport.computeIfAbsent(function) { mutableSetOf() }.add(packageName);
@@ -33,6 +36,8 @@ class CodeBuilder(
      * to refer to it.
      *
      * Duplicate simple names will cause [IllegalArgumentException]
+     *
+     * @param clazz KSP class declaration whose qualified name should be imported.
      */
     fun importQualifiedName(clazz: KSClassDeclaration) {
         importQualifiedName(clazz.qualifiedName!!.asString())
@@ -40,6 +45,10 @@ class CodeBuilder(
 
     /**
      * Import class or function using its fully-qualified name.
+     *
+     * @param qualifiedName fully-qualified name of the class or function to import.
+     * @throws IllegalArgumentException if a different class or function with the same simple name
+     *   is already imported.
      */
     fun importQualifiedName(qualifiedName: String) {
         val simpleName = qualifiedName.substring(qualifiedName.lastIndexOf('.') + 1)
@@ -57,6 +66,9 @@ class CodeBuilder(
      *
      * If a variable given base name was not used before, it is used as is. Otherwise a unique
      * number is appended to it.
+     *
+     * @param base base name for the generated variable.
+     * @return a unique variable name derived from [base].
      */
     fun varName(base: String = "tmp"): String {
         val count = varCounts[base]
@@ -72,6 +84,8 @@ class CodeBuilder(
     /**
      * Creates an insertion point where some code can be added later (until [writeToFile] is
      * called).
+     *
+     * @return a child [CodeBuilder] inserted at the current position.
      */
     fun insertionPoint(): CodeBuilder {
         val builder = CodeBuilder(
@@ -82,6 +96,8 @@ class CodeBuilder(
 
     /**
      * Appends given code.
+     *
+     * @param code code fragment to append.
      */
     fun append(code: String) {
         this.code.add(code)
@@ -89,6 +105,8 @@ class CodeBuilder(
 
     /**
      * Appends given integer.
+     *
+     * @param value integer value to append.
      */
     fun append(value: Int) {
         code.add(value)
@@ -112,6 +130,8 @@ class CodeBuilder(
 
     /**
      * Executes given lambda with increased indent depth.
+     *
+     * @param lambda code generation block to execute with increased indentation.
      */
     fun withIndent(lambda: CodeBuilder.() -> Unit) {
         indentDepth++
@@ -132,6 +152,12 @@ class CodeBuilder(
      * When generating `if` statements with `else` or `else if` clauses, set [hasBlockAfter]
      * and [hasBlockBefore] to indicate that extra newlines and indents are not necessary,
      * (this just makes code prettier).
+     *
+     * @param before header code emitted before the opening brace.
+     * @param hasBlockAfter whether another block follows immediately after the closing brace.
+     * @param hasBlockBefore whether this block immediately follows another block.
+     * @param lambdaParameters optional parameter list for the generated block lambda.
+     * @param lambda code generation block for the body inside the braces.
      */
     fun block(
         before: String, hasBlockAfter: Boolean = false, hasBlockBefore: Boolean = false,
@@ -159,6 +185,9 @@ class CodeBuilder(
 
     /**
      * If [before] is not null, behaves like [block], simply executes [lambda] otherwise.
+     *
+     * @param before optional header code; if non-null, [lambda] is wrapped in [block].
+     * @param lambda code generation block to execute.
      */
     fun optionalBlock(before: String?, lambda: CodeBuilder.() -> Unit) {
         if (before != null) {
@@ -177,6 +206,8 @@ class CodeBuilder(
 
     /**
      * Add a line with the given code.
+     *
+     * @param code code string for the line.
      */
     fun line(code: String) {
         startLine()
@@ -184,6 +215,11 @@ class CodeBuilder(
         endLine()
     }
 
+    /**
+     * Appends [code] to the current line and finishes it with a newline.
+     *
+     * @param code code fragment to append before finishing the line.
+     */
     fun finishLine(code: String) {
         append(code)
         endLine()
@@ -191,6 +227,8 @@ class CodeBuilder(
 
     /**
      * Generate a line of code in a [lambda]
+     *
+     * @param lambda code generation block whose output forms the line.
      */
     fun line(lambda: CodeBuilder.() -> Unit) {
         startLine()
@@ -200,6 +238,11 @@ class CodeBuilder(
 
     /**
      * Write generated kode to a new source file in context of KSP.
+     *
+     * @param codeGenerator KSP code generator used to create the output file.
+     * @param dependencies KSP dependencies associated with the generated file.
+     * @param packageName package declaration for the generated Kotlin file.
+     * @param fileName base name of the generated Kotlin file.
      */
     fun writeToFile(
         codeGenerator: CodeGenerator, dependencies: Dependencies, packageName: String,

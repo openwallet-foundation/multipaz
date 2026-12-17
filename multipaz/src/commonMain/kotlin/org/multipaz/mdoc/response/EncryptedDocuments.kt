@@ -105,6 +105,9 @@ data class EncryptedDocuments internal constructor(
      * @param requireDocRequestIds whether decrypted inner documents must include non-empty
      *   `docRequestIds` (mandatory when `DeviceResponse.version` is `"1.1"`).
      * @return a [EncryptedDocumentsPlaintext].
+     * @throws IllegalStateException if [docRequestIds] has duplicates, mandatory inner
+     *   `docRequestIds` are missing, [deviceRequest] or [encryptionParameters] validation fails,
+     *   or any decrypted document fails verification.
      */
     suspend fun decrypt(
         recipientPrivateKey: AsymmetricKey,
@@ -577,6 +580,8 @@ data class EncryptedDocuments internal constructor(
          * Builds the [EncryptedDocuments] structure.
          *
          * @return a [EncryptedDocuments] structure.
+         * @throws IllegalStateException if inner `docRequestIds` are required and any inner
+         *   document is missing them or has invalid IDs.
          */
         suspend fun build(): EncryptedDocuments {
             if (requireInnerDocRequestIds) {

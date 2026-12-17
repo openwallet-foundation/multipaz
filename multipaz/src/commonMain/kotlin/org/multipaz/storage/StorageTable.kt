@@ -28,13 +28,11 @@ interface StorageTable {
      *
      * This gets data previously stored with [StorageTable.insert].
      *
-     * - [key] is the key used to identify the data.
-     * - [partitionId] secondary key. If partitioning is supported
-     *   (see [StorageTableSpec.supportExpiration]), it must be non-null. If partitioning is not
-     *   supported it must be null.
-     *
-     * Returns the stored data or `null` if there is no data for the given key (including the case
-     * when the record has expired).
+     * @param key the key used to identify the data.
+     * @param partitionId secondary key. If partitioning is supported in [StorageTableSpec],
+     *   it must be non-null; if partitioning is not supported, it must be `null`.
+     * @return the stored data or `null` if there is no data for the given key (including the case
+     *   when the record has expired).
      */
     suspend fun get(key: String, partitionId: String? = null): ByteString?
 
@@ -43,23 +41,19 @@ interface StorageTable {
      *
      * The data can later be retrieved using [StorageTable.get].
      *
-     * - [key] the key used to identify the data. If null, and new unique key will be generated.
-     *   if not null, the key (or (partitionId,key) pair if partitioning is enabled) must be unique
-     *   and [KeyExistsStorageException] is thrown if the key (or (partitionId,key) pair) already
-     *   exists in the table.
-     * - [partitionId] secondary key. If partitioning is supported
-     *   (see [StorageTableSpec.supportExpiration]), it must be non-null. If partitioning is not
-     *   supported it must be null.
-     * - [expiration] if expiration is not supported (see [StorageTableSpec]), this must be
-     *   [Instant.DISTANT_FUTURE] which is default value. If expiration is supported this should
-     *   be last moment of time when the newly-created record still exists. Expired records are
-     *   not accessible using [Storage] APIs, and the storage they occupy can be reclaimed
-     *   at any moment.
-     * - [data] the data to store.
-     *
-     * Returns the key for the newly-inserted record. Generated keys only contain letters, digits,
-     * and characters '_' and '-' (base64url character set). This restriction does not apply to
-     * the user-provided keys.
+     * @param key the key used to identify the data. If `null`, a new unique key will be generated.
+     *   If non-null, the key (or `(partitionId, key)` pair if partitioning is enabled) must be
+     *   unique and [KeyExistsStorageException] is thrown if it already exists in the table.
+     * @param data the data to store.
+     * @param partitionId secondary key. If partitioning is supported in [StorageTableSpec],
+     *   it must be non-null; if partitioning is not supported, it must be `null`.
+     * @param expiration if expiration is not supported in [StorageTableSpec], this must be
+     *   [Instant.DISTANT_FUTURE] (the default). If expiration is supported, this should be the
+     *   last moment of time when the newly-created record still exists. Expired records are not
+     *   accessible using [Storage] APIs, and the storage they occupy can be reclaimed at any moment.
+     * @return the key for the newly-inserted record. Generated keys only contain letters, digits,
+     *   and characters `'_'` and `'-'` (base64url character set); this restriction does not apply
+     *   to user-provided keys.
      */
     suspend fun insert(
         key: String?,
@@ -72,17 +66,16 @@ interface StorageTable {
      * Updates data that is already stored in the engine.
      *
      * The data can later be retrieved using [get]. The record with the given key (or
-     * (partitionId, key) pair when partitions are enabled) must exist in the database or
+     * `(partitionId, key)` pair when partitions are enabled) must exist in the database or
      * [NoRecordStorageException] will be thrown.
      *
-     * - [key] the key used to identify the data.
-     * - [partitionId] secondary key. If partitioning is supported
-     *   (see [StorageTableSpec.supportExpiration]), it must be non-null. If partitioning is not
-     *   supported it must be null.
-     * - [expiration] if expiration is not supported (see [StorageTableSpec]), this must be `null`.
+     * @param key the key used to identify the data.
+     * @param data the data to store.
+     * @param partitionId secondary key. If partitioning is supported in [StorageTableSpec],
+     *   it must be non-null; if partitioning is not supported, it must be `null`.
+     * @param expiration if expiration is not supported in [StorageTableSpec], this must be `null`.
      *   Otherwise, if expiration is given, it is updated, and if it is `null`, it is left as it
      *   was before.
-     * - [data] the data to store.
      */
    suspend fun update(
         key: String,
@@ -94,12 +87,11 @@ interface StorageTable {
     /**
      * Deletes data.
      *
-     * - [key] the key used to identify the data.
-     * - [partitionId] secondary key. If partitioning is supported in [StorageTableSpec] this must
-     *   be non-null. If partitioning is not supported it must be null.
-     *
-     *  Returns `true` if the record was found and successfully deleted. Returns `false` if
-     *  the record was not found (including the case when it is expired).
+     * @param key the key used to identify the data.
+     * @param partitionId secondary key. If partitioning is supported in [StorageTableSpec],
+     *   it must be non-null; if partitioning is not supported, it must be `null`.
+     * @return `true` if the record was found and successfully deleted, or `false` if
+     *   the record was not found (including when it is expired).
      */
     suspend fun delete(
         key: String,
@@ -112,26 +104,28 @@ interface StorageTable {
     suspend fun deleteAll()
 
     /**
-     * Deletes all data previously stored in this the given partition.
+     * Deletes all data previously stored in the given partition.
      *
      * Partitioning must be supported in [StorageTableSpec] for this table. All records in the
      * given partition are erased.
+     *
+     * @param partitionId the partition whose records should be erased.
      */
     suspend fun deletePartition(partitionId: String)
 
     /**
      * Enumerate keys of the records with given table and partitionId in key lexicographic order.
      *
-     * - [partitionId] secondary key. If partitioning is supported
-     *   (see [StorageTableSpec.supportExpiration]), it must be non-null. If partitioning is not
-     *   supported it must be null.
-     * - [afterKey] if given only keys that follow the given key lexicographically are returned. If
-     *   not given, enumeration starts from the lexicographically first key.
-     * - [limit] if given, no more than the given number of keys are returned.
-     *
      * To enumerate a large table completely in manageable chunks, specify the desired [limit]
      * to repeated [enumerate] calls and pass last key from the previously returned list as
      * [afterKey].
+     *
+     * @param partitionId secondary key. If partitioning is supported in [StorageTableSpec],
+     *   it must be non-null; if partitioning is not supported, it must be `null`.
+     * @param afterKey if given, only keys that follow the given key lexicographically are returned;
+     *   if not given, enumeration starts from the lexicographically first key.
+     * @param limit if given, no more than the given number of keys are returned.
+     * @return list of record keys in lexicographic order.
      */
     suspend fun enumerate(
         partitionId: String? = null,
@@ -144,6 +138,13 @@ interface StorageTable {
      *
      * This is similar to [enumerate], but it returns key/data pairs stored in the table rather
      * than just keys.
+     *
+     * @param partitionId secondary key. If partitioning is supported in [StorageTableSpec],
+     *   it must be non-null; if partitioning is not supported, it must be `null`.
+     * @param afterKey if given, only keys that follow the given key lexicographically are returned;
+     *   if not given, enumeration starts from the lexicographically first key.
+     * @param limit if given, no more than the given number of entries are returned.
+     * @return list of `(key, data)` pairs in lexicographic order by key.
      */
     suspend fun enumerateWithData(
         partitionId: String? = null,

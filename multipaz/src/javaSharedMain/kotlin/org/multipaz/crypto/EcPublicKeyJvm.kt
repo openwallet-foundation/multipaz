@@ -19,6 +19,12 @@ import java.security.spec.ECPoint
 import java.security.spec.ECPublicKeySpec
 import java.security.spec.X509EncodedKeySpec
 
+/**
+ * Converts this JCA [PublicKey] to a Multipaz [EcPublicKey] for the given [curve].
+ *
+ * @param curve the elliptic curve of the key.
+ * @return the corresponding [EcPublicKey].
+ */
 fun PublicKey.toEcPublicKey(curve: EcCurve): EcPublicKey =
     when (curve) {
         EcCurve.X25519 -> {
@@ -99,6 +105,9 @@ internal fun BigIntegersAsUnsignedByteArray(length: Int, value: BigInteger): Byt
     return tmp;
 }
 
+/**
+ * Converts this [EcPublicKey] to a JCA [PublicKey].
+ */
 val EcPublicKey.javaPublicKey: PublicKey
     get() = when (this) {
         is EcPublicKeyDoubleCoordinate -> {

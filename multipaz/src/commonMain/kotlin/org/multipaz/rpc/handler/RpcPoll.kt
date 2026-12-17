@@ -12,6 +12,12 @@ interface RpcPoll {
      * index of the receiving poll and notification payload is returned. In addition,
      * consumeToken passed to the next [poll] call serves as an indication that the
      * notification was processed by the caller and should not be returned again.
+     *
+     * @param consumeToken token passed from the previous [poll] call indicating that its
+     *   notification was processed.
+     * @param pollKeys list of [PollKey]s to wait for notifications on.
+     * @return a [PollResult] with the next consume token, receiving [pollKeys] index, and
+     *   notification payload.
      */
     suspend fun poll(consumeToken: String, pollKeys: List<PollKey>): PollResult
 

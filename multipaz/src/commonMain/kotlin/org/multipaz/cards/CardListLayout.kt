@@ -26,6 +26,9 @@ data class CardListLayout(
 ) {
     /**
      * Gets dimensions for a specific card, or falls back to [defaultCardDimensions].
+     *
+     * @param cardIdentifier identifier of the card to look up.
+     * @return the [CardDimensions] for [cardIdentifier], or [defaultCardDimensions] if not found.
      */
     fun getDimensions(cardIdentifier: String): CardDimensions {
         return cardDimensionsMap[cardIdentifier] ?: defaultCardDimensions

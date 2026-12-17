@@ -6,6 +6,8 @@ import android.content.ContextWrapper
 
 /**
  * Extracts Activity from the current activity-scoped context.
+ *
+ * @return the underlying [Activity], or `null` if this [Context] is not associated with an [Activity].
  */
 fun Context.getActivity(): Activity? = when (this) {
     is Activity -> this

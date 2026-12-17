@@ -85,7 +85,9 @@ enum class EcCurve(
          * The name of the curve according to
          * [JSON Web Key Elliptic Curve](https://www.iana.org/assignments/jose/jose.xhtml#web-key-elliptic-curve)
          *
-         * @throws IllegalArgumentException if there is no JWK name for the curve
+         * @param jwkName the JWK curve name (`crv` value).
+         * @return the corresponding [EcCurve].
+         * @throws IllegalArgumentException if there is no [EcCurve] for [jwkName].
          */
         fun fromJwkName(jwkName: String): EcCurve =
             jwkToCose[jwkName] ?: throw IllegalArgumentException("No EcCurve value for $this")

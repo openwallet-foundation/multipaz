@@ -7,6 +7,9 @@ import kotlinx.io.bytestring.isEmpty
  * Convert the Serial number represented as a big endian byte string from base256 unsigned integer
  * to the requested base (Base-10 by default) unsigned integer number. Required to display very long
  * serial numbers discovered in some certificates as a numeric string value in the UI.
+ *
+ * @param base the radix to use for formatting, defaults to `10`.
+ * @return the unsigned integer formatted in [base], or `""` if the [ByteString] is empty.
  */
 fun ByteString.unsignedBigIntToString(base: Int = 10): String {
     if (this.isEmpty()) {

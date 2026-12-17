@@ -133,6 +133,8 @@ abstract class SecureAreaBoundCredential : Credential {
      * issuer-provided data (if using ISO/IEC 18013-5:2021 this would include the MSO).
      * Once received, the application should call [Credential.certify] to certify
      * the [Credential].
+     *
+     * @return the [KeyAttestation] for the key associated with this credential.
      */
     suspend fun getAttestation(): KeyAttestation = secureArea.getKeyInfo(alias).attestation
 

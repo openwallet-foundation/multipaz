@@ -33,8 +33,8 @@ data class DeviceRequestInfo(
         /**
          * Constructs a [org.multipaz.mdoc.request.DeviceRequestInfo] from values.
          *
-         * @property useCases non-empty list of use-cases.
-         * @property otherInfo other request info.
+         * @param useCases non-empty list of use-cases.
+         * @param otherInfo other request info.
          * @return a [org.multipaz.mdoc.request.DeviceRequestInfo].
          */
         fun fromValues(

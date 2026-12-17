@@ -116,7 +116,7 @@ actual class BluetoothEnabledState internal constructor(
         }
     }
 
-    fun cleanup() {
+    internal fun cleanup() {
         centralManager = null
     }
 }

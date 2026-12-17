@@ -2,6 +2,9 @@ package org.multipaz.facenet
 
 /**
  * 2D point representation for facial landmarks.
+ *
+ * @property x horizontal coordinate in pixels or normalized image space.
+ * @property y vertical coordinate in pixels or normalized image space.
  */
 data class FacePoint2D(val x: Double, val y: Double) {
     constructor(x: Float, y: Float) : this(x.toDouble(), y.toDouble())
@@ -9,6 +12,11 @@ data class FacePoint2D(val x: Double, val y: Double) {
 
 /**
  * 2D bounding box representation for detected faces.
+ *
+ * @property left X coordinate of the left edge.
+ * @property top Y coordinate of the top edge.
+ * @property width width of the bounding box.
+ * @property height height of the bounding box.
  */
 data class FaceBoundingBox(
     val left: Double,
@@ -16,9 +24,16 @@ data class FaceBoundingBox(
     val width: Double,
     val height: Double
 ) {
+    /** X coordinate of the right edge (`left + width`). */
     val right: Double get() = left + width
+
+    /** Y coordinate of the bottom edge (`top + height`). */
     val bottom: Double get() = top + height
+
+    /** X coordinate of the bounding box center. */
     val centerX: Double get() = left + width / 2.0
+
+    /** Y coordinate of the bounding box center. */
     val centerY: Double get() = top + height / 2.0
 }
 
@@ -30,6 +45,11 @@ data class FaceBoundingBox(
  * `y' = b * x + a * y + ty`
  *
  * where `a = scale * cos(theta)` and `b = scale * sin(theta)`.
+ *
+ * @property a cosine-scaled rotation component (`scale * cos(theta)`).
+ * @property b sine-scaled rotation component (`scale * sin(theta)`).
+ * @property tx horizontal translation offset.
+ * @property ty vertical translation offset.
  */
 data class SimilarityTransform2D(
     val a: Double,
@@ -48,6 +68,14 @@ data class SimilarityTransform2D(
  * perturb the detected eye keypoints.
  *
  * Returns `null` if the landmarks are degenerate (collinear or collapsed).
+ *
+ * @param rightEye detected 2D coordinates of the subject's right eye.
+ * @param leftEye detected 2D coordinates of the subject's left eye.
+ * @param noseTip detected 2D coordinates of the subject's nose tip.
+ * @param mouthCenter detected 2D coordinates of the subject's mouth center.
+ * @param targetSize width and height in pixels of the square canonical face template.
+ * @return the computed [SimilarityTransform2D], or `null` if landmarks are degenerate or
+ *   [targetSize] is non-positive.
  */
 fun computeFaceAlignmentTransform(
     rightEye: FacePoint2D,
@@ -116,6 +144,12 @@ fun computeFaceAlignmentTransform(
  * around its center by [scale] (default `2.7` for `MiniFASNetV2`), capped so the expanded box does not
  * exceed the source image dimensions, and shifts the box inward if it extends beyond `[0, imageWidth - 1]`
  * or `[0, imageHeight - 1]`.
+ *
+ * @param boundingBox detected face bounding box in image pixel coordinates.
+ * @param imageWidth source image width in pixels.
+ * @param imageHeight source image height in pixels.
+ * @param scale expansion factor applied around the [boundingBox] center.
+ * @return the expanded and image-clamped [FaceBoundingBox].
  */
 fun computeAntiSpoofCropBox(
     boundingBox: FaceBoundingBox,

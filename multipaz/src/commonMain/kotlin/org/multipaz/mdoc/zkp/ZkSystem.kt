@@ -31,6 +31,7 @@ interface ZkSystem {
      * @param zkSystemSpec the system spec indicating which ZK circuit or rules to use
      * @param document the [MdocDocument] to generate a proof for.
      * @param sessionTranscript the Session Transcript used for the document.
+     * @param timestamp the timestamp to record in the generated proof.
      * @return a [ZkDocument] containing the resulting proof and metadata
      */
     fun generateProof(

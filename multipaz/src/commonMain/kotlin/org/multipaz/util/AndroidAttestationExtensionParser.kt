@@ -173,14 +173,24 @@ class AndroidAttestationExtensionParser(cert: X509Cert) {
         return entry != null
     }
 
-    /** Returns the software-enforced authorization octet string for [tag], or `null` if absent. */
+    /**
+     * Returns the software-enforced authorization octet string for [tag], or `null` if absent.
+     *
+     * @param tag the authorization list tag to look up.
+     * @return the authorization octet string value, or `null` if absent.
+     */
     fun getSoftwareAuthorizationByteString(tag: Int): ByteString? {
         val entry =
             findAuthorizationListEntry(softwareEnforcedAuthorizations, tag) as ASN1OctetString?
         return entry?.value
     }
 
-    /** Returns the TEE-enforced authorization octet string for [tag], or `null` if absent. */
+    /**
+     * Returns the TEE-enforced authorization octet string for [tag], or `null` if absent.
+     *
+     * @param tag the authorization list tag to look up.
+     * @return the authorization octet string value, or `null` if absent.
+     */
     fun getTeeAuthorizationByteString(tag: Int): ByteString? {
         val entry = findAuthorizationListEntry(teeEnforcedAuthorizations, tag) as ASN1OctetString?
         return entry?.value

@@ -28,6 +28,7 @@ sealed class PublicKey {
      * Creates a [CoseKey] object for the key.
      *
      * @param additionalLabels additional labels to include.
+     * @return the [CoseKey] representation of this public key.
      */
     abstract fun toCoseKey(additionalLabels: Map<CoseLabel, DataItem> = emptyMap()): CoseKey
 
@@ -55,6 +56,7 @@ sealed class PublicKey {
      * This is defined in [RFC 7638](https://datatracker.ietf.org/doc/html/rfc7638)
      *
      * @param digestAlgorithm the digest algorithm to use for creating the thumbprint.
+     * @return the digest bytes of the JWK thumbprint.
      */
     abstract suspend fun toJwkThumbprint(digestAlgorithm: Algorithm): ByteString
 
@@ -99,6 +101,8 @@ sealed class PublicKey {
          *
          * @param pemEncoding the PEM encoded string.
          * @return a new [PublicKey].
+         * @throws IllegalArgumentException if [pemEncoding] uses an unsupported algorithm OID or is
+         *   malformed.
          */
         @OptIn(ExperimentalEncodingApi::class)
         fun fromPem(pemEncoding: String): PublicKey {
@@ -148,6 +152,8 @@ sealed class PublicKey {
          *
          * @param coseKey the COSE Key.
          * @return the public key.
+         * @throws IllegalArgumentException if [coseKey] has an unknown key type or its key
+         *   parameters cannot be parsed.
          */
         fun fromCoseKey(coseKey: CoseKey): PublicKey =
             when (coseKey.keyType) {
@@ -195,6 +201,8 @@ sealed class PublicKey {
          *
          * @param jwk the JSON Web Key.
          * @return the public key.
+         * @throws IllegalArgumentException if [jwk] has an unsupported key type, unsupported AKP
+         *   algorithm, or missing/invalid parameters.
          */
         fun fromJwk(jwk: JsonObject): PublicKey {
             return when (val kty = jwk["kty"]?.jsonPrimitive?.content) {

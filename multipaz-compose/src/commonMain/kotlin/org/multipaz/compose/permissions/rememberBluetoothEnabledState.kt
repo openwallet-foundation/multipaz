@@ -25,6 +25,8 @@ expect class BluetoothEnabledState {
  * If the bluetooth state changes this will trigger a recomposition.
  * This is useful for the case where the user goes into the settings or
  * notification drawer to manually grant or deny the permission.
+ *
+ * @return the remembered [BluetoothEnabledState].
  */
 @Composable
 expect fun rememberBluetoothEnabledState(): BluetoothEnabledState

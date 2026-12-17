@@ -10,6 +10,7 @@ class ZkSystemRepository {
      * Registers a new [ZkSystem] into the repository.
      *
      * @param zkSystem the [ZkSystem] implementation to add.
+     * @return this [ZkSystemRepository].
      */
     fun add(zkSystem: ZkSystem): ZkSystemRepository {
         _system.add(zkSystem)

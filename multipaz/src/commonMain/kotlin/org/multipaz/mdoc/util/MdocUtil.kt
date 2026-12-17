@@ -320,8 +320,8 @@ object MdocUtil {
      * The returned data is a map from name spaces into a list of the bytes of the
      * `IssuerSignedItemBytes` CBOR.
      *
-     * @param request a [DocumentRequest] indicating which name spaces and data
-     * element names to include in the result.
+     * @param dataElements a map from name space names to lists of data element names to include
+     * in the result.
      * @param documentData Document data, organized by name space.
      * @param staticAuthData Static authentication data.
      * @return A map described above.

@@ -31,6 +31,7 @@ data class ArrayBuilder<T>(private val parent: T, private val array: CborArray) 
      * Adds a tagged bstr with encoded CBOR.
      *
      * @param encodedCbor the bytes of the encoded CBOR.
+     * @return the builder.
      */
     fun addTaggedEncodedCbor(encodedCbor: ByteString) = apply {
         array.items.add(Tagged(Tagged.ENCODED_CBOR, Bstr(encodedCbor)))
@@ -166,6 +167,8 @@ data class ArrayBuilder<T>(private val parent: T, private val array: CborArray) 
 
     /**
      * Checks if the array is empty.
+     *
+     * @return `true` if the array has no items, `false` otherwise.
      */
     fun isEmpty(): Boolean = array.items.isEmpty()
 }

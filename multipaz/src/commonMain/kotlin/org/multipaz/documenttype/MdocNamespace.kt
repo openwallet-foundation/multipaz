@@ -51,6 +51,7 @@ class MdocNamespace private constructor(
          * @param icon the icon, if available.
          * @param sampleValue a sample value for the attribute, if available.
          * @param group logical group of attributes that can be collapsed into a single pseudo-claim in the consent prompt.
+         * @return the builder.
          */
         fun addDataElement(
             type: DocumentAttributeType,
@@ -82,6 +83,8 @@ class MdocNamespace private constructor(
 
         /**
          * Build the [MdocNamespace].
+         *
+         * @return the built [MdocNamespace].
          */
         fun build() = MdocNamespace(namespace, dataElements)
     }

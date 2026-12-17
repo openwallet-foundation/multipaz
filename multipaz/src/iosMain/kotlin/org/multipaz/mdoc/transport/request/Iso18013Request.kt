@@ -12,7 +12,11 @@ import org.multipaz.presentment.PresentmentData
 import org.multipaz.presentment.PresentmentSource
 import org.multipaz.request.RequesterIdentity
 
-// Kotlin version of ISO18013MobileDocumentRequest
+/**
+ * Kotlin representation of an iOS `ISO18013MobileDocumentRequest`.
+ *
+ * @property presentmentRequests list of alternative presentment request options.
+ */
 data class Iso18013Request(
     val presentmentRequests: List<Iso18013PresentmentRequest>
 ) {
@@ -26,6 +30,7 @@ data class Iso18013Request(
      * @param requesterIdentities additional identities of the requester used for matching reader identifiers, if any.
      * @return the resulting [PresentmentData] if the query was successful.
      * @throws Iso18015ResponseException if it's not possible to satisfy the query.
+     * @throws Exception if an error occurs while constructing or executing the request.
      */
     @Throws(Iso18015ResponseException::class, Exception::class, CancellationException::class)
     suspend fun execute(

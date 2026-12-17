@@ -46,26 +46,35 @@ class CborSymbolProcessor(
 ) : SymbolProcessor {
 
     companion object {
-        const val ANNOTATION_PACKAGE = "org.multipaz.cbor.annotation"
-        const val ANNOTATION_SERIALIZABLE = "CborSerializable"
-        const val ANNOTATION_SERIALIZABLE_GENERATED = "CborSerializableGenerated"
-        const val ANNOTATION_SERIALIZATION_IMPLEMENTED = "CborSerializationImplemented"
-        const val ANNOTATION_MERGE = "CborMerge"
-        const val CBOR_TYPE = "org.multipaz.cbor.Cbor"
-        const val BSTR_TYPE = "org.multipaz.cbor.Bstr"
-        const val TSTR_TYPE = "org.multipaz.cbor.Tstr"
-        const val SIMPLE_TYPE = "org.multipaz.cbor.Simple"
-        const val CBOR_MAP_TYPE = "org.multipaz.cbor.CborMap"
-        const val BUILD_CBOR_ARRAY = "org.multipaz.cbor.buildCborArray"
-        const val BUILD_CBOR_MAP = "org.multipaz.cbor.buildCborMap"
-        const val DATA_ITEM_CLASS = "org.multipaz.cbor.DataItem"
-        const val BYTESTRING_TYPE = "kotlinx.io.bytestring.ByteString"
-        const val TO_DATAITEM_DATETIMESTRING_FUN = "org.multipaz.cbor.toDataItemDateTimeString"
-        const val TO_DATAITEM_FULLDATE_FUN = "org.multipaz.cbor.toDataItemFullDate"
-        const val TO_DATAITEM_FUN = "org.multipaz.cbor.toDataItem"
+        internal const val ANNOTATION_PACKAGE = "org.multipaz.cbor.annotation"
+        internal const val ANNOTATION_SERIALIZABLE = "CborSerializable"
+        internal const val ANNOTATION_SERIALIZABLE_GENERATED = "CborSerializableGenerated"
+        internal const val ANNOTATION_SERIALIZATION_IMPLEMENTED = "CborSerializationImplemented"
+        internal const val ANNOTATION_MERGE = "CborMerge"
+        internal const val CBOR_TYPE = "org.multipaz.cbor.Cbor"
+        internal const val BSTR_TYPE = "org.multipaz.cbor.Bstr"
+        internal const val TSTR_TYPE = "org.multipaz.cbor.Tstr"
+        internal const val SIMPLE_TYPE = "org.multipaz.cbor.Simple"
+        internal const val CBOR_MAP_TYPE = "org.multipaz.cbor.CborMap"
+        internal const val BUILD_CBOR_ARRAY = "org.multipaz.cbor.buildCborArray"
+        internal const val BUILD_CBOR_MAP = "org.multipaz.cbor.buildCborMap"
+        internal const val DATA_ITEM_CLASS = "org.multipaz.cbor.DataItem"
+        internal const val BYTESTRING_TYPE = "kotlinx.io.bytestring.ByteString"
+        internal const val TO_DATAITEM_DATETIMESTRING_FUN = "org.multipaz.cbor.toDataItemDateTimeString"
+        internal const val TO_DATAITEM_FULLDATE_FUN = "org.multipaz.cbor.toDataItemFullDate"
+        internal const val TO_DATAITEM_FUN = "org.multipaz.cbor.toDataItem"
 
-        val UNDEFINED = ByteString((255).toByte())
+        private val UNDEFINED = ByteString((255).toByte())
 
+        /**
+         * Emits code into [codeBuilder] that deserializes a CBOR expression [code] into [type].
+         *
+         * @param codeBuilder builder receiving any helper statements and imports.
+         * @param code Kotlin expression evaluating to the CBOR `DataItem` to deserialize.
+         * @param type target Kotlin type to deserialize into.
+         * @param canBeNull whether null values encoded via `asNullable` / `Simple.NULL` should be handled.
+         * @return Kotlin expression evaluating to the deserialized value.
+         */
         fun deserializeValue(
             codeBuilder: CodeBuilder,
             code: String,
@@ -236,11 +245,28 @@ class CborSymbolProcessor(
             return getCompanion(declaration) != null
         }
 
+        /**
+         * Returns the companion object declaration for [declaration], or `null` if none exists.
+         *
+         * @param declaration class declaration to inspect.
+         * @return the companion object [KSClassDeclaration], or `null` if absent.
+         */
         fun getCompanion(declaration: KSClassDeclaration): KSClassDeclaration? {
             return declaration.declarations.filterIsInstance<KSClassDeclaration>()
                 .firstOrNull { it.isCompanionObject }
         }
 
+        /**
+         * Emits code into [codeBuilder] that serializes an expression [code] of [type] to a
+         * CBOR `DataItem`.
+         *
+         * @param codeBuilder builder receiving any helper statements and imports.
+         * @param code Kotlin expression evaluating to the value to serialize.
+         * @param type Kotlin type of the value being serialized.
+         * @param canBeNull whether nullable values should be serialized as `Simple.NULL`.
+         * @return Kotlin expression evaluating to the serialized CBOR `DataItem`.
+         * @throws NullPointerException if [type]'s declaration has no qualified name.
+         */
         fun serializeValue(
             codeBuilder: CodeBuilder,
             code: String,
@@ -443,6 +469,14 @@ class CborSymbolProcessor(
             return str.toString()
         }
 
+        /**
+         * Returns the non-nullable Kotlin type reference string for [type], importing it into
+         * [codeBuilder] if needed.
+         *
+         * @param codeBuilder builder whose import list receives any non-builtin type reference.
+         * @param type Kotlin type to format.
+         * @return simple type reference string (with type arguments when applicable).
+         */
         fun typeRef(codeBuilder: CodeBuilder, type: KSType): String {
             return when (val qualifiedName = type.declaration.qualifiedName!!.asString()) {
                 "kotlin.collections.Map" -> "Map<${typeArguments(codeBuilder, type)}>"
@@ -462,6 +496,14 @@ class CborSymbolProcessor(
             }
         }
 
+        /**
+         * Returns the Kotlin type reference string for [type] including a `?` suffix if nullable,
+         * importing it into [codeBuilder] if needed.
+         *
+         * @param codeBuilder builder whose import list receives any non-builtin type reference.
+         * @param type Kotlin type to format.
+         * @return type reference string with a trailing `?` if [type] is marked nullable.
+         */
         fun typeRefNullable(codeBuilder: CodeBuilder, type: KSType): String {
             val typeStr = typeRef(codeBuilder, type)
             return if (type.isMarkedNullable) {
@@ -1702,13 +1744,13 @@ class CborSymbolProcessor(
         return typeInfo
     }
 
-    class SchemaTypeInfo(
+    private class SchemaTypeInfo(
         val graphNode: Node,
         val specifiedHash: ByteString?,
         val specifiedId: ByteString?
     )
 
-    class ForceAddSerializableClass(val declaration: KSClassDeclaration): Exception()
+    private class ForceAddSerializableClass(val declaration: KSClassDeclaration): Exception()
 }
 
 private fun KSClassDeclaration.getAllSealedSubclasses(): Sequence<KSClassDeclaration> {

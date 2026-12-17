@@ -42,6 +42,8 @@ class CoseKey(val labels: Map<CoseLabel, DataItem>) {
 
     /**
      * Encodes the COSE Key as a CBOR data item.
+     *
+     * @return the encoded CBOR map [DataItem].
      */
     fun toDataItem(): DataItem {
         return buildCborMap {
@@ -141,6 +143,7 @@ class CoseKey(val labels: Map<CoseLabel, DataItem>) {
          *
          * @param dataItem the CBOR data item.
          * @return the [CoseKey].
+         * @throws IllegalStateException if a label key in [dataItem] is not an integer or text string.
          */
         fun fromDataItem(dataItem: DataItem): CoseKey {
             require(dataItem is CborMap)

@@ -102,6 +102,7 @@ class X500Name(val components: Map<String, ASN1String>) {
          *
          * @param name an encoded form of a X.501 Name according to
          *   [RFC 2253](https://datatracker.ietf.org/doc/html/rfc2253).
+         * @return the parsed [X500Name].
          * @throws IllegalArgumentException if one of the keys isn't known.
          */
         fun fromName(name: String): X500Name {

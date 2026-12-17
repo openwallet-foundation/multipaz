@@ -109,6 +109,8 @@ import kotlin.time.Duration.Companion.seconds
  * @param onFinishedProvisioning called when the document is provisioned (or it fails provisioning)
  * @param issuerUrl if given, starts provisioning from the metadata exposed by the given issuer,
  *  credential offer is not needed in this case
+ * @param appData optional application data passed to [ProvisioningModel.launchOpenID4VCIProvisioning]
+ *  when provisioning is started from [issuerUrl].
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

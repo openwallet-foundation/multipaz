@@ -82,6 +82,8 @@ object Cdn {
 
     /**
      * Registers a custom [CdnExtension] with the default extension registry.
+     *
+     * @param extension The [CdnExtension] to register.
      */
     fun registerExtension(extension: CdnExtension) {
         CdnExtensionRegistry.Default.register(extension)
@@ -89,6 +91,11 @@ object Cdn {
 
     /**
      * Parses a CDN text string into a single [DataItem] using a custom extension registry.
+     *
+     * @param cdnText The Concise Diagnostic Notation text to parse.
+     * @param extensionRegistry The [CdnExtensionRegistry] used to resolve extension literals.
+     * @return The parsed [DataItem].
+     * @throws CdnException If a syntax or token error occurs during parsing.
      */
     fun parse(
         cdnText: String,
@@ -96,7 +103,13 @@ object Cdn {
     ): DataItem = parse(cdnText, CdnParserOptions(extensionRegistry = extensionRegistry))
 
     /**
-     * Parses a CDN text string containing zero or more data items into a [List] of [DataItem]s using a custom extension registry.
+     * Parses a CDN text string containing zero or more data items into a [List] of [DataItem]s
+     * using a custom extension registry.
+     *
+     * @param cdnText The Concise Diagnostic Notation sequence text to parse.
+     * @param extensionRegistry The [CdnExtensionRegistry] used to resolve extension literals.
+     * @return A list of parsed [DataItem]s.
+     * @throws CdnException If a syntax or token error occurs during parsing.
      */
     fun parseSequence(
         cdnText: String,
@@ -105,6 +118,10 @@ object Cdn {
 
     /**
      * Serializes a [DataItem] into its CDN text representation using a custom extension registry.
+     *
+     * @param item The [DataItem] to encode.
+     * @param extensionRegistry The [CdnExtensionRegistry] used to format extension literals.
+     * @return The formatted CDN string.
      */
     fun encode(
         item: DataItem,
@@ -112,7 +129,14 @@ object Cdn {
     ): String = encode(item, CdnGeneratorOptions(extensionRegistry = extensionRegistry))
 
     /**
-     * Decodes CBOR bytes and serializes them into CDN text representation using a custom extension registry.
+     * Decodes CBOR bytes and serializes them into CDN text representation using a custom extension
+     * registry.
+     *
+     * @param encodedCbor The raw CBOR bytes.
+     * @param extensionRegistry The [CdnExtensionRegistry] used to format extension literals.
+     * @return The formatted CDN string.
+     * @throws IllegalArgumentException if [encodedCbor] is not valid CBOR or exceeds
+     *   [Cbor.MAX_DECODE_DEPTH] during top-level decoding.
      */
     fun encode(
         encodedCbor: ByteString,
@@ -122,12 +146,19 @@ object Cdn {
 
 /**
  * Extension function to convert a [DataItem] to a CDN string representation.
+ *
+ * @param options Options controlling formatting.
+ * @return The formatted CDN string.
  */
 fun DataItem.toCdn(options: CdnGeneratorOptions = CdnGeneratorOptions.Default): String =
     Cdn.encode(this, options)
 
 /**
  * Extension function to parse a CDN string representation into a [DataItem].
+ *
+ * @param options Options for parsing CDN.
+ * @return The parsed [DataItem].
+ * @throws CdnException If a syntax or token error occurs during parsing.
  */
 fun String.toDataItemFromCdn(options: CdnParserOptions = CdnParserOptions.Default): DataItem =
     Cdn.parse(this, options)

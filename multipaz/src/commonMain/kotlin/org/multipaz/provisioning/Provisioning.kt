@@ -22,6 +22,8 @@ object Provisioning {
      * session.
      *
      * @param authorizationData authorization data, see [ProvisioningClient.getAuthorizationData]
+     * @return the created [ProvisioningClient].
+     * @throws IllegalArgumentException if [authorizationData] is malformed or has an unknown type.
      */
     suspend fun createClientFromAuthorizationData(
         authorizationData: ByteString

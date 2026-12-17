@@ -80,6 +80,15 @@ class RpcAuthorizedDeviceClient private constructor(
 
         /**
          * Connects to a secure RPC server using given [HttpTransport] implementation.
+         *
+         * @param exceptionMap contains exceptions that are used in this RPC connection.
+         * @param httpTransport [HttpTransport] implementation used to communicate with the RPC server.
+         * @param transportUri URI identifying the RPC server endpoint.
+         * @param secureArea [SecureArea] that stores the private key identifying this client.
+         * @param storage [Storage] that holds information identifying this client across sessions.
+         * @param secret optional secret for identifying the client, only used with
+         *   [org.multipaz.device.DeviceAttestationSoftware].
+         * @return an [RpcAuthorizedDeviceClient] connected to the RPC server.
          */
         suspend fun connect(
             exceptionMap: RpcExceptionMap,

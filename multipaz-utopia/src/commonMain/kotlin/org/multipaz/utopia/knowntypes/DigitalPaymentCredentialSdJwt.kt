@@ -14,12 +14,14 @@ import org.multipaz.utopia.localization.LocalizedStrings
  * Compliant with the EMVCo DPC Card Credential JSON Schema (urn:emvco:dpc:card:1).
  */
 object DigitalPaymentCredentialSdJwt {
+    /** Verifiable Credential Type (VCT) URI for the SD-JWT Digital Payment Credential. */
     const val CARD_VCT = "urn:emvco:dpc:card:1"
 
     /**
      * Creates the Digital Payment Credential SD-JWT document type definition with localized labels.
      *
      * @param locale BCP-47 language tag used to resolve localized strings.
+     * @return the [DocumentType] definition for Digital Payment Credential SD-JWT.
      */
     fun getDocumentType(locale: String = LocalizedStrings.getCurrentLocale()): DocumentType {
         fun getLocalizedString(key: String) = LocalizedStrings.getString(key, locale)

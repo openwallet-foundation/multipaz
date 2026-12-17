@@ -13,6 +13,12 @@ import kotlinx.io.bytestring.ByteString
 import org.multipaz.crypto.Crypto
 import org.multipaz.util.wrapAsByteStringUnsafe
 
+/**
+ * [BaseStorageTable] implementation backed by [SqliteStorage] using SQLite `RETURNING` statements.
+ *
+ * @param storage owning [SqliteStorage] instance providing the connection and clock.
+ * @param spec table schema and capability specification.
+ */
 class SqliteStorageTable(
     override val storage: SqliteStorage,
     spec: StorageTableSpec

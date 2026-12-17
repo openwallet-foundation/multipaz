@@ -40,6 +40,10 @@ class AndroidKeystoreKeyUnlockData(
      * [AndroidKeystoreSecureArea.CreateKeySettings.Builder.setUserAuthenticationRequired].
      *
      * @return A [BiometricPrompt.CryptoObject] or `null`.
+     * @throws KeyInvalidatedException if the key is no longer available or has been permanently
+     *   invalidated.
+     * @throws IllegalStateException if the key is not an Android Keystore key or an unexpected
+     *   error occurs while initializing the [BiometricPrompt.CryptoObject].
      */
     suspend fun getCryptoObjectForSigning(): BiometricPrompt.CryptoObject? {
         if (cryptoObjectForSigning != null) {

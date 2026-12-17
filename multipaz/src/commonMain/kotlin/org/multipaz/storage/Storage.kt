@@ -27,6 +27,9 @@ interface Storage {
      * In order to avoid situation where several parts of the app define a table with the
      * same name, this method throws [IllegalArgumentException] when there are multiple
      * [StorageTableSpec] objects that define a table with the same name.
+     *
+     * @param spec the [StorageTableSpec] describing the table name and features.
+     * @return the [StorageTable] matching [spec].
      */
     suspend fun getTable(spec: StorageTableSpec): StorageTable
 

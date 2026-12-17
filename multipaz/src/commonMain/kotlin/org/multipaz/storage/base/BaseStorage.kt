@@ -65,6 +65,8 @@ abstract class BaseStorage(val clock: Clock): Storage {
     /**
      * API for the derived classes to be able to iterate through all the tables in the storage.
      * This includes a (hidden) schema table defined in [SchemaTableSpec].
+     *
+     * @return list of all [BaseStorageTable] instances in this storage, including the schema table.
      */
     protected suspend fun enumerateTables(): List<BaseStorageTable> {
         return lock.withLock {
@@ -90,6 +92,10 @@ abstract class BaseStorage(val clock: Clock): Storage {
      * API for the derived classes to be able to initialize newly created [BaseStorage] with
      * the given list of tables. This must includes a (hidden) schema table defined in
      * [SchemaTableSpec].
+     *
+     * @param tables the list of [BaseStorageTable]s to register, including the schema table when non-empty.
+     * @throws IllegalStateException if this storage already has tables initialized.
+     * @throws IllegalArgumentException if [tables] is non-empty and does not contain the schema table.
      */
     protected fun initTables(tables: List<BaseStorageTable>) {
         if (tableMap.isNotEmpty()) {

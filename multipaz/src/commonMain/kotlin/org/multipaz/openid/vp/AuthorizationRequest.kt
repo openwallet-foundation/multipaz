@@ -145,6 +145,8 @@ data class AuthorizationRequest private constructor(
 
         /**
          * Converts this [ResponseMode] to [OpenID4VP.ResponseMode].
+         *
+         * @return the corresponding [OpenID4VP.ResponseMode].
          */
         fun toOpenID4VPResponseMode(): OpenID4VP.ResponseMode =
             if (isDcApi) OpenID4VP.ResponseMode.DC_API else OpenID4VP.ResponseMode.DIRECT_POST
@@ -600,6 +602,7 @@ data class AuthorizationRequest private constructor(
     /**
      * Decodes all base64url-encoded [transactionData] strings into UTF-8 JSON strings.
      *
+     * @return the decoded UTF-8 JSON strings from [transactionData].
      * @throws IllegalArgumentException if any entry is invalid base64url or invalid UTF-8.
      */
     @Throws(IllegalArgumentException::class)
@@ -720,6 +723,8 @@ data class AuthorizationRequest private constructor(
 
     /**
      * Serializes the Authorization Request claims payload to a [JsonObject].
+     *
+     * @return the Authorization Request claims payload as a [JsonObject].
      */
     fun toJson(): JsonObject = buildJsonObject {
         put("response_type", responseType)
@@ -766,6 +771,8 @@ data class AuthorizationRequest private constructor(
 
     /**
      * Serializes the Authorization Request claims payload to a JSON string.
+     *
+     * @return the Authorization Request claims payload serialized as a JSON string.
      */
     fun toJsonString(): String = Json.encodeToString(JsonObject.serializer(), toJson())
 
@@ -774,6 +781,8 @@ data class AuthorizationRequest private constructor(
      * - [SignatureFormat.UNSIGNED]: claims [JsonObject].
      * - [SignatureFormat.SINGLE_SIGNED]: `{ "request": "<compact-jws>" }`.
      * - [SignatureFormat.MULTISIGNED]: JWS JSON Serialization `{ "payload": ..., "signatures": [...] }`.
+     *
+     * @return the W3C Digital Credentials API `data` [JsonObject].
      */
     fun toDcApiData(): JsonObject = when (rawEnvelope) {
         is SignatureEnvelope.Unsigned -> rawClaimsJson ?: toJson()
@@ -786,6 +795,7 @@ data class AuthorizationRequest private constructor(
     /**
      * Serializes this request into a single W3C Digital Credentials API entry `{ "protocol": ..., "data": ... }`.
      *
+     * @return the W3C Digital Credentials API request entry [JsonObject].
      * @throws IllegalStateException if [responseMode] is not a DC API mode (`dc_api` / `dc_api.jwt`).
      */
     fun toDcApiRequest(): JsonObject = buildJsonObject {
@@ -1028,6 +1038,9 @@ data class AuthorizationRequest private constructor(
 
         /**
          * Adds a signing [VerifierIdentity] (add 1 for single-signed, 2+ for multisigned).
+         *
+         * @param identity the signing [VerifierIdentity] to add.
+         * @return this [Builder].
          */
         fun addVerifierIdentity(identity: VerifierIdentity) = apply {
             verifierIdentities.add(identity)
@@ -1035,6 +1048,9 @@ data class AuthorizationRequest private constructor(
 
         /**
          * Adds multiple signing [VerifierIdentity] entries.
+         *
+         * @param identities the signing [VerifierIdentity] entries to add.
+         * @return this [Builder].
          */
         fun addVerifierIdentities(identities: Collection<VerifierIdentity>) = apply {
             verifierIdentities.addAll(identities)
@@ -1042,6 +1058,9 @@ data class AuthorizationRequest private constructor(
 
         /**
          * Adds a raw JSON transaction data object string before base64url encoding (Section 8.4).
+         *
+         * @param jsonString the non-empty raw JSON transaction data string.
+         * @return this [Builder].
          */
         fun addTransactionData(jsonString: String) = apply {
             require(jsonString.isNotEmpty()) { "transactionData entry must not be empty" }
@@ -1050,6 +1069,9 @@ data class AuthorizationRequest private constructor(
 
         /**
          * Adds a pre-encoded base64url `transaction_data` entry as sent on the wire.
+         *
+         * @param base64Url the non-empty base64url-encoded `transaction_data` entry.
+         * @return this [Builder].
          */
         fun addEncodedTransactionData(base64Url: String) = apply {
             require(base64Url.isNotEmpty()) { "encoded transactionData entry must not be empty" }
@@ -1059,6 +1081,10 @@ data class AuthorizationRequest private constructor(
         /**
          * Adds a custom top-level Request Object claim outside the standard OpenID4VP parameter set.
          *
+         * @param name the claim name, which must not be `"redirect_uri"` or a standard OpenID4VP
+         *   claim.
+         * @param value the JSON claim value.
+         * @return this [Builder].
          * @throws IllegalArgumentException if [name] is a standard claim name or `"redirect_uri"`.
          */
         @Throws(IllegalArgumentException::class)
@@ -1076,6 +1102,7 @@ data class AuthorizationRequest private constructor(
          * Validates configuration and constructs the [AuthorizationRequest], signing it when one or
          * more [VerifierIdentity] entries were added.
          *
+         * @return the constructed [AuthorizationRequest].
          * @throws IllegalArgumentException if any parameter violates OpenID4VP 1.0 constraints or
          *   signing configuration rules.
          */

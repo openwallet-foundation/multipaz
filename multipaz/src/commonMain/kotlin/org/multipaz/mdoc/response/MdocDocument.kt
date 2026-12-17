@@ -616,6 +616,8 @@ class MdocDocument(
          *   the `DeviceSignature` protected header instead of the default curve algorithm, or `null`.
          * @return a [MdocDocument].
          * @throws IllegalArgumentException if [deviceSignatureAlgorithm] is incompatible with [deviceKey].
+         * @throws IllegalStateException if [deviceKey] uses key agreement (MAC) and [eReaderKey] is
+         *   `null` or uses a different curve.
          */
         suspend fun fromNamespaces(
             sessionTranscript: DataItem,

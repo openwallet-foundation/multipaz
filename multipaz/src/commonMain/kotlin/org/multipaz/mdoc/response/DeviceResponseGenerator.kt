@@ -85,6 +85,8 @@ class DeviceResponseGenerator(private val mStatusCode: Long) {
      * @param errors a map with errors as described above.
      * @param encodedIssuerAuth the bytes of the `COSE_Sign1` described above.
      * @return the passed-in [DeviceResponseGenerator].
+     * @throws IllegalArgumentException if both or neither of [encodedDeviceSignature] and
+     *   [encodedDeviceMac] are provided.
      */
     fun addDocument(
         docType: String,
@@ -165,9 +167,11 @@ class DeviceResponseGenerator(private val mStatusCode: Long) {
         mDocumentsAdded = true
     }
 
-    /** Adds a new ZK document to the devices response.
+    /**
+     * Adds a new ZK document to the device response.
      *
-     * @params zkDocument the zkDocument to be added to the request.
+     * @param zkDocument the [ZkDocument] to be added to the device response.
+     * @return the generator.
      * @throws IllegalStateException if the non-ZK documents have already been added.
      */
     fun addZkDocument(zkDocument: ZkDocument) = apply {
@@ -177,6 +181,8 @@ class DeviceResponseGenerator(private val mStatusCode: Long) {
 
     /**
      * Checks if any documents have been added to the device response.
+     *
+     * @return `true` if no documents or ZK documents have been added, `false` otherwise.
      */
     fun isEmpty(): Boolean = mDocumentsBuilder.isEmpty() && mZkDocumentBuilder.isEmpty()
 

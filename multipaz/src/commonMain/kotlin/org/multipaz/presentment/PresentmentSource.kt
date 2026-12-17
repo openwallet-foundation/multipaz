@@ -164,6 +164,8 @@ abstract class PresentmentSource(
 
     /**
      * Gets the [FaceMatcher] to use for face matching during presentment, or `null` if face matching is not available.
+     *
+     * @return the [FaceMatcher] to use, or `null` if face matching is not available.
      */
     open fun getFaceMatcher(): FaceMatcher? = null
 

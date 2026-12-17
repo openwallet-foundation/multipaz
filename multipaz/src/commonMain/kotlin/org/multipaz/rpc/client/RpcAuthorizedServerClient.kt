@@ -18,6 +18,9 @@ object RpcAuthorizedServerClient {
      * Connects to a secure RPC server from another server.
      *
      * @param exceptionMap contains exceptions that are used in this RPC connection
+     * @param rpcEndpointUrl URL of the target RPC server endpoint.
+     * @param callingServerUrl URL identifying the calling server (used as the client ID).
+     * @param signingKey [AsymmetricKey] used to sign RPC authorization messages.
      * @return object that can be used to create stub objects for RPC interfaces
      */
     suspend fun connect(

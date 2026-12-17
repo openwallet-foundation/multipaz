@@ -55,11 +55,23 @@ import kotlin.js.js
 import kotlin.js.toJsString
 import kotlin.js.unsafeCast
 
+/**
+ * WebCrypto key derivation parameters for X25519/X448 ECDH key agreement (`deriveBits`).
+ *
+ * @property public peer public [CryptoKey] for key agreement.
+ */
 external interface XdhKeyDeriveParams : web.crypto.Algorithm {
     override var name: String
     var public: CryptoKey
 }
 
+/**
+ * WebCrypto key generation parameters for RSA-based algorithms with a specified digest.
+ *
+ * @property modulusLength RSA modulus length in bits.
+ * @property publicExponent RSA public exponent bytes (typically `65537`).
+ * @property hash digest algorithm identifier or descriptor.
+ */
 @OptIn(ExperimentalWasmJsInterop::class)
 external interface RsaHashedKeyGenParams : web.crypto.Algorithm {
     override var name: String
@@ -68,18 +80,34 @@ external interface RsaHashedKeyGenParams : web.crypto.Algorithm {
     var hash: JsAny
 }
 
+/**
+ * WebCrypto signing/verification parameters for RSA-PSS.
+ *
+ * @property saltLength length of the random salt in bytes.
+ */
 @OptIn(ExperimentalWasmJsInterop::class)
 external interface RsaPssParams : web.crypto.Algorithm {
     override var name: String
     var saltLength: Int
 }
 
+/**
+ * WebCrypto algorithm parameters carrying a domain-separation `context` buffer (e.g. Ed25519ctx).
+ *
+ * @property context context byte buffer passed to the WebCrypto operation.
+ */
 @OptIn(ExperimentalWasmJsInterop::class)
 external interface ContextParams : web.crypto.Algorithm {
     override var name: String
     var context: js.buffer.BufferSource
 }
 
+/**
+ * WebCrypto AEAD parameters for ChaCha20-Poly1305 encryption and decryption.
+ *
+ * @property iv 96-bit initialization vector / nonce buffer.
+ * @property additionalData optional additional authenticated data buffer.
+ */
 @OptIn(ExperimentalWasmJsInterop::class)
 external interface ChaCha20Poly1305Params : web.crypto.Algorithm {
     override var name: String
@@ -87,6 +115,13 @@ external interface ChaCha20Poly1305Params : web.crypto.Algorithm {
     var additionalData: js.buffer.BufferSource
 }
 
+/**
+ * Result returned by WebCrypto `SubtleCrypto.encapsulateBits` containing the shared secret and
+ * encapsulated ciphertext.
+ *
+ * @property sharedKey raw shared secret bytes produced by KEM encapsulation.
+ * @property ciphertext encapsulated ciphertext bytes to transmit to the recipient.
+ */
 @OptIn(ExperimentalWasmJsInterop::class)
 external interface EncapsulatedBits : JsAny {
     val sharedKey: js.buffer.ArrayBufferLike

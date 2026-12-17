@@ -23,7 +23,11 @@ import org.multipaz.securearea.SecureArea
  *  - after storing credentials, report the outcome using [notifyCredentialResult].
  */
 interface ProvisioningClient {
-    /** Reads provisioning server metadata */
+    /**
+     * Reads provisioning server metadata.
+     *
+     * @return the [ProvisioningMetadata] from the server.
+     */
     suspend fun getMetadata(): ProvisioningMetadata
 
     /**
@@ -32,6 +36,8 @@ interface ProvisioningClient {
      * Each authorization challenge describes a particular way to authorize the user. Any
      * challenge from the list can be used. Response to the challenge is sent using [authorize]
      * method.
+     *
+     * @return list of [AuthorizationChallenge] objects describing available authorization methods.
      */
     suspend fun getAuthorizationChallenges(): List<AuthorizationChallenge>
 
@@ -41,6 +47,8 @@ interface ProvisioningClient {
      *
      * [AuthorizationChallenge] id should be equal to the id of [AuthorizationChallenge] to which
      * the response is sent.
+     *
+     * @param response the [AuthorizationResponse] for a challenge from [getAuthorizationChallenges].
      */
     suspend fun authorize(response: AuthorizationResponse)
 
@@ -64,6 +72,8 @@ interface ProvisioningClient {
      * are determined by [CredentialMetadata.keyBindingType].
      *
      * This method must not be called for keyless credentials.
+     *
+     * @return challenge string to be bound by the credential key(s).
      */
     suspend fun getKeyBindingChallenge(): String
 
@@ -72,6 +82,7 @@ interface ProvisioningClient {
      *
      * @param keyInfo key binding information, required type is determined by
      *  [CredentialMetadata.keyBindingType].
+     * @return the provisioned [Credentials].
      */
     suspend fun obtainCredentials(keyInfo: KeyBindingInfo): Credentials
 
@@ -79,6 +90,8 @@ interface ProvisioningClient {
      * Notifies the issuer about the result of storing credentials, when supported.
      *
      * This is a best-effort operation and must not affect credentials already obtained.
+     *
+     * @param event the [CredentialNotificationEvent] describing the credential storage outcome.
      */
     suspend fun notifyCredentialResult(event: CredentialNotificationEvent) {}
 }

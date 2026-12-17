@@ -34,6 +34,8 @@ data class X509CertChain(
      * Otherwise an array of [Bstr] is returned.
      *
      * Use [fromDataItem] to decode the returned data item.
+     *
+     * @return the CBOR [DataItem] encoding the certificate chain.
      */
     fun toDataItem(): DataItem {
         if (certificates.size == 1) {
@@ -279,6 +281,7 @@ data class X509CertChain(
         /**
          * Decodes a certificate chain encoded according to RFC 7515 Section 4.1.6.
          *
+         * @param x5c the JSON array containing Base64-encoded DER certificates.
          * @return the certificate chain.
          */
         fun fromX5c(x5c: JsonElement): X509CertChain {

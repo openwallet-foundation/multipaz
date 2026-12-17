@@ -74,6 +74,12 @@ private const val TAG = "Iso18013ReaderQrPresentment"
  * @throws FaceNotMatchedException if face matching failed or was canceled.
  * @throws PresentmentCanceledException if the user canceled in a consent prompt.
  * @throws PresentmentCannotSatisfyRequestException if it's not possible to satisfy the request.
+ * @throws IllegalStateException if the session state, received message, or credential state is invalid.
+ * @throws MdocTransportClosedException if the transport is closed before presentment completes.
+ * @throws MdocTransportException if a transport error occurs while opening or using the BLE connection.
+ * @throws Iso18013PresentmentTimeoutException if waiting for a message from the reader exceeds
+ *   [timeout] or [timeoutSubsequentRequests].
+ * @throws Exception if an unexpected error occurs during Reader QR parsing or presentment.
  */
 @Throws(
     AuthenticationFailedException::class,

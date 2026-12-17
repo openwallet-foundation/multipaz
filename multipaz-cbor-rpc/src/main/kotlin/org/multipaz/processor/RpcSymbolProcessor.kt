@@ -26,7 +26,7 @@ class RpcSymbolProcessor(
     private val codeGenerator: CodeGenerator,
 ) : SymbolProcessor {
 
-    companion object {
+    private companion object {
         const val ANNOTATION_PACKAGE = "org.multipaz.rpc.annotation"
         const val ANNOTATION_STATE = "RpcState"
         const val ANNOTATION_INTERFACE = "RpcInterface"
@@ -669,7 +669,7 @@ class RpcSymbolProcessor(
         return defaultValue
     }
 
-    data class RpcInterfaceInfo(
+    private data class RpcInterfaceInfo(
         val path: String,
         val stateClass: KSClassDeclaration,
         val interfaceClass: KSClassDeclaration,
@@ -677,7 +677,7 @@ class RpcSymbolProcessor(
         val operations: List<RpcOperationInfo>
     )
 
-    data class RpcOperationInfo(
+    private data class RpcOperationInfo(
         val declaration: KSFunctionDeclaration,
         val path: String,
         val name: String,
@@ -686,13 +686,13 @@ class RpcSymbolProcessor(
         val typeInfo: RpcTypeInfo?,
     )
 
-    data class RpcOperationParameterInfo(
+    private data class RpcOperationParameterInfo(
         val name: String,
         val typeInfo: RpcTypeInfo?,
         val type: KSType
     )
 
-    data class RpcTypeInfo(
+    private data class RpcTypeInfo(
         val qualifiedInterfaceName: String,
         val simpleInterfaceName: String,
         val qualifiedStubName: String,

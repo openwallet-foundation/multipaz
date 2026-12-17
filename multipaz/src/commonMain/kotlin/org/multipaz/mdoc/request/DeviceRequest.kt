@@ -742,6 +742,7 @@ data class DeviceRequest private constructor(
          * This overrides the [DeviceRequestInfo] set in the [DeviceRequest.Builder] constructor.
          *
          * @param deviceRequestInfo the [DeviceRequestInfo] to use or `null` to not use a [DeviceRequestInfo].
+         * @return the builder.
          */
         fun setDeviceRequestInfo(deviceRequestInfo: DeviceRequestInfo? = null): Builder {
             check(readerAuthAll.isEmpty()) {

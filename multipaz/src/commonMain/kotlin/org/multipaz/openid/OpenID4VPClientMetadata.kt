@@ -68,6 +68,8 @@ data class OpenID4VPVpFormatsSupported(
 
         /**
          * Serializes this format object to JSON.
+         *
+         * @return the JSON object representation of this [MsoMdocFormat].
          */
         fun toJson(): JsonObject = buildJsonObject {
             issuerAuthAlgValues?.let { values ->
@@ -89,6 +91,11 @@ data class OpenID4VPVpFormatsSupported(
             /**
              * Constructs [MsoMdocFormat] from [Algorithm] enumerations using their COSE identifiers.
              *
+             * @param issuerAuthAlgorithms allowed algorithms for `IssuerAuth`, or `null` if
+             *   unrestricted.
+             * @param deviceAuthAlgorithms allowed algorithms for `DeviceAuth`, or `null` if
+             *   unrestricted.
+             * @return a [MsoMdocFormat] containing the corresponding COSE algorithm identifiers.
              * @throws IllegalArgumentException if any algorithm lacks a COSE identifier.
              */
             @Throws(IllegalArgumentException::class)
@@ -113,6 +120,8 @@ data class OpenID4VPVpFormatsSupported(
             /**
              * Parses [MsoMdocFormat] from a JSON object.
              *
+             * @param json the JSON object to parse.
+             * @return the parsed [MsoMdocFormat].
              * @throws IllegalArgumentException if any algorithm list is malformed or empty.
              */
             @Throws(IllegalArgumentException::class)
@@ -172,6 +181,8 @@ data class OpenID4VPVpFormatsSupported(
 
         /**
          * Serializes this format object to JSON.
+         *
+         * @return the JSON object representation of this [SdJwtVcFormat].
          */
         fun toJson(): JsonObject = buildJsonObject {
             sdJwtAlgValues?.let { values ->
@@ -193,6 +204,11 @@ data class OpenID4VPVpFormatsSupported(
             /**
              * Constructs [SdJwtVcFormat] from [Algorithm] enumerations using their JOSE identifiers.
              *
+             * @param sdJwtAlgorithms allowed algorithms for the issuer-signed SD-JWT, or `null` if
+             *   unrestricted.
+             * @param kbJwtAlgorithms allowed algorithms for the Key Binding JWT, or `null` if
+             *   unrestricted.
+             * @return a [SdJwtVcFormat] containing the corresponding JOSE algorithm identifiers.
              * @throws IllegalArgumentException if any algorithm lacks a JOSE identifier.
              */
             @Throws(IllegalArgumentException::class)
@@ -217,6 +233,8 @@ data class OpenID4VPVpFormatsSupported(
             /**
              * Parses [SdJwtVcFormat] from a JSON object.
              *
+             * @param json the JSON object to parse.
+             * @return the parsed [SdJwtVcFormat].
              * @throws IllegalArgumentException if any algorithm list is malformed or empty.
              */
             @Throws(IllegalArgumentException::class)
@@ -257,6 +275,9 @@ data class OpenID4VPVpFormatsSupported(
 
     /**
      * Returns `true` if [format] is declared in this object.
+     *
+     * @param format the credential format identifier (e.g., `"mso_mdoc"` or `"dc+sd-jwt"`).
+     * @return `true` if [format] is declared in this object, `false` otherwise.
      */
     fun supportsFormat(format: String): Boolean = when (format) {
         FORMAT_MSO_MDOC -> msoMdoc != null
@@ -268,6 +289,9 @@ data class OpenID4VPVpFormatsSupported(
     /**
      * Returns the [MsoMdocFormat] for [format] if [format] is `"mso_mdoc"` or `"mso_mdoc_zk"`,
      * or `null` otherwise.
+     *
+     * @param format the credential format identifier.
+     * @return the [MsoMdocFormat] for [format], or `null` if unavailable or not an mdoc format.
      */
     fun mdocFormatFor(format: String): MsoMdocFormat? = when (format) {
         FORMAT_MSO_MDOC -> msoMdoc
@@ -277,6 +301,8 @@ data class OpenID4VPVpFormatsSupported(
 
     /**
      * Serializes this object to JSON.
+     *
+     * @return the JSON object representation of this [OpenID4VPVpFormatsSupported].
      */
     fun toJson(): JsonObject = buildJsonObject {
         msoMdoc?.let { put(FORMAT_MSO_MDOC, it.toJson()) }
@@ -290,6 +316,9 @@ data class OpenID4VPVpFormatsSupported(
     /**
      * Computes the intersection of this [OpenID4VPVpFormatsSupported] with [other], returning
      * `null` if no credential format has mutually compatible algorithms.
+     *
+     * @param other the [OpenID4VPVpFormatsSupported] instance to intersect with.
+     * @return the intersected [OpenID4VPVpFormatsSupported], or `null` if no format overlaps.
      */
     fun intersect(other: OpenID4VPVpFormatsSupported): OpenID4VPVpFormatsSupported? {
         val mergedMdoc = intersectMsoMdocFormat(msoMdoc, other.msoMdoc)
@@ -374,6 +403,8 @@ data class OpenID4VPVpFormatsSupported(
         /**
          * Returns the default [MsoMdocFormat] advertising all COSE signing algorithms supported
          * on this platform.
+         *
+         * @return the default [MsoMdocFormat] with supported COSE signing algorithms.
          */
         fun defaultMsoMdocFormat(): MsoMdocFormat {
             val algs = buildList {
@@ -393,12 +424,16 @@ data class OpenID4VPVpFormatsSupported(
 
         /**
          * Returns the default [MsoMdocFormat] for `mso_mdoc_zk`.
+         *
+         * @return the default [MsoMdocFormat] for `mso_mdoc_zk`.
          */
         fun defaultMsoMdocZkFormat(): MsoMdocFormat = MsoMdocFormat()
 
         /**
          * Returns the default [SdJwtVcFormat] advertising all JOSE signing algorithms supported
          * on this platform.
+         *
+         * @return the default [SdJwtVcFormat] with supported JOSE signing algorithms.
          */
         fun defaultSdJwtVcFormat(): SdJwtVcFormat {
             val algs = buildList {
@@ -418,6 +453,8 @@ data class OpenID4VPVpFormatsSupported(
 
         /**
          * Returns default [OpenID4VPVpFormatsSupported] advertising `mso_mdoc` and `dc+sd-jwt`.
+         *
+         * @return the default [OpenID4VPVpFormatsSupported].
          */
         fun default(): OpenID4VPVpFormatsSupported = OpenID4VPVpFormatsSupported(
             msoMdoc = defaultMsoMdocFormat(),
@@ -427,6 +464,9 @@ data class OpenID4VPVpFormatsSupported(
         /**
          * Returns default [OpenID4VPVpFormatsSupported] scoped to the credential formats queried in
          * [dcqlQuery], or [default] if none of the known formats appear in [dcqlQuery].
+         *
+         * @param dcqlQuery the DCQL query JSON object.
+         * @return an [OpenID4VPVpFormatsSupported] scoped to queried formats, or [default].
          */
         fun defaultFor(dcqlQuery: JsonObject): OpenID4VPVpFormatsSupported {
             val credentials = dcqlQuery["credentials"] as? JsonArray ?: return default()
@@ -455,6 +495,8 @@ data class OpenID4VPVpFormatsSupported(
         /**
          * Parses [OpenID4VPVpFormatsSupported] from a JSON object.
          *
+         * @param json the JSON object to parse.
+         * @return the parsed [OpenID4VPVpFormatsSupported].
          * @throws IllegalArgumentException if [json] is empty or contains malformed format entries.
          */
         @Throws(IllegalArgumentException::class)
@@ -530,6 +572,10 @@ data class OpenID4VPVpFormatsSupported(
          * Returns the COSE algorithm identifiers from `issuerauth_alg_values` that match an mdoc
          * `IssuerAuth` signed with [wireAlgId] and issuer leaf [publicKey] per OpenID4VP 1.0
          * Appendix B.2.2.
+         *
+         * @param wireAlgId the COSE algorithm identifier from `IssuerAuth`.
+         * @param publicKey the issuer leaf public key, or `null` if unavailable.
+         * @return matching COSE algorithm identifiers per OpenID4VP 1.0 Appendix B.2.2.
          */
         fun compatibleMdocIssuerAlgorithms(
             wireAlgId: Int,
@@ -549,6 +595,10 @@ data class OpenID4VPVpFormatsSupported(
          * Returns all COSE algorithm identifiers compatible with signing an mdoc `DeviceSignature`
          * using [keyAlgorithm] and [publicKey], or an empty list if [keyAlgorithm] cannot sign with
          * [publicKey].
+         *
+         * @param keyAlgorithm the signing key's [Algorithm].
+         * @param publicKey the device key's [PublicKey].
+         * @return compatible COSE algorithm identifiers, or an empty list if incompatible.
          */
         fun compatibleMdocDeviceAlgorithms(
             keyAlgorithm: Algorithm,
@@ -575,6 +625,12 @@ data class OpenID4VPVpFormatsSupported(
          * Matches if [wireAlgId] appears directly in [allowedAlgIds], or if [wireAlgId] is the
          * polymorphic COSE algorithm for [publicKey]'s curve and the corresponding fully-specified
          * algorithm identifier appears in [allowedAlgIds].
+         *
+         * @param wireAlgId the COSE algorithm identifier from the signed structure.
+         * @param publicKey the signer's public key, or `null` if unavailable.
+         * @param allowedAlgIds the list of permitted COSE algorithm identifiers.
+         * @return `true` if [wireAlgId] with [publicKey] satisfies [allowedAlgIds], `false`
+         *   otherwise.
          */
         fun matchesCoseAlgorithm(
             wireAlgId: Int,
@@ -618,6 +674,11 @@ data class OpenID4VPVpFormatsSupported(
          *
          * Returns `null` if the key is a non-signing key, [keyAlgorithm] is incompatible with
          * [publicKey], or no compatible algorithm satisfies [allowedAlgIds].
+         *
+         * @param keyAlgorithm the signing key's [Algorithm].
+         * @param publicKey the device key's [PublicKey].
+         * @param allowedAlgIds permitted COSE algorithm identifiers, or `null` if unrestricted.
+         * @return the selected COSE [Algorithm], or `null` if no compatible algorithm is allowed.
          */
         fun selectMdocDeviceSignatureAlgorithm(
             keyAlgorithm: Algorithm,
@@ -658,6 +719,10 @@ data class OpenID4VPVpFormatsSupported(
         /**
          * Returns the JOSE `alg` identifiers from `sd-jwt_alg_values` that match an SD-JWT signed
          * with [wireAlg] and issuer leaf [publicKey] per OpenID4VP 1.0 Appendix B.3.2.
+         *
+         * @param wireAlg the JOSE `alg` header value from the issuer-signed SD-JWT.
+         * @param publicKey the issuer leaf public key, or `null` if unavailable.
+         * @return matching JOSE algorithm identifiers per OpenID4VP 1.0 Appendix B.3.2.
          */
         fun compatibleSdJwtIssuerAlgorithms(
             wireAlg: String,
@@ -679,6 +744,10 @@ data class OpenID4VPVpFormatsSupported(
          * Returns all JOSE `alg` identifiers compatible with signing an SD-JWT Key Binding JWT
          * using [keyAlgorithm] and [publicKey], or an empty list if [keyAlgorithm] cannot sign with
          * [publicKey].
+         *
+         * @param keyAlgorithm the signing key's [Algorithm].
+         * @param publicKey the key-binding [PublicKey].
+         * @return compatible JOSE `alg` identifiers, or an empty list if incompatible.
          */
         fun compatibleSdJwtKbAlgorithms(
             keyAlgorithm: Algorithm,
@@ -703,6 +772,11 @@ data class OpenID4VPVpFormatsSupported(
          * Matches if [wireAlg] appears directly in [allowedAlgs], or if [wireAlg] is `"EdDSA"`
          * and [publicKey] is on an EdDSA curve (`Ed25519` or `Ed448`) whose fully-specified
          * algorithm (`"Ed25519"` or `"Ed448"`) appears in [allowedAlgs].
+         *
+         * @param wireAlg the JOSE `alg` header value from the signed structure.
+         * @param publicKey the signer's public key, or `null` if unavailable.
+         * @param allowedAlgs the list of permitted JOSE `alg` identifiers.
+         * @return `true` if [wireAlg] with [publicKey] satisfies [allowedAlgs], `false` otherwise.
          */
         fun matchesJoseAlgorithm(
             wireAlg: String,
@@ -716,6 +790,11 @@ data class OpenID4VPVpFormatsSupported(
          *
          * Returns `null` if the key is a non-signing key, [keyAlgorithm] is incompatible with
          * [publicKey], or no compatible algorithm satisfies [allowedAlgs].
+         *
+         * @param keyAlgorithm the signing key's [Algorithm].
+         * @param publicKey the key-binding [PublicKey].
+         * @param allowedAlgs permitted JOSE `alg` identifiers, or `null` if unrestricted.
+         * @return the selected JOSE `alg` string, or `null` if no compatible algorithm is allowed.
          */
         fun selectSdJwtKbAlgorithm(
             keyAlgorithm: Algorithm,
@@ -803,6 +882,8 @@ data class OpenID4VPClientMetadata(
 
     /**
      * Serializes this `client_metadata` object to JSON.
+     *
+     * @return the JSON object representation of this `client_metadata`.
      */
     fun toJson(): JsonObject = buildJsonObject {
         vpFormatsSupported?.let { put(VP_FORMATS_SUPPORTED, it.toJson()) }
@@ -977,6 +1058,9 @@ data class OpenID4VPClientMetadata(
      *
      * Per OpenID4VP 1.1 Section 5.1, `encrypted_response_enc_values_supported` has no effect and
      * should be omitted when only JOSE-HPKE Integrated Encryption keys are advertised.
+     *
+     * @return `true` if [jwks] has at least one eligible encryption key and all use HPKE
+     *   Integrated Encryption, `false` otherwise.
      */
     fun allEncryptionKeysAreHpkeIntegrated(): Boolean {
         val eligible = buildList {
@@ -995,6 +1079,7 @@ data class OpenID4VPClientMetadata(
      * to [encryptedResponseEncValuesSupported] (defaulting to `["A128GCM"]` when omitted per
      * OpenID4VP 1.0/1.1 Section 8.3).
      *
+     * @return the preferred mutually supported JWE `enc` [Algorithm].
      * @throws IllegalArgumentException if no advertised `enc` algorithm is supported.
      */
     @Throws(IllegalArgumentException::class)
@@ -1011,6 +1096,7 @@ data class OpenID4VPClientMetadata(
      * Returns the set of supported JWE `enc` [Algorithm]s permitted by
      * [encryptedResponseEncValuesSupported] (defaulting to `{A128GCM}` when omitted).
      *
+     * @return the set of supported JWE `enc` [Algorithm]s allowed by this metadata.
      * @throws IllegalArgumentException if none of the advertised `enc` values are supported.
      */
     @Throws(IllegalArgumentException::class)
@@ -1098,6 +1184,8 @@ data class OpenID4VPClientMetadata(
      * before omitted `use`) as [selectEncryptionKey] and [findEncryptionKey]. Returns `null` if
      * [jwks] is empty or if the matching JWK has no `kid`.
      *
+     * @param publicKey the recipient's encryption public key.
+     * @return the matching JWK `kid`, or `null` if [jwks] is empty or the entry has no `kid`.
      * @throws IllegalArgumentException if [jwks] is non-empty and [publicKey] is not an eligible
      *   encryption key, if no eligible entry matches [publicKey], if conflicting `alg` values are
      *   declared for the same key, or if the matching entry has a malformed/blank `kid`.
@@ -1200,6 +1288,7 @@ data class OpenID4VPClientMetadata(
          * @param publicKey the recipient's response encryption public key.
          * @param kid optional `kid` parameter; omitted if `null`.
          * @param alg the JWE `alg` parameter, defaulting to `"ECDH-ES"`.
+         * @return the JWK [JsonObject] configured for OpenID4VP response encryption.
          * @throws IllegalArgumentException if [publicKey] is incompatible with [alg], [kid] is
          *   blank, or [alg] is blank or unsupported for OpenID4VP response encryption.
          */
@@ -1225,6 +1314,8 @@ data class OpenID4VPClientMetadata(
         /**
          * Parses [OpenID4VPClientMetadata] from a JSON object.
          *
+         * @param json the JSON object to parse.
+         * @return the parsed [OpenID4VPClientMetadata].
          * @throws IllegalArgumentException if any recognized metadata field is malformed.
          */
         @Throws(IllegalArgumentException::class)

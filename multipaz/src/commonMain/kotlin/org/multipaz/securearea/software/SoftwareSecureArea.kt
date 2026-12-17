@@ -541,6 +541,7 @@ class SoftwareSecureArea private constructor(
          * Creates an instance of SoftwareSecureArea using default [Crypto.secureRandom].
          *
          * @param storage the storage engine to use for storing key material.
+         * @return a newly created [SoftwareSecureArea].
          */
         suspend fun create(
             storage: Storage
@@ -551,6 +552,7 @@ class SoftwareSecureArea private constructor(
          *
          * @param storage the storage engine to use for storing key material.
          * @param random the random provider to use.
+         * @return a newly created [SoftwareSecureArea].
          */
         suspend fun create(
             storage: Storage,

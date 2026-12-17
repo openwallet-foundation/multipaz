@@ -188,8 +188,7 @@ class DocumentGenerator
      * @param dataElements the data elements to return in `DeviceSigned`.
      * @param secureArea the [SecureArea] for the authentication key to sign with.
      * @param keyAlias the alias for the authentication key to sign with.
-     * @param keyUnlockData unlock data for the authentication key, or `null`.
-     * @param signatureAlgorithm the signature algorithm to use.
+     * @param unlockReason the [Reason] for unlocking the authentication key.
      * @return the generator.
      * @throws KeyLockedException if the authentication key is locked.
      */
@@ -218,8 +217,8 @@ class DocumentGenerator
      * @param dataElements the data elements to return in `DeviceSigned`.
      * @param secureArea the [SecureArea] for the authentication key to sign with.
      * @param keyAlias the alias for the authentication key to sign with.
-     * @param keyUnlockData unlock data for the authentication key, or `null`.
      * @param eReaderKey the ephemeral public key used by the remote reader.
+     * @param unlockReason the [Reason] for unlocking the authentication key.
      * @return the generator.
      * @throws KeyLockedException if the authentication key is locked.
      */

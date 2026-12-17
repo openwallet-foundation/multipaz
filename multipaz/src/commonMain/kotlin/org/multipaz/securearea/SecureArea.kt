@@ -106,6 +106,8 @@ interface SecureArea {
      *
      * @param numKeys number of keys to create (must be non-negative).
      * @param createKeySettings the settings for the keys to create.
+     * @return a [BatchCreateKeyResult] containing the created [KeyInfo] list and optional
+     * OpenID4VCI key attestation.
      * @throws IllegalArgumentException if [numKeys] is negative or the underlying Secure Area implementation
      * does not support the requested creation settings, for example the algorithm or curve to use.
      */

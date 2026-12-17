@@ -281,6 +281,7 @@ expect object Crypto {
      * Creates an EC private key.
      *
      * @param curve the curve to use.
+     * @return the newly created private key.
      */
     suspend fun createEcPrivateKey(curve: EcCurve): EcPrivateKey
 

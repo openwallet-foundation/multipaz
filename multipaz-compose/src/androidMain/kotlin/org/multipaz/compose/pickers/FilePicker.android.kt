@@ -72,9 +72,9 @@ actual fun rememberFilePicker(
     }
 }
 actual class FilePicker actual constructor(
-    val types: List<String>,
-    val allowMultiple: Boolean,
-    val onLaunch: () -> Unit
+    types: List<String>,
+    allowMultiple: Boolean,
+    private val onLaunch: () -> Unit
 ) {
     actual fun launch() {
         onLaunch()

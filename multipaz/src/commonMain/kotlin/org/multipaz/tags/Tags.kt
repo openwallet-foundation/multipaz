@@ -59,6 +59,9 @@ class Tags(
 
     /**
      * Checks if a specific key exists.
+     *
+     * @param key the name of the key to check.
+     * @return `true` if [key] exists, `false` otherwise.
      */
     fun hasKey(key: String): Boolean = _tags.containsKey(key)
 
@@ -77,7 +80,7 @@ class Tags(
      * Returns `null` if the key is missing.
      *
      * @param key the name of the key to get.
-     * @returns the value or `null` if not found.
+     * @return the value or `null` if not found.
      * @throws IllegalArgumentException if [T] is not one of the supported types.
      */
     inline fun <reified T> get(key: String): T? {
@@ -100,7 +103,7 @@ class Tags(
      * Returns `null` if the key is missing.
      *
      * @param key the name of the key to get.
-     * @returns the value or `null` if not found.
+     * @return the value or `null` if not found.
      * @throws IllegalArgumentException if [T] is not one of the supported types.
      */
     inline fun <reified T> getList(key: String): List<T>? {
@@ -121,7 +124,7 @@ class Tags(
      * Convenience function to get a value.
      *
      * @param key the name of the key to get.
-     * @returns the value or `null` if not found.
+     * @return the value or `null` if not found.
      */
     fun getString(key: String): String? = getRawDataItem(key)?.asTstr
 
@@ -129,7 +132,7 @@ class Tags(
      * Convenience function to get a value.
      *
      * @param key the name of the key to get.
-     * @returns the value or `null` if not found.
+     * @return the value or `null` if not found.
      */
     fun getInt(key: String): Int? = getRawDataItem(key)?.asNumber?.toInt()
 
@@ -137,7 +140,7 @@ class Tags(
      * Convenience function to get a value.
      *
      * @param key the name of the key to get.
-     * @returns the value or `null` if not found.
+     * @return the value or `null` if not found.
      */
     fun getLong(key: String): Long? = getRawDataItem(key)?.asNumber
 
@@ -145,7 +148,7 @@ class Tags(
      * Convenience function to get a value.
      *
      * @param key the name of the key to get.
-     * @returns the value or `null` if not found.
+     * @return the value or `null` if not found.
      */
     fun getBoolean(key: String): Boolean? = getRawDataItem(key)?.asBoolean
 
@@ -153,7 +156,7 @@ class Tags(
      * Convenience function to get a value.
      *
      * @param key the name of the key to get.
-     * @returns the value or `null` if not found.
+     * @return the value or `null` if not found.
      */
     fun getByteString(key: String): ByteString? = getRawDataItem(key)?.asBstr
 
@@ -161,7 +164,7 @@ class Tags(
      * Convenience function to get a list of strings.
      *
      * @param key the name of the key to get.
-     * @returns the list of strings or `null` if not found.
+     * @return the list of strings or `null` if not found.
      */
     fun getStringList(key: String): List<String>? {
         val item = getRawDataItem(key) ?: return null
@@ -208,12 +211,13 @@ class Tags(
         /**
          * Removes all tags.
          */
-        fun removeAll() = tags.clear()
+        fun removeAll(): Unit = tags.clear()
 
         /**
          * Removes the tag with the specified [key].
          *
          * @param key the key to remove.
+         * @return the previous [DataItem] value associated with [key], or `null` if not present.
          */
         fun remove(key: String) = tags.remove(key)
 
@@ -224,6 +228,7 @@ class Tags(
          *
          * @param key the key to insert.
          * @param value the value to insert.
+         * @throws IllegalArgumentException if [value] is not one of the supported types.
          */
         fun set(key: String, value: Any) {
             val item = when (value) {
@@ -244,6 +249,7 @@ class Tags(
          *
          * @param key the key to insert.
          * @param value the value to insert.
+         * @throws IllegalArgumentException if any element in [value] is not one of the supported types.
          */
         fun setList(key: String, value: List<Any>) {
             val items = value.map { item ->
@@ -265,7 +271,7 @@ class Tags(
          * @param key the name of the key to set.
          * @param value the value to set.
          */
-        fun setString(key: String, value: String) = set(key, value)
+        fun setString(key: String, value: String): Unit = set(key, value)
 
         /**
          * Convenience function to set a value.
@@ -273,7 +279,7 @@ class Tags(
          * @param key the name of the key to set.
          * @param value the value to set.
          */
-        fun setInt(key: String, value: Int) = set(key, value)
+        fun setInt(key: String, value: Int): Unit = set(key, value)
 
         /**
          * Convenience function to set a value.
@@ -281,7 +287,7 @@ class Tags(
          * @param key the name of the key to set.
          * @param value the value to set.
          */
-        fun setLong(key: String, value: Long) = set(key, value)
+        fun setLong(key: String, value: Long): Unit = set(key, value)
 
         /**
          * Convenience function to set a value.
@@ -289,7 +295,7 @@ class Tags(
          * @param key the name of the key to set.
          * @param value the value to set.
          */
-        fun setBoolean(key: String, value: Boolean) = set(key, value)
+        fun setBoolean(key: String, value: Boolean): Unit = set(key, value)
 
         /**
          * Convenience function to set a value.
@@ -297,7 +303,7 @@ class Tags(
          * @param key the name of the key to set.
          * @param value the value to set.
          */
-        fun setByteString(key: String, value: ByteString) = set(key, value)
+        fun setByteString(key: String, value: ByteString): Unit = set(key, value)
 
         /**
          * Convenience function to set a list of strings.
@@ -305,6 +311,6 @@ class Tags(
          * @param key the name of the key to set.
          * @param value the list of strings to set.
          */
-        fun setStringList(key: String, value: List<String>) = setList(key, value)
+        fun setStringList(key: String, value: List<String>): Unit = setList(key, value)
     }
 }

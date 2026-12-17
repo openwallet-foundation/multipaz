@@ -15,12 +15,20 @@ import org.multipaz.utopia.localization.LocalizedStrings
  * Object containing the metadata of the Utopia Movie Ticket Document Type.
  */
 object UtopiaMovieTicket {
+    /** ISO mdoc document type identifier for Utopia Movie Ticket credentials. */
     const val MOVIE_TICKET_DOCTYPE = "org.multipaz.movieticket.1"
+
+    /** ISO mdoc namespace identifier for Utopia Movie Ticket attributes. */
     const val MOVIE_TICKET_NAMESPACE = "org.multipaz.movieticket.1"
+
+    /** Verifiable Credential Type (VCT) URI for SD-JWT Utopia Movie Ticket credentials. */
     const val MOVIE_TICKET_VCT = "https://utopia.example.com/vct/movieticket"
 
     /**
      * Build the Movie Ticket Document Type.
+     *
+     * @param locale BCP-47 language tag used to resolve localized strings.
+     * @return the [DocumentType] definition for Utopia Movie Ticket.
      */
     fun getDocumentType(locale: String = LocalizedStrings.getCurrentLocale()): DocumentType {
         fun getLocalizedString(key: String) = LocalizedStrings.getString(key, locale)

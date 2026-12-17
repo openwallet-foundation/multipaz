@@ -20,12 +20,20 @@ import org.multipaz.documenttype.DocumentAttributeSensitivity
  * definition is ad hoc and added to facilitate interoperability testing.
  */
 object EUCertificateOfResidence {
+    /** ISO mdoc document type identifier for EU Certificate of Residence credentials. */
     const val DOCTYPE = "eu.europa.ec.eudi.cor.1"
+
+    /** ISO mdoc namespace identifier for EU Certificate of Residence attributes. */
     const val NAMESPACE = "eu.europa.ec.eudi.cor.1"
+
+    /** Verifiable Credential Type (VCT) URI for SD-JWT EU Certificate of Residence credentials. */
     const val VCT = "https://example.eudi.ec.europa.eu/cor/1"
 
     /**
      * Build the EU Certificate of Residency Document Type.
+     *
+     * @param locale BCP-47 language tag used to resolve localized strings.
+     * @return the [DocumentType] definition for EU Certificate of Residency.
      */
     fun getDocumentType(locale: String = LocalizedStrings.getCurrentLocale()): DocumentType {
         fun getLocalizedString(key: String) = LocalizedStrings.getString(key, locale)

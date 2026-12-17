@@ -22,6 +22,8 @@ abstract class RpcStub(
 ) {
     /**
      * Encodes this stub reference as CBOR bytes.
+     *
+     * @return CBOR-encoded [ByteString] representing this stub reference.
      */
     fun toCbor(): ByteString = Cbor.encode(toDataItem())
 

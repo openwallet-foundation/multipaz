@@ -274,6 +274,7 @@ sealed class EcPrivateKey(
          *
          * @param coseKey the COSE Key.
          * @return the private key.
+         * @throws IllegalArgumentException if [coseKey] has an unknown key type or unsupported curve.
          */
         fun fromCoseKey(coseKey: CoseKey): EcPrivateKey =
             when (coseKey.keyType) {
@@ -314,6 +315,7 @@ sealed class EcPrivateKey(
          *
          * @param jwk the JSON Web Key.
          * @return the private key.
+         * @throws IllegalArgumentException if [jwk] uses an unsupported key type or curve.
          */
         fun fromJwk(jwk: JsonObject): EcPrivateKey {
             return when (val kty = jwk["kty"]!!.jsonPrimitive.content) {

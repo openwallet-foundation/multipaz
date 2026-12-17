@@ -89,6 +89,7 @@ import kotlin.time.Instant
  * @param atTime time instant for expiration check.
  * @param nonceValidator function that must throw [ChallengeInvalidException] if nonce/challenge
  *  is not valid; this is used with [WebTokenCheck.CHALLENGE] check.
+ * @return the validated JWT payload as a [JsonObject].
  * @throws ChallengeInvalidException when nonce or challenge check fails (see [WebTokenCheck.CHALLENGE])
  * @throws IllegalArgumentException with [SignatureVerificationException] as cause when signature
  *  verification fails
@@ -321,6 +322,8 @@ internal suspend fun caPublicKey(
 /**
  * Performs basic certificate chain validation using [X509CertChain.validate].
  *
+ * @param certificateChain the [X509CertChain] to validate.
+ * @param now the time instant at which to validate the certificate chain.
  * @return `false` (meaning this function cannot find the root certificate and establish trust)
  * @throws InvalidRequestException if the certificate chain is not valid
  */

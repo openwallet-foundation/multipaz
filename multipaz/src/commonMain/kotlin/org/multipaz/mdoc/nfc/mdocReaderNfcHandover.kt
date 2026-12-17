@@ -156,6 +156,8 @@ data class MdocReaderNfcHandoverOptions(
  * @param options a [MdocReaderNfcHandoverOptions]
  * @return a [MdocReaderNfcHandoverResult] if the handover was successful or `null` if the tag does
  *   not support the requested engagement technology.
+ * @throws IllegalArgumentException if the peer returns out-of-range CCE APDU size limits or an
+ *   invalid TNEP service selection response.
  * @throws Throwable if an error occurs during handover.
  */
 suspend fun mdocReaderNfcHandover(

@@ -191,6 +191,8 @@ abstract class Credential {
 
     /**
      * Initialize this object using serialized data.
+     *
+     * @param dataItem the serialized [DataItem] representing the credential.
      */
     open suspend fun deserialize(dataItem: DataItem) {
         domain = dataItem["domain"].asTstr
@@ -212,6 +214,8 @@ abstract class Credential {
 
     /**
      * Indicates whether the credential has been invalidated.
+     *
+     * @return `true` if the credential has been invalidated, `false` otherwise.
      */
     open suspend fun isInvalidated(): Boolean = false
 
@@ -380,6 +384,8 @@ abstract class Credential {
      *
      * Must return the validity range for this credential: first element in the pair is used
      * to initialize [Credential.validFrom] and the second one [Credential.validUntil].
+     *
+     * @return a [Pair] of `(validFrom, validUntil)` instants extracted from the issuer-provided data.
      */
     protected abstract suspend fun extractValidityFromIssuerData(): Pair<Instant, Instant>
 

@@ -40,6 +40,7 @@ class ASN1Integer(
     /**
      * Gets the value as a [Long].
      *
+     * @return the integer value as a [Long].
      * @throws IllegalStateException if the value doesn't fit in a [Long].
      */
     fun toLong(): Long {
@@ -52,6 +53,8 @@ class ASN1Integer(
     /**
      * Returns the unsigned big-endian byte representation of a non-negative [ASN1Integer],
      * stripping any leading `0x00` sign byte added by two's-complement DER encoding.
+     *
+     * @return the unsigned big-endian bytes without leading `0x00` sign padding.
      */
     fun toUnsignedByteString(): ByteString {
         var start = 0

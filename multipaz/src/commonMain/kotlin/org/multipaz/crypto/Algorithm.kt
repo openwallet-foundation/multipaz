@@ -725,6 +725,7 @@ enum class Algorithm(
          * [COSE algorithm identifier](https://www.iana.org/assignments/cose/cose.xhtml#algorithms).
          *
          * @param coseAlgorithmIdentifier the COSE identifier.
+         * @return the matching [Algorithm].
          * @throws IllegalArgumentException if the identifier isn't in the [Algorithm] enumeration.
          */
         fun fromCoseAlgorithmIdentifier(coseAlgorithmIdentifier: Int): Algorithm =
@@ -736,6 +737,7 @@ enum class Algorithm(
          * [JOSE algorithm identifier](https://www.iana.org/assignments/jose/jose.xhtml#web-signature-encryption-algorithms).
          *
          * @param joseAlgorithmIdentifier the JOSE identifier.
+         * @return the matching [Algorithm].
          * @throws IllegalArgumentException if there is no corresponding value.
          */
         fun fromJoseAlgorithmIdentifier(joseAlgorithmIdentifier: String): Algorithm =
@@ -747,6 +749,7 @@ enum class Algorithm(
          * [Named Information Hash Algorithm Registry](https://www.iana.org/assignments/named-information/named-information.xhtml#hash-alg).
          *
          * @param hashAlgorithmIdentifier the hash algorithm identifier.
+         * @return the matching [Algorithm].
          * @throws IllegalArgumentException if there is no corresponding value.
          */
         fun fromHashAlgorithmIdentifier(hashAlgorithmIdentifier: String): Algorithm =
@@ -757,6 +760,7 @@ enum class Algorithm(
          * Creates an [Algorithm] from its name.
          *
          * @param name name of the algorithm.
+         * @return the matching [Algorithm].
          * @throws IllegalArgumentException if there is no corresponding value.
          */
         fun fromName(name: String): Algorithm {

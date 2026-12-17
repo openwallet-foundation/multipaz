@@ -23,6 +23,7 @@ import kotlinx.datetime.toLocalDateTime
  * @param includeDurationFromNow if `true`, will include a textual representation of how
  *   far in the past or future the point in time is relative to the current time.
  * @param durationFromNowColor the color to use for the duration from now component.
+ * @return an [AnnotatedString] with the formatted date and time and optional relative duration.
  */
 @Composable
 fun formattedDateTime(

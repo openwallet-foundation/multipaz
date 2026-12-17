@@ -38,6 +38,7 @@ data class CommandApdu(
      * Encodes the APDU as bytes.
      *
      * @return the bytes of the APDU.
+     * @throws IllegalStateException if [payload] size is `>= 0x10000` or [le] exceeds `0x10000`.
      */
     fun encode(): ByteString {
         check(payload.size < 0x10000)
@@ -113,6 +114,7 @@ data class CommandApdu(
          *
          * @param encoded the bytes of the APDU
          * @return an object with the decoded fields.
+         * @throws IllegalStateException if the trailing `Le` field length in [encoded] is invalid.
          */
         @OptIn(ExperimentalStdlibApi::class)
         fun decode(encoded: ByteString): CommandApdu {

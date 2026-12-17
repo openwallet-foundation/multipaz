@@ -71,6 +71,7 @@ import kotlin.time.Instant
  * @param atTime time instant for expiration check.
  * @param nonceValidator function that must throw [ChallengeInvalidException] if nonce/challenge
  *  is not valid; this is used with [WebTokenCheck.CHALLENGE] check.
+ * @return the validated CWT payload as a [CborMap].
  * @throws ChallengeInvalidException when nonce or challenge check fails (see [WebTokenCheck.CHALLENGE])
  * @throws IllegalArgumentException with [SignatureVerificationException] as cause when signature
  *  verification fails

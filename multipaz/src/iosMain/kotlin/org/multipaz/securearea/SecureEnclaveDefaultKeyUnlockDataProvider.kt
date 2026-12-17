@@ -7,6 +7,10 @@ import org.multipaz.prompt.PromptModelNotAvailableException
 import org.multipaz.prompt.Reason
 import platform.LocalAuthentication.LAContext
 
+/**
+ * Default [KeyUnlockDataProvider] for [SecureEnclaveSecureArea] that prepares a LocalAuthentication
+ * [LAContext] with a localized prompt reason derived from [PromptModel] or [IosPromptModel].
+ */
 object SecureEnclaveDefaultKeyUnlockDataProvider: KeyUnlockDataProvider {
     override suspend fun getKeyUnlockData(
         secureArea: SecureArea,

@@ -106,6 +106,7 @@ class DocumentType private constructor(
          * @param type the document type.
          * @param keyBound whether credentials should be bound to a key residing on the device.
          * @param otherVcts other Verifiable Credential Types that credentials of [type] also satisfy.
+         * @return the builder.
          */
         fun addJsonDocumentType(
             type: String,
@@ -169,6 +170,7 @@ class DocumentType private constructor(
          * @param sampleValueMdoc a sample value for the attribute for ISO mdoc credentials, if available.
          * @param sampleValueJson a sample value for the attribute for JSON-based credentials, if available.
          * @param group logical group of attributes that can be collapsed into a single pseudo-claim in the consent prompt.
+         * @return the builder.
          */
         fun addAttribute(
             type: DocumentAttributeType,
@@ -223,6 +225,7 @@ class DocumentType private constructor(
          * @param sampleValueMdoc a sample value for the attribute for ISO mdoc credentials, if available.
          * @param sampleValueJson a sample value for the attribute for JSON-based credentials, if available.
          * @param group logical group of attributes that can be collapsed into a single pseudo-claim in the consent prompt.
+         * @return the builder.
          */
         fun addAttribute(
             type: DocumentAttributeType,
@@ -275,6 +278,8 @@ class DocumentType private constructor(
          * @param icon the icon, if available.
          * @param sampleValue a sample value for the attribute, if available.
          * @param group logical group of attributes that can be collapsed into a single pseudo-claim in the consent prompt.
+         * @return the builder.
+         * @throws Exception if the ISO mdoc document type has not been initialized.
          */
         fun addMdocAttribute(
             type: DocumentAttributeType,
@@ -314,6 +319,9 @@ class DocumentType private constructor(
          * @param icon the icon, if available.
          * @param sampleValue a sample value for the attribute, if available.
          * @param group logical group of attributes that can be collapsed into a single pseudo-claim in the consent prompt.
+         * @return the builder.
+         * @throws Exception if the JSON document type has not been initialized or [identifier]
+         *   contains more than one period.
          */
         fun addJsonAttribute(
             type: DocumentAttributeType,
@@ -370,6 +378,9 @@ class DocumentType private constructor(
          *   `age_equal_or_over.18`.
          * @param cannedTransactionData transaction data list for the request
          * @param portraitEquivalenceRequest if not null, request portrait image equivalence data elements.
+         * @return the builder.
+         * @throws Exception if a claim name in [jsonClaims] has more than one period or references
+         *   a non-existent embedded attribute.
          */
         fun addSampleRequest(
             id: String,
@@ -454,6 +465,8 @@ class DocumentType private constructor(
 
         /**
          * Build the [DocumentType].
+         *
+         * @return the built [DocumentType].
          */
         fun build() = DocumentType(
             displayName,
@@ -697,6 +710,7 @@ class DocumentType private constructor(
      * @param validFrom the time at which the credential is valid from.
      * @param validUntil the time at which the credential is valid until.
      * @param domain the domain to use for the credential.
+     * @param randomProvider random number generator to use.
      * @return the [MdocCredential] that was added to [document].
      */
     suspend fun createKeylessSdJwtVcCredentialWithSampleData(
@@ -757,6 +771,7 @@ class DocumentType private constructor(
      * @param validFrom the time at which the credential is valid from.
      * @param validUntil the time at which the credential is valid until.
      * @param domain the domain to use for the credential.
+     * @param randomProvider random number generator to use.
      * @return the [MdocCredential] that was added to [document].
      */
     suspend fun createKeyBoundSdJwtVcCredentialWithSampleData(

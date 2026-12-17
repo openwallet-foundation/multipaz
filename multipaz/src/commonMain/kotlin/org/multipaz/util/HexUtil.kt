@@ -53,6 +53,7 @@ object HexUtil {
      * The string must contain no whitespace.
      *
      * @param stringWithHex a string with hexadecimal numbers.
+     * @return the decoded [ByteString].
      * @throws IllegalArgumentException if the string isn't properly formatted.
      */
     fun fromHex(stringWithHex: String): ByteString {
@@ -70,11 +71,19 @@ object HexUtil {
 
 /**
  * Extension to encode a [ByteString] to a string with hexadecimal numbers.
+ *
+ * @param upperCase if `true`, uses upper-case characters; otherwise lower-case is used.
+ * @param byteDivider a string to separate bytes (hex pairs).
+ * @param decodeAsString if `true`, appends the value decoded as a string with non-printable
+ *   characters replaced by `'.'`.
+ * @return a string with hexadecimal numbers optionally separated by [byteDivider].
  */
 fun ByteString.toHex(upperCase: Boolean = false, byteDivider: String = "", decodeAsString: Boolean = false): String =
     HexUtil.toHex(this, upperCase = upperCase, byteDivider = byteDivider, decodeAsString = decodeAsString)
 
 /**
  * Extension to decode a [ByteString] from a string with hexadecimal numbers.
+ *
+ * @return the decoded [ByteString].
  */
 fun String.fromHex(): ByteString = HexUtil.fromHex(this)

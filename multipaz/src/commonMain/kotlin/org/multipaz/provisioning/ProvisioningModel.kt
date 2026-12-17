@@ -222,6 +222,7 @@ class ProvisioningModel(
      * @param appData optional application-specific data to store with the document (used if [document] is null)
      * @param provisioningClientFactory function that creates [ProvisioningClient]
      * @return deferred [Document] value
+     * @throws IllegalStateException if a provisioning job is already active.
      */
     fun launch(
         coroutineContext: CoroutineContext,
@@ -296,7 +297,7 @@ class ProvisioningModel(
      *
      * @param issuerUrl issuer identifier (server URL)
      * @param clientPreferences OpenID4VCI client parameters
-     * @returns metadata that includes all supported credential configurations
+     * @return metadata that includes all supported credential configurations
      */
     suspend fun getOpenID4VCIIssuerMetadata(
         issuerUrl: String,
@@ -344,6 +345,8 @@ class ProvisioningModel(
      * [Authorizing.authorizationChallenges].
      *
      * Provisioning will wait for this method to be called when [state] is [Authorizing].
+     *
+     * @param response the [AuthorizationResponse] for an active authorization challenge.
      */
     suspend fun provideAuthorizationResponse(response: AuthorizationResponse) {
         authorizationResponseChannel.send(response)

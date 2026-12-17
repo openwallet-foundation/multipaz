@@ -348,6 +348,7 @@ class DocumentModel private constructor(
          * @param documentOrderKey the name of the key to use for storing the document order in the [Tags] object
          *   associated with  [documentStore].
          * @param badgeFunction a function that takes a [Document] and returns a list of badges to show.
+         * @return an initialized [DocumentModel] instance.
          */
         suspend fun create(
             documentStore: DocumentStore,

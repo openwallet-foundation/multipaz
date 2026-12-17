@@ -19,13 +19,17 @@ import org.multipaz.documenttype.DocumentAttributeSensitivity
  * non-normative. Field names, semantics, and sample values are subject to change.
  */
 object DigitalPaymentCredential {
+    /** ISO mdoc document type identifier for the Digital Payment Credential. */
     const val CARD_DOCTYPE = "org.multipaz.payment.sca.1"
+
+    /** ISO mdoc namespace identifier for Digital Payment Credential attributes. */
     const val CARD_NAMESPACE = "org.multipaz.payment.sca.1"
 
     /**
      * Creates the Digital Payment Credential document type definition with localized labels.
      *
      * @param locale BCP-47 language tag used to resolve localized strings.
+     * @return the [DocumentType] definition for Digital Payment Credential.
      */
     fun getDocumentType(locale: String = LocalizedStrings.getCurrentLocale()): DocumentType {
         fun getLocalizedString(key: String) = LocalizedStrings.getString(key, locale)

@@ -350,6 +350,8 @@ class MdocNfcCceEngagementHelper(
 
     /**
      * Must be called when the session is deactivated, e.g. when the NFC tag reader leaves the field.
+     *
+     * @param reason the [NfcDeactivationReason] explaining why the session was deactivated.
      */
     fun processDeactivated(reason: NfcDeactivationReason) {
         queueForPayloadReply.cancel(CancellationException("The session was deactivated ($reason)"))

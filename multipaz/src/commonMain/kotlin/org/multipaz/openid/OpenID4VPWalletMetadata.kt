@@ -64,6 +64,8 @@ data class OpenID4VPWalletMetadata(
 
     /**
      * Serializes this wallet metadata object to JSON.
+     *
+     * @return the JSON object representation of this wallet metadata.
      */
     fun toJson(): JsonObject = buildJsonObject {
         vpFormatsSupported?.let { put(VP_FORMATS_SUPPORTED, it.toJson()) }
@@ -143,6 +145,7 @@ data class OpenID4VPWalletMetadata(
          * the current platform.
          *
          * @param includeMsoMdocZk whether to advertise `mso_mdoc_zk` support.
+         * @return the default [OpenID4VPWalletMetadata].
          */
         fun default(includeMsoMdocZk: Boolean = false): OpenID4VPWalletMetadata {
             val sdJwtFormat = OpenID4VPVpFormatsSupported.defaultSdJwtVcFormat()
@@ -166,6 +169,8 @@ data class OpenID4VPWalletMetadata(
         /**
          * Parses [OpenID4VPWalletMetadata] from a JSON object.
          *
+         * @param json the JSON object to parse.
+         * @return the parsed [OpenID4VPWalletMetadata].
          * @throws IllegalArgumentException if any recognized metadata field is malformed.
          */
         @Throws(IllegalArgumentException::class)
@@ -220,6 +225,8 @@ data class OpenID4VPWalletMetadata(
         /**
          * Parses [OpenID4VPWalletMetadata] from a JSON string with bounded nesting depth.
          *
+         * @param json the JSON string to parse.
+         * @return the parsed [OpenID4VPWalletMetadata].
          * @throws IllegalArgumentException if [json] is not a valid JSON object or contains
          *   malformed metadata fields.
          */

@@ -29,6 +29,8 @@ import kotlin.coroutines.CoroutineContext
  * - implementation supplied by AndroidSQLiteDriver lacks support for SQLite-specific
  *   `RETURNING` clause and thus it is not possible to guarantee truly atomic operations
  *   (most notably insertions with unique keys and correct return value from deletions).
+ *
+ * @property busyTimeout SQLite `PRAGMA busy_timeout` duration configured when opening storage.
  */
 open class SqliteStorage(
     private val connection: SQLiteConnection,

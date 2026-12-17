@@ -28,6 +28,8 @@ data class CoseMac0(
 ) {
     /**
      * Encodes the COSE_Mac0 as a CBOR data item.
+     *
+     * @return the encoded COSE_Mac0 CBOR array [DataItem].
      */
     fun toDataItem(): DataItem {
         val serializedProtectedHeaders =
