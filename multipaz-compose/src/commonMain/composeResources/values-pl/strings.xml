@@ -184,6 +184,8 @@
     <string name="presentment_activity_something_went_wrong">Coś poszło nie tak</string>
     <string name="presentment_activity_canceled">Anulowano</string>
     <string name="presentment_activity_cannot_satisfy_request">Nie można zrealizować żądania</string>
+    <string name="presentment_activity_pass_cannot_be_sent">Nie można wysłać karty</string>
+    <string name="presentment_activity_close">Zamknij</string>
     <string name="presentment_activity_authentication_failed">Uwierzytelnianie nie powiodło się</string>
     <string name="presentment_activity_face_match_failed">Dopasowanie twarzy nie powiodło się</string>
     <string name="presentment_activity_open_wallet">Otwórz %1$s</string>

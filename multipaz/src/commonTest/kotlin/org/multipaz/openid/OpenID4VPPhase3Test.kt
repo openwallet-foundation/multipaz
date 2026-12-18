@@ -775,6 +775,7 @@ class OpenID4VPPhase3Test {
             domainsKeyBoundSdJwt = listOf("sdjwt"),
         )
         val cancelPosts = mutableListOf<String>()
+        var cancelBeforeErrorCalls = 0
         var capturedErrRedirect: String? = null
         assertFailsWith<PresentmentCanceledException> {
             uriSchemePresentment(
@@ -783,9 +784,12 @@ class OpenID4VPPhase3Test {
                 appId = null,
                 origin = ORIGIN,
                 httpClientEngineFactory = makeMockEngine(reqJwt, capturedPosts = cancelPosts),
+                sendErrorResponse = true,
+                onBeforeSendErrorResponse = { cancelBeforeErrorCalls++ },
                 onErrorRedirectUri = { capturedErrRedirect = it },
             )
         }
+        assertEquals(0, cancelBeforeErrorCalls, "User already interacted in consent prompt")
         assertEquals(1, cancelPosts.size)
         val cancelParams = cancelPosts.single().parseUrlEncodedParameters()
         assertEquals(OpenID4VPErrorCode.ACCESS_DENIED, cancelParams["error"])
@@ -795,6 +799,7 @@ class OpenID4VPPhase3Test {
         // 2. Non-HTTPS error redirect_uri is rejected safely without invoking callback or masking error
         var badRedirectInvoked: String? = null
         val badRedirectPosts = mutableListOf<String>()
+        var badRedirectBeforeErrorCalls = 0
         assertFailsWith<PresentmentCanceledException> {
             uriSchemePresentment(
                 source = cancelingSource,
@@ -806,9 +811,12 @@ class OpenID4VPPhase3Test {
                     postResponseBody = """{"redirect_uri":"http://$DNS_NAME/bad"}""",
                     capturedPosts = badRedirectPosts,
                 ),
+                sendErrorResponse = true,
+                onBeforeSendErrorResponse = { badRedirectBeforeErrorCalls++ },
                 onErrorRedirectUri = { badRedirectInvoked = it },
             )
         }
+        assertEquals(0, badRedirectBeforeErrorCalls)
         assertEquals(1, badRedirectPosts.size)
         assertNull(badRedirectInvoked)
 
@@ -847,7 +855,7 @@ class OpenID4VPPhase3Test {
         assertNull(altParams["error"])
         assertNotNull(altParams["response"])
 
-        // 4. invalid_transaction_data maps to INVALID_TRANSACTION_DATA
+        // 4. invalid_transaction_data maps to INVALID_TRANSACTION_DATA after onBeforeSendErrorResponse gate
         val badTxJwt = buildJwt(key = verifierId.key, type = "oauth-authz-req+jwt") {
             val baseClaims = JsonWebSignature.getInfo(reqJwt).claimsSet
             for ((k, v) in baseClaims) put(k, v)
@@ -861,6 +869,8 @@ class OpenID4VPPhase3Test {
             }
         }
         val txPosts = mutableListOf<String>()
+        var txPostCountAtBeforeCallback = -1
+        var txBeforeErrorCalls = 0
         assertFailsWith<IllegalStateException> {
             uriSchemePresentment(
                 source = harness.presentmentSource,
@@ -868,15 +878,34 @@ class OpenID4VPPhase3Test {
                 appId = null,
                 origin = ORIGIN,
                 httpClientEngineFactory = makeMockEngine(badTxJwt, capturedPosts = txPosts),
+                sendErrorResponse = true,
+                onBeforeSendErrorResponse = {
+                    txBeforeErrorCalls++
+                    txPostCountAtBeforeCallback = txPosts.size
+                },
             )
         }
+        assertEquals(1, txBeforeErrorCalls)
+        assertEquals(0, txPostCountAtBeforeCallback, "No POST before onBeforeSendErrorResponse completes")
         assertEquals(1, txPosts.size)
         assertEquals(
             OpenID4VPErrorCode.INVALID_TRANSACTION_DATA,
             txPosts.single().parseUrlEncodedParameters()["error"],
         )
 
-        // 5. sendErrorResponse=false suppresses error POST
+        // 5. Default sendErrorResponse (false) and explicit sendErrorResponse=false suppress error POSTs
+        val defaultSuppressedPosts = mutableListOf<String>()
+        assertFailsWith<PresentmentCanceledException> {
+            uriSchemePresentment(
+                source = cancelingSource,
+                uri = baseSession.buildOpenID4VPUriSchemeAuthorizationUri(REQUEST_URI),
+                appId = null,
+                origin = ORIGIN,
+                httpClientEngineFactory = makeMockEngine(reqJwt, capturedPosts = defaultSuppressedPosts),
+            )
+        }
+        assertEquals(0, defaultSuppressedPosts.size)
+
         val suppressedPosts = mutableListOf<String>()
         assertFailsWith<PresentmentCanceledException> {
             uriSchemePresentment(
@@ -899,6 +928,7 @@ class OpenID4VPPhase3Test {
             put("exp", (Clock.System.now() - 5.minutes).epochSeconds)
         }
         val expiredPosts = mutableListOf<String>()
+        var expiredBeforeErrorCalls = 0
         assertFailsWith<IllegalArgumentException> {
             uriSchemePresentment(
                 source = harness.presentmentSource,
@@ -906,8 +936,11 @@ class OpenID4VPPhase3Test {
                 appId = null,
                 origin = ORIGIN,
                 httpClientEngineFactory = makeMockEngine(expiredJwt, capturedPosts = expiredPosts),
+                sendErrorResponse = true,
+                onBeforeSendErrorResponse = { expiredBeforeErrorCalls++ },
             )
         }
+        assertEquals(0, expiredBeforeErrorCalls)
         assertEquals(0, expiredPosts.size)
     }
 

@@ -164,6 +164,8 @@
     <string name="presentment_activity_something_went_wrong">Κάτι πήγε στραβά</string>
     <string name="presentment_activity_canceled">Ακυρώθηκε</string>
     <string name="presentment_activity_cannot_satisfy_request">Δεν είναι δυνατή η ικανοποίηση του αιτήματος</string>
+    <string name="presentment_activity_pass_cannot_be_sent">Δεν είναι δυνατή η αποστολή του πάσου</string>
+    <string name="presentment_activity_close">Κλείσιμο</string>
     <string name="presentment_activity_authentication_failed">Ο έλεγχος ταυτότητας απέτυχε</string>
     <string name="presentment_activity_face_match_failed">Η αντιστοίχιση προσώπου απέτυχε</string>
     <string name="presentment_activity_open_wallet">Άνοιγμα %1$s</string>

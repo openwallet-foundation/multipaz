@@ -38,12 +38,15 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -109,6 +112,7 @@ import org.multipaz.multipaz_compose.generated.resources.presentment_activity_ap
 import org.multipaz.multipaz_compose.generated.resources.presentment_activity_authentication_failed
 import org.multipaz.multipaz_compose.generated.resources.presentment_activity_canceled
 import org.multipaz.multipaz_compose.generated.resources.presentment_activity_cannot_satisfy_request
+import org.multipaz.multipaz_compose.generated.resources.presentment_activity_close
 import org.multipaz.multipaz_compose.generated.resources.presentment_activity_connecting_to_reader
 import org.multipaz.multipaz_compose.generated.resources.presentment_activity_face_match_failed
 import org.multipaz.multipaz_compose.generated.resources.presentment_activity_hold_to_reader
@@ -116,6 +120,7 @@ import org.multipaz.multipaz_compose.generated.resources.presentment_activity_in
 import org.multipaz.multipaz_compose.generated.resources.presentment_activity_no_documents_available
 import org.multipaz.multipaz_compose.generated.resources.presentment_activity_nfc_only_tip
 import org.multipaz.multipaz_compose.generated.resources.presentment_activity_open_wallet
+import org.multipaz.multipaz_compose.generated.resources.presentment_activity_pass_cannot_be_sent
 import org.multipaz.multipaz_compose.generated.resources.presentment_activity_removed_too_fast
 import org.multipaz.multipaz_compose.generated.resources.presentment_activity_something_went_wrong
 import org.multipaz.multipaz_compose.generated.resources.presentment_activity_transaction_details_cant_be_shown
@@ -465,12 +470,16 @@ fun PresentmentActivityContent(
         is PresentmentModel.State.WaitingForReader -> {}
         is PresentmentModel.State.WaitingForUserInput -> {}
         is PresentmentModel.State.Sending -> {}
+        is PresentmentModel.State.ShowingError -> {}
         is PresentmentModel.State.Completed -> {
-            val canceledSilently = state.error is PresentmentCanceledException &&
-                state.error?.message == null
-            LaunchedEffect(canceledSilently) {
-                if (!startFadeOut) {
-                    if (!canceledSilently) {
+            val showsErrorBottomSheet = !state.errorAlreadyShown &&
+                state.error != null &&
+                requiresErrorBottomSheet(state.error!!)
+            val skipDelay = state.errorAlreadyShown ||
+                (state.error is PresentmentCanceledException && state.error?.message == null)
+            LaunchedEffect(showsErrorBottomSheet, skipDelay) {
+                if (!showsErrorBottomSheet && !startFadeOut) {
+                    if (!skipDelay) {
                         delay(2.seconds)
                     }
                     startFadeOut = true
@@ -606,45 +615,34 @@ fun PresentmentActivityContent(
                                         is PresentmentModel.State.Sending -> {
                                             ShowWaiting(isNfcOnly = isNfcOnly)
                                         }
+                                        is PresentmentModel.State.ShowingError -> {}
                                         is PresentmentModel.State.Completed -> {
-                                            if (state.error != null) {
-                                                when (state.error!!) {
-                                                    is PresentmentCanceledException -> {
-                                                        if (state.error!!.message != null) {
+                                            val error = state.error
+                                            if (error != null) {
+                                                if (!state.errorAlreadyShown && !requiresErrorBottomSheet(error)) {
+                                                    when (error) {
+                                                        is PresentmentCanceledException -> {
+                                                            if (error.message != null) {
+                                                                ShowFailure(stringResource(
+                                                                    Res.string.presentment_activity_canceled
+                                                                ))
+                                                            }
+                                                        }
+                                                        is AuthenticationFailedException -> {
                                                             ShowFailure(stringResource(
-                                                                Res.string.presentment_activity_canceled
+                                                                Res.string.presentment_activity_authentication_failed
                                                             ))
                                                         }
-                                                    }
-                                                    is PresentmentCannotSatisfyRequestException -> {
-                                                        ShowFailure(stringResource(
-                                                            Res.string.presentment_activity_cannot_satisfy_request
-                                                        ))
-                                                    }
-                                                    is AuthenticationFailedException -> {
-                                                        ShowFailure(stringResource(
-                                                            Res.string.presentment_activity_authentication_failed
-                                                        ))
-                                                    }
-                                                    is FaceNotMatchedException -> {
-                                                        ShowFailure(stringResource(
-                                                            Res.string.presentment_activity_face_match_failed
-                                                        ))
-                                                    }
-                                                    is Iso18013PresentmentNfcDisconnectedException -> {
-                                                        ShowFailure(stringResource(
-                                                            Res.string.presentment_activity_removed_too_fast
-                                                        ))
-                                                    }
-                                                    is TransactionDataRendererNotAvailableException -> {
-                                                        ShowFailure(stringResource(
-                                                            Res.string.presentment_activity_transaction_details_cant_be_shown
-                                                        ))
-                                                    }
-                                                    else -> {
-                                                        ShowFailure(stringResource(
-                                                            Res.string.presentment_activity_something_went_wrong
-                                                        ))
+                                                        is FaceNotMatchedException -> {
+                                                            ShowFailure(stringResource(
+                                                                Res.string.presentment_activity_face_match_failed
+                                                            ))
+                                                        }
+                                                        is Iso18013PresentmentNfcDisconnectedException -> {
+                                                            ShowFailure(stringResource(
+                                                                Res.string.presentment_activity_removed_too_fast
+                                                            ))
+                                                        }
                                                     }
                                                 }
                                             } else {
@@ -658,6 +656,130 @@ fun PresentmentActivityContent(
                         )
                     }
                 }
+            }
+        }
+    }
+
+    when {
+        state is PresentmentModel.State.ShowingError -> {
+            PassCannotBeSentBottomSheet(
+                error = state.error,
+                onDismiss = state.onDismiss,
+            )
+        }
+        state is PresentmentModel.State.Completed &&
+            !startFadeOut &&
+            !state.errorAlreadyShown &&
+            state.error != null &&
+            requiresErrorBottomSheet(state.error!!) -> {
+            PassCannotBeSentBottomSheet(
+                error = state.error!!,
+                onDismiss = { startFadeOut = true },
+            )
+        }
+    }
+}
+
+internal fun requiresErrorBottomSheet(error: Throwable): Boolean = when (error) {
+    is PresentmentCanceledException,
+    is AuthenticationFailedException,
+    is FaceNotMatchedException,
+    is Iso18013PresentmentNfcDisconnectedException -> false
+    else -> true
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PassCannotBeSentBottomSheet(
+    error: Throwable,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val coroutineScope = rememberCoroutineScope()
+    var dismissed by remember(error) { mutableStateOf(false) }
+    val dismissOnce = {
+        if (!dismissed) {
+            dismissed = true
+            onDismiss()
+        }
+    }
+    val subtitle = when (error) {
+        is PresentmentCannotSatisfyRequestException -> stringResource(
+            Res.string.presentment_activity_cannot_satisfy_request
+        )
+        is TransactionDataRendererNotAvailableException -> stringResource(
+            Res.string.presentment_activity_transaction_details_cant_be_shown
+        )
+        else -> stringResource(
+            Res.string.presentment_activity_something_went_wrong
+        )
+    }
+
+    val errorComposition by rememberLottieComposition {
+        LottieCompositionSpec.JsonString(Res.readBytes("files/error_animation.json").decodeToString())
+    }
+    val errorProgressState = animateLottieCompositionAsState(
+        composition = errorComposition,
+        iterations = 1,
+    )
+
+    ModalBottomSheet(
+        onDismissRequest = { dismissOnce() },
+        sheetState = sheetState,
+        dragHandle = null,
+        containerColor = if (isSystemInDarkTheme()) {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        } else {
+            MaterialTheme.colorScheme.surfaceContainer
+        },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Image(
+                painter = rememberLottiePainter(
+                    composition = errorComposition,
+                    progress = { errorProgressState.value },
+                ),
+                contentDescription = null,
+                modifier = Modifier.size(80.dp),
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = stringResource(Res.string.presentment_activity_pass_cannot_be_sent),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            Spacer(modifier = Modifier.height(24.dp))
+            Button(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    coroutineScope.launch {
+                        try {
+                            sheetState.hide()
+                        } finally {
+                            dismissOnce()
+                        }
+                    }
+                },
+            ) {
+                Text(
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    text = stringResource(Res.string.presentment_activity_close),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
         }
     }

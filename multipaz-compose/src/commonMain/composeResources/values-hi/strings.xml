@@ -164,6 +164,8 @@
     <string name="presentment_activity_something_went_wrong">कुछ गड़बड़ हो गई</string>
     <string name="presentment_activity_canceled">रद्द किया गया</string>
     <string name="presentment_activity_cannot_satisfy_request">अनुरोध पूरा नहीं किया जा सकता</string>
+    <string name="presentment_activity_pass_cannot_be_sent">पास नहीं भेजा जा सकता</string>
+    <string name="presentment_activity_close">बंद करें</string>
     <string name="presentment_activity_authentication_failed">प्रमाणीकरण विफल रहा</string>
     <string name="presentment_activity_face_match_failed">चेहरा मिलान विफल रहा</string>
     <string name="presentment_activity_open_wallet">खोलें %1$s</string>

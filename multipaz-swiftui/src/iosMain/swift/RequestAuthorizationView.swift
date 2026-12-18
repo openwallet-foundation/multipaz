@@ -9,7 +9,9 @@ final class RequestAuthorizationViewModel: ObservableObject {
     private static let TAG = "RequestAuthorizationView"
 
     @Published var isLoading: Bool = true
+    @Published var errorTitle: String? = nil
     @Published var errorMessage: String? = nil
+    @Published var errorDismissAction: (() -> Void)? = nil
 
     var source: PresentmentSource!
     var presentmentData: PresentmentData!
@@ -33,32 +35,28 @@ final class RequestAuthorizationViewModel: ObservableObject {
 
     func handleError(_ error: Error, cancel: @escaping () -> Void) async {
         let kotlinException = (error as NSError).kotlinException
-        if kotlinException is PresentmentCanceledException {
-            cancel()
-            return
-        }
-        let message: String
-        if kotlinException is TransactionDataRendererNotAvailableException {
-            message = Self.refusedMessage
-        } else if kotlinException is PresentmentCannotSatisfyRequestException ||
-            kotlinException is Iso18015ResponseException ||
-            kotlinException is DcqlCredentialQueryException {
-            message = "The request could not be satisfied"
-        } else if kotlinException is AuthenticationFailedException {
-            message = "Authentication failed"
-        } else if kotlinException is FaceNotMatchedException {
-            message = "Face match failed"
-        } else {
-            message = "Something went wrong"
-        }
-        await showError(message, cancel: cancel)
+        await handleKotlinThrowable(kotlinException, cancel: cancel)
     }
 
     /// Shows the message for a Kotlin throwable, mapped the way `handleError(_:)` maps the
-    /// exceptions that crossed the Swift boundary, then cancels.
+    /// exceptions that crossed the Swift boundary, then cancels (immediately for user cancellation,
+    /// after 2 seconds for authentication/face-match errors, or upon tapping Close for pre-consent
+    /// and request-satisfaction errors).
     func handleThrowable(_ throwable: KotlinThrowable, cancel: @escaping () -> Void) async {
+        await handleKotlinThrowable(throwable, cancel: cancel)
+    }
+
+    private func handleKotlinThrowable(_ throwable: Any?, cancel: @escaping () -> Void) async {
         if throwable is PresentmentCanceledException {
             cancel()
+            return
+        }
+        if throwable is AuthenticationFailedException {
+            await showAutoDismissError("Authentication failed", cancel: cancel)
+            return
+        }
+        if throwable is FaceNotMatchedException {
+            await showAutoDismissError("Face match failed", cancel: cancel)
             return
         }
         let message: String
@@ -68,30 +66,45 @@ final class RequestAuthorizationViewModel: ObservableObject {
             throwable is Iso18015ResponseException ||
             throwable is DcqlCredentialQueryException {
             message = "The request could not be satisfied"
-        } else if throwable is AuthenticationFailedException {
-            message = "Authentication failed"
-        } else if throwable is FaceNotMatchedException {
-            message = "Face match failed"
         } else {
             message = "Something went wrong"
         }
-        await showError(message, cancel: cancel)
+        showDismissibleError(title: Self.passCannotBeSentTitle, message: message, cancel: cancel)
     }
 
-    /// Shows that the request was refused because transaction data it holds cannot be shown, then cancels.
+    /// Shows that the request was refused because transaction data it holds cannot be shown,
+    /// waiting for the user to tap Close before canceling.
     func refuse(_ exception: TransactionDataRendererNotAvailableException, cancel: @escaping () -> Void) async {
         Logger.shared.w(
             tag: Self.TAG,
             msg: "Refused: no usable renderer for transaction type '\(exception.typeIdentifier)'"
         )
-        await showError(Self.refusedMessage, cancel: cancel)
+        showDismissibleError(title: Self.passCannotBeSentTitle, message: Self.refusedMessage, cancel: cancel)
     }
 
+    private static let passCannotBeSentTitle = "Pass cannot be sent"
     private static let refusedMessage = "Its transaction details can't be shown"
 
-    private func showError(_ message: String, cancel: @escaping () -> Void) async {
+    private func showDismissibleError(title: String, message: String, cancel: @escaping () -> Void) {
+        var dismissed = false
         withAnimation(.easeInOut(duration: 0.25)) {
+            self.errorTitle = title
             self.errorMessage = message
+            self.errorDismissAction = { [weak self] in
+                guard !dismissed else { return }
+                dismissed = true
+                self?.errorDismissAction = nil
+                cancel()
+            }
+            self.isLoading = false
+        }
+    }
+
+    private func showAutoDismissError(_ message: String, cancel: @escaping () -> Void) async {
+        withAnimation(.easeInOut(duration: 0.25)) {
+            self.errorTitle = nil
+            self.errorMessage = message
+            self.errorDismissAction = nil
             self.isLoading = false
         }
         try? await Task.sleep(for: .seconds(2))
@@ -103,7 +116,9 @@ final class RequestAuthorizationViewModel: ObservableObject {
         getPresentmentSource: @escaping () async -> PresentmentSource
     ) {
         self.isLoading = true
+        self.errorTitle = nil
         self.errorMessage = nil
+        self.errorDismissAction = nil
         Task {
             let clock = ContinuousClock()
             let sourceDuration = await clock.measure {
@@ -175,7 +190,9 @@ final class RequestAuthorizationViewModel: ObservableObject {
         getPresentmentSource: @escaping () async -> PresentmentSource
     ) {
         self.isLoading = true
+        self.errorTitle = nil
         self.errorMessage = nil
+        self.errorDismissAction = nil
         Task {
             let clock = ContinuousClock()
             let sourceDuration = await clock.measure {
@@ -236,7 +253,9 @@ final class RequestAuthorizationViewModel: ObservableObject {
         getPresentmentSource: @escaping () async -> PresentmentSource
     ) {
         self.isLoading = true
+        self.errorTitle = nil
         self.errorMessage = nil
+        self.errorDismissAction = nil
         Task {
             let clock = ContinuousClock()
             let sourceDuration = await clock.measure {
@@ -314,21 +333,23 @@ final class RequestAuthorizationViewModel: ObservableObject {
 /// ### Cancellation and Error Handling
 /// - If the user explicitly cancels the consent prompt (``PresentmentCanceledException``), the
 ///   underlying request context's `cancel()` method is called immediately.
-/// - If an error occurs while evaluating the request or generating the response, this view plays an
-///   error animation with a descriptive message for 2 seconds before calling `cancel()` on the
-///   request context:
+/// - For pre-consent or request-satisfaction failures, this view displays `"Pass cannot be sent"`
+///   along with a descriptive reason and waits for the user to tap `"Close"` before calling
+///   `cancel()` on the request context:
 ///   - `"The request could not be satisfied"` when no credentials match or the request cannot be
 ///     fulfilled (``PresentmentCannotSatisfyRequestException``, ``Iso18015ResponseException``, or
 ///     ``DcqlCredentialQueryException``).
+///   - `"Its transaction details can't be shown"` when the request holds transaction data and the
+///     `transactionDataRendererRepository` has no ``TransactionDataRendererSwiftUi`` for its type
+///     (``TransactionDataRendererNotAvailableException``); the consent prompt is not drawn and the
+///     refusal is logged with the transaction type.
+///   - `"Something went wrong"` for any other unexpected error.
+/// - For post-consent authentication/biometric failures, this view plays an error animation with a
+///   descriptive message for 2 seconds before calling `cancel()` on the request context:
 ///   - `"Authentication failed"` when user key-unlock authentication fails or is canceled
 ///     (``AuthenticationFailedException``).
 ///   - `"Face match failed"` when biometric face matching fails or is canceled
 ///     (``FaceNotMatchedException``).
-///   - `"Something went wrong"` for any other unexpected error.
-/// - If the request holds transaction data and the `transactionDataRendererRepository` has no
-///   ``TransactionDataRendererSwiftUi`` for its type, the consent prompt is not drawn: this view shows
-///   `"Its transaction details can't be shown"` for 2 seconds, then calls `cancel()` on the request
-///   context. The refusal is logged with the transaction type.
 public struct RequestAuthorizationView : View {
 
     private let startFn: @MainActor (RequestAuthorizationViewModel) -> Void
@@ -341,10 +362,10 @@ public struct RequestAuthorizationView : View {
 
     /// Creates a ``RequestAuthorizationView`` for an ``ISO18013MobileDocumentRequestContext``.
     ///
-    /// If the request cannot be satisfied or an error occurs while preparing or sending the response,
-    /// an error animation and descriptive message are displayed for 2 seconds before
-    /// `requestContext.cancel()` is invoked. If the user cancels the consent prompt,
-    /// `requestContext.cancel()` is called immediately.
+    /// If the request cannot be satisfied, a `"Pass cannot be sent"` prompt is displayed until the
+    /// user taps `"Close"` before invoking `requestContext.cancel()`. Post-consent authentication
+    /// failures display an error animation for 2 seconds before calling `requestContext.cancel()`,
+    /// and if the user cancels the consent prompt, `requestContext.cancel()` is called immediately.
     ///
     /// - Parameters:
     ///   - requestContext: An ``ISO18013MobileDocumentRequestContext`` which includes the request.
@@ -412,10 +433,10 @@ public struct RequestAuthorizationView : View {
 #if compiler(>=6.4)
     /// Creates a ``RequestAuthorizationView`` for an ``ISO18013MobileDocumentRawRequestContext``.
     ///
-    /// If the request cannot be satisfied or an error occurs while preparing or sending the response,
-    /// an error animation and descriptive message are displayed for 2 seconds before
-    /// `requestContext.cancel()` is invoked. If the user cancels the consent prompt,
-    /// `requestContext.cancel()` is called immediately.
+    /// If the request cannot be satisfied, a `"Pass cannot be sent"` prompt is displayed until the
+    /// user taps `"Close"` before invoking `requestContext.cancel()`. Post-consent authentication
+    /// failures display an error animation for 2 seconds before calling `requestContext.cancel()`,
+    /// and if the user cancels the consent prompt, `requestContext.cancel()` is called immediately.
     ///
     /// - Parameters:
     ///   - requestContext: An ``ISO18013MobileDocumentRawRequestContext`` which includes the raw request.
@@ -448,10 +469,10 @@ public struct RequestAuthorizationView : View {
 
     /// Creates a ``RequestAuthorizationView`` for an ``OpenID4VPRawRequestContext``.
     ///
-    /// If the request cannot be satisfied or an error occurs while preparing or sending the response,
-    /// an error animation and descriptive message are displayed for 2 seconds before
-    /// `requestContext.cancel()` is invoked. If the user cancels the consent prompt,
-    /// `requestContext.cancel()` is called immediately.
+    /// If the request cannot be satisfied, a `"Pass cannot be sent"` prompt is displayed until the
+    /// user taps `"Close"` before invoking `requestContext.cancel()`. Post-consent authentication
+    /// failures display an error animation for 2 seconds before calling `requestContext.cancel()`,
+    /// and if the user cancels the consent prompt, `requestContext.cancel()` is called immediately.
     ///
     /// - Parameters:
     ///   - requestContext: An ``OpenID4VPRawRequestContext`` which includes the raw OpenID4VP request.
@@ -487,7 +508,11 @@ public struct RequestAuthorizationView : View {
         VStack {
             // TODO: Probably need custom PromptDialog() here to show e.g. PassphrasePrompt requests for Cloud HSM
             if let errorMessage = viewModel.errorMessage {
-                RequestAuthorizationErrorView(message: errorMessage)
+                RequestAuthorizationErrorView(
+                    title: viewModel.errorTitle,
+                    message: errorMessage,
+                    onClose: viewModel.errorDismissAction
+                )
             } else if (viewModel.isLoading) {
                 VStack {
                     ProgressView()
@@ -532,12 +557,16 @@ public struct RequestAuthorizationView : View {
 }
 
 private struct RequestAuthorizationErrorView: View {
+    let title: String?
     let message: String
+    let onClose: (() -> Void)?
 
     @State private var animate: Bool = false
 
     var body: some View {
         VStack(spacing: 16) {
+            Spacer()
+
             Image(systemName: "xmark.circle.fill")
                 .font(.system(size: 64))
                 .symbolRenderingMode(.palette)
@@ -546,12 +575,44 @@ private struct RequestAuthorizationErrorView: View {
                 .scaleEffect(animate ? 1.0 : 0.5)
                 .opacity(animate ? 1.0 : 0.0)
 
-            Text(message)
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(.primary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
-                .opacity(animate ? 1.0 : 0.0)
+            if let title = title {
+                Text(title)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+                    .opacity(animate ? 1.0 : 0.0)
+
+                Text(message)
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+                    .opacity(animate ? 1.0 : 0.0)
+            } else {
+                Text(message)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+                    .opacity(animate ? 1.0 : 0.0)
+            }
+
+            Spacer()
+
+            if let onClose = onClose {
+                Button(action: onClose) {
+                    Text("Close")
+                        .font(.headline)
+                        .foregroundStyle(Color.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                        .background(Capsule().fill(Color.accentColor))
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 16)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear {

@@ -101,7 +101,8 @@ private fun mapExceptionToOpenID4VPError(
 ): String = when (error) {
     is PresentmentCanceledException,
     is AuthenticationFailedException,
-    is FaceNotMatchedException -> OpenID4VPErrorCode.ACCESS_DENIED
+    is FaceNotMatchedException,
+    is TransactionDataRendererNotAvailableException -> OpenID4VPErrorCode.ACCESS_DENIED
     is PresentmentCannotSatisfyRequestException -> if (isVpFormatMismatch(authorizationRequest)) {
         OpenID4VPErrorCode.VP_FORMATS_NOT_SUPPORTED
     } else {
@@ -184,17 +185,28 @@ internal fun parseQueryParameters(uri: String) = uri.substringAfter('?', "").par
  *   defaults to [OpenID4VPWalletMetadata.default] scoped to `source.zkSystemRepository`.
  * @param sendErrorResponse whether to POST OpenID4VP Section 8.5 error parameters (`error` and
  *   optional `state`) to the validated `response_uri` when request processing, satisfaction, or
- *   user consent fails after `response_uri` validation. Defaults to `true`.
+ *   user consent fails after `response_uri` validation. Defaults to `false` to satisfy OpenID4VP
+ *   1.0 Section 15.4.1 and Section 15.9.2 so no response is sent without End-User interaction.
+ *   When `true`, [onBeforeSendErrorResponse] must be provided.
+ * @param onBeforeSendErrorResponse callback invoked and awaited before posting an OpenID4VP Section
+ *   8.5 error response when failure occurs prior to End-User interaction in
+ *   [PresentmentSource.showConsentPrompt] (for example, when the request cannot be satisfied, a
+ *   transaction data renderer is unavailable, or request validation fails after `response_uri`
+ *   validation). Callers must display user-visible feedback and wait for End-User interaction (such
+ *   as dismissing a "Pass cannot be sent" prompt) before returning; if this callback throws an
+ *   exception or is canceled, the error POST is suppressed. Not invoked when the user already
+ *   interacted with the consent prompt (such as [PresentmentCanceledException]).
  * @param onErrorRedirectUri optional callback invoked with a validated `https://` `redirect_uri`
  *   returned by `response_uri` in response to an OpenID4VP Section 8.5 error POST.
  * @param random source of randomness used to generate `wallet_nonce` for `request_uri_method=post`.
  * @return the redirect URI, caller should open this in the user's default browser.
- * @throws IllegalArgumentException if the launch URI or Request Object parameters are invalid.
+ * @throws IllegalArgumentException if the launch URI or Request Object parameters are invalid, or
+ *   if [sendErrorResponse] is `true` without [onBeforeSendErrorResponse].
  * @throws AuthenticationFailedException if user authentication failed or was canceled.
  * @throws FaceNotMatchedException if face matching failed or was canceled.
  * @throws PresentmentCanceledException if the user canceled in a consent prompt.
  * @throws PresentmentCannotSatisfyRequestException if it's not possible to satisfy the request.
- * @throws TransactionDataRendererNotAvailableException if [presentmentData] holds a transaction type
+ * @throws TransactionDataRendererNotAvailableException if the request holds a transaction type
  *   with no renderer in [source]'s transaction data renderer repository.
  * @throws IllegalStateException if the HTTP exchange, request object, or credential state is invalid.
  */
@@ -217,13 +229,18 @@ suspend fun uriSchemePresentment(
     onDocumentsInFocus: (documents: List<Document>) -> Unit = {},
     onTelemetry: (telemetry: PresentmentTelemetry) -> Unit = {},
     walletMetadata: OpenID4VPWalletMetadata? = null,
-    sendErrorResponse: Boolean = true,
+    sendErrorResponse: Boolean = false,
+    onBeforeSendErrorResponse: (suspend (error: Exception) -> Unit)? = null,
     onErrorRedirectUri: (redirectUri: String) -> Unit = {},
     random: Random = Crypto.secureRandom,
 ): String? {
     require(!uri.startsWith(ReaderEngagement.QR_URI_PREFIX, ignoreCase = true)) {
         "Reader QR URIs ('${ReaderEngagement.QR_URI_PREFIX}...') use proximity BLE; " +
             "call Iso18013ReaderQrPresentment() instead"
+    }
+    require(!sendErrorResponse || onBeforeSendErrorResponse != null) {
+        "onBeforeSendErrorResponse must be provided when sendErrorResponse is true so that " +
+            "End-User interaction occurs before sending OpenID4VP error responses"
     }
     if (uri.startsWith("mdoc://")) {
         return mdocUriSchemePresentment(
@@ -321,10 +338,27 @@ suspend fun uriSchemePresentment(
             origin = origin,
         )
         val tBeforeGen = Clock.System.now()
+        var enteredShowConsentPrompt = false
+        var userInteractedInConsent = false
+        val trackedSource = source.withShowConsentPrompt { requester, trustedRequesterIdentity, presentmentData, preselectedDocuments, onDocsInFocus ->
+            enteredShowConsentPrompt = true
+            val selection = source.showConsentPrompt(
+                requester = requester,
+                trustedRequesterIdentity = trustedRequesterIdentity,
+                presentmentData = presentmentData,
+                preselectedDocuments = preselectedDocuments,
+                onDocumentsInFocus = onDocsInFocus,
+            )
+            // Reached only when showConsentPrompt completed (user approved or canceled),
+            // not when it threw before drawing UI (e.g. TransactionDataRendererNotAvailableException,
+            // PromptUiNotAvailableException, or PromptModelNotAvailableException).
+            userInteractedInConsent = true
+            selection
+        }
         responseObject = try {
             OpenID4VP.generateResponse(
                 preselectedDocuments = listOf(),
-                source = source,
+                source = trackedSource,
                 appId = appId,
                 origin = origin ?: "",
                 authorizationRequest = authRequest,
@@ -335,13 +369,43 @@ suspend fun uriSchemePresentment(
             throw e
         } catch (e: Exception) {
             if (sendErrorResponse) {
-                postOpenID4VPErrorBestEffort(
-                    httpClient = httpClient,
-                    responseUri = responseUri,
-                    authorizationRequest = authRequest,
-                    errorCode = mapExceptionToOpenID4VPError(e, authRequest),
-                    onErrorRedirectUri = onErrorRedirectUri,
-                )
+                val userInteracted = userInteractedInConsent ||
+                    (enteredShowConsentPrompt && e is PresentmentCanceledException)
+                var proceedWithErrorPost = userInteracted
+                if (!userInteracted) {
+                    try {
+                        onBeforeSendErrorResponse!!(e)
+                        proceedWithErrorPost = true
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (callbackError: Exception) {
+                        Logger.w(
+                            TAG,
+                            "onBeforeSendErrorResponse failed; suppressing OpenID4VP error POST",
+                            callbackError,
+                        )
+                        proceedWithErrorPost = false
+                    }
+                }
+                if (proceedWithErrorPost) {
+                    val errorCode = if (enteredShowConsentPrompt && !userInteracted) {
+                        // Any failure thrown inside showConsentPrompt before user interaction
+                        // (e.g., TransactionDataRendererNotAvailableException,
+                        // PromptUiNotAvailableException, PromptModelNotAvailableException)
+                        // happens after dcqlQuery.execute() succeeded; always map to
+                        // access_denied so the error code cannot distinguish match vs mismatch.
+                        OpenID4VPErrorCode.ACCESS_DENIED
+                    } else {
+                        mapExceptionToOpenID4VPError(e, authRequest)
+                    }
+                    postOpenID4VPErrorBestEffort(
+                        httpClient = httpClient,
+                        responseUri = responseUri,
+                        authorizationRequest = authRequest,
+                        errorCode = errorCode,
+                        onErrorRedirectUri = onErrorRedirectUri,
+                    )
+                }
             }
             throw e
         }

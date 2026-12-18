@@ -184,6 +184,8 @@
     <string name="presentment_activity_something_went_wrong">Что-то пошло не так</string>
     <string name="presentment_activity_canceled">Отменено</string>
     <string name="presentment_activity_cannot_satisfy_request">Не удалось выполнить запрос</string>
+    <string name="presentment_activity_pass_cannot_be_sent">Не удалось отправить карту</string>
+    <string name="presentment_activity_close">Закрыть</string>
     <string name="presentment_activity_authentication_failed">Ошибка аутентификации</string>
     <string name="presentment_activity_face_match_failed">Сравнение лица не удалось</string>
     <string name="presentment_activity_open_wallet">Открыть %1$s</string>
