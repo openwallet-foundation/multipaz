@@ -355,6 +355,9 @@ internal class BleCentralManagerImpl(
         _warnings.update { it + warning }
     }
 
+    private fun Throwable.isNonRetryableBluetoothError(): Boolean =
+        this is BluetoothNotEnabledException || this is BluetoothPermissionException
+
     private class ScanFailedException(message: String, cause: Throwable? = null) : Exception(message, cause)
     private class ConnectionFailedException(message: String, cause: Throwable? = null) : Exception(message, cause)
     private class ServiceDiscoveryFailedException(message: String, cause: Throwable? = null) : Exception(message, cause)
@@ -385,7 +388,11 @@ internal class BleCentralManagerImpl(
 
         override fun onScanFailed(error: Throwable) {
             try {
-                val scanEx = ScanFailedException(error.message ?: "BLE scan failed", error)
+                val scanEx = if (error.isNonRetryableBluetoothError()) {
+                    error
+                } else {
+                    ScanFailedException(error.message ?: "BLE scan failed", error)
+                }
                 if (!resumeWaitWithException(WaitState.PERIPHERAL_DISCOVERED, scanEx)) {
                     Logger.w(TAG, "onScanFailed but not waiting")
                 }
@@ -468,7 +475,11 @@ internal class BleCentralManagerImpl(
                 if (continuation != null) {
                     if (error != null) {
                         continuation.resumeWithException(
-                            GattOperationFailedException(error.message ?: "MTU exchange failed", error)
+                            if (error.isNonRetryableBluetoothError()) {
+                                error
+                            } else {
+                                GattOperationFailedException(error.message ?: "MTU exchange failed", error)
+                            }
                         )
                     } else if (mtu < MIN_ACCEPTABLE_MTU) {
                         continuation.resumeWithException(IllegalStateException("Unexpected MTU size $mtu"))
@@ -497,7 +508,11 @@ internal class BleCentralManagerImpl(
                 if (continuation != null) {
                     if (error != null) {
                         continuation.resumeWithException(
-                            ServiceDiscoveryFailedException(error.message ?: "Discover services failed", error)
+                            if (error.isNonRetryableBluetoothError()) {
+                                error
+                            } else {
+                                ServiceDiscoveryFailedException(error.message ?: "Discover services failed", error)
+                            }
                         )
                     } else if (!hasTargetService) {
                         continuation.resumeWithException(
@@ -526,7 +541,11 @@ internal class BleCentralManagerImpl(
             if (continuation != null) {
                 if (error != null) {
                     continuation.resumeWithException(
-                        GattOperationFailedException(error.message ?: "Discover characteristics failed", error)
+                        if (error.isNonRetryableBluetoothError()) {
+                            error
+                        } else {
+                            GattOperationFailedException(error.message ?: "Discover characteristics failed", error)
+                        }
                     )
                 } else {
                     if (maxWriteSize != null) {
@@ -552,7 +571,11 @@ internal class BleCentralManagerImpl(
                     if (continuation != null) {
                         if (error != null) {
                             continuation.resumeWithException(
-                                GattOperationFailedException(error.message ?: "L2CAP PSM read failed", error)
+                                if (error.isNonRetryableBluetoothError()) {
+                                    error
+                                } else {
+                                    GattOperationFailedException(error.message ?: "L2CAP PSM read failed", error)
+                                }
                             )
                         } else if (value == null || value.size != 4) {
                             continuation.resumeWithException(
@@ -572,7 +595,11 @@ internal class BleCentralManagerImpl(
                     if (continuation != null) {
                         if (error != null) {
                             continuation.resumeWithException(
-                                GattOperationFailedException(error.message ?: "Ident read failed", error)
+                                if (error.isNonRetryableBluetoothError()) {
+                                    error
+                                } else {
+                                    GattOperationFailedException(error.message ?: "Ident read failed", error)
+                                }
                             )
                         } else if (value != null && expectedIdentValue == value) {
                             continuation.resume(true)
@@ -607,7 +634,7 @@ internal class BleCentralManagerImpl(
             if (entry != null) {
                 val continuation = entry.continuation
                 if (error != null) {
-                    if (inGattHandshake) {
+                    if (inGattHandshake && !error.isNonRetryableBluetoothError()) {
                         continuation.resumeWithException(
                             GattOperationFailedException(error.message ?: "Characteristic write failed", error)
                         )
@@ -629,7 +656,11 @@ internal class BleCentralManagerImpl(
             if (continuation != null) {
                 if (error != null) {
                     continuation.resumeWithException(
-                        GattOperationFailedException(error.message ?: "Descriptor write failed", error)
+                        if (error.isNonRetryableBluetoothError()) {
+                            error
+                        } else {
+                            GattOperationFailedException(error.message ?: "Descriptor write failed", error)
+                        }
                     )
                 } else {
                     continuation.resume(true)
@@ -802,7 +833,12 @@ internal class BleCentralManagerImpl(
                     throw IllegalStateException("BLE scan failed after $scanFailureCount attempts", error)
                 }
             } finally {
-                hal.stopScan()
+                try {
+                    hal.stopScan()
+                } catch (stopError: Exception) {
+                    if (stopError is CancellationException) throw stopError
+                    Logger.w(TAG, "Ignoring error while stopping BLE scan", stopError)
+                }
             }
             if (discovered != null) {
                 break
@@ -1210,7 +1246,7 @@ internal class BleCentralManagerImpl(
                 } catch (e: Exception) {
                     hal.closeConnectedL2capAttempt()
                     l2capChannel = null
-                    if (e is CancellationException) throw e
+                    if (e is CancellationException || e.isNonRetryableBluetoothError()) throw e
                     if (numTries >= maxL2capConnectRetries) {
                         throw IllegalStateException("Failed L2CAP connection after $maxL2capConnectRetries attempts", e)
                     }

@@ -54,6 +54,9 @@ internal class L2CAPServer(
             val waitingForConnectionThread = Thread { waitForConnectionThread() }
             waitingForConnectionThread.start()
             psm
+        } catch (e: SecurityException) {
+            serverSocket = null
+            throw e
         } catch (e: IOException) {
             Logger.w(TAG, "Error creating L2CAP channel " + e.message)
             serverSocket = null

@@ -23,11 +23,16 @@ import platform.CoreBluetooth.CBCharacteristicPropertyRead
 import platform.CoreBluetooth.CBCharacteristicPropertyWriteWithoutResponse
 import platform.CoreBluetooth.CBL2CAPChannel
 import platform.CoreBluetooth.CBL2CAPPSM
+import platform.CoreBluetooth.CBManagerStatePoweredOff
+import platform.CoreBluetooth.CBManagerStatePoweredOn
+import platform.CoreBluetooth.CBManagerStateResetting
+import platform.CoreBluetooth.CBManagerStateUnauthorized
+import platform.CoreBluetooth.CBManagerStateUnknown
+import platform.CoreBluetooth.CBManagerStateUnsupported
 import platform.CoreBluetooth.CBMutableCharacteristic
 import platform.CoreBluetooth.CBMutableService
 import platform.CoreBluetooth.CBPeripheralManager
 import platform.CoreBluetooth.CBPeripheralManagerDelegateProtocol
-import platform.CoreBluetooth.CBPeripheralManagerStatePoweredOn
 import platform.CoreBluetooth.CBUUID
 import platform.Foundation.NSArray
 import platform.Foundation.NSError
@@ -65,11 +70,7 @@ internal class BlePeripheralHalIos : BlePeripheralHal {
 
     private val peripheralManagerDelegate = object : NSObject(), CBPeripheralManagerDelegateProtocol {
         override fun peripheralManagerDidUpdateState(peripheral: CBPeripheralManager) {
-            if (peripheralManager.state == CBPeripheralManagerStatePoweredOn) {
-                callback.onPowerOn(null)
-            } else {
-                callback.onPowerOn(IllegalStateException("Expected poweredOn, got ${peripheralManager.state}"))
-            }
+            reportCurrentPowerState()
         }
 
         override fun peripheralManager(
@@ -216,10 +217,32 @@ internal class BlePeripheralHalIos : BlePeripheralHal {
         this.callback = callback
     }
 
-    override fun waitForPowerOn() {
-        if (peripheralManager.state == CBPeripheralManagerStatePoweredOn) {
-            callback.onPowerOn(null)
+    private fun reportCurrentPowerState() {
+        if (!::callback.isInitialized) {
+            return
         }
+        when (peripheralManager.state) {
+            CBManagerStatePoweredOn -> callback.onPowerOn(null)
+            CBManagerStatePoweredOff -> callback.onPowerOn(
+                BluetoothNotEnabledException("Bluetooth is not enabled")
+            )
+            CBManagerStateUnauthorized -> callback.onPowerOn(
+                BluetoothPermissionException("Bluetooth permission is not granted")
+            )
+            CBManagerStateUnsupported -> callback.onPowerOn(
+                IllegalStateException("Bluetooth is not supported on this device")
+            )
+            CBManagerStateUnknown, CBManagerStateResetting -> {
+                // Wait for CoreBluetooth to transition to a settled state.
+            }
+            else -> callback.onPowerOn(
+                IllegalStateException("Expected poweredOn, got ${peripheralManager.state}")
+            )
+        }
+    }
+
+    override fun waitForPowerOn() {
+        reportCurrentPowerState()
     }
 
     override fun publishL2capChannel() {

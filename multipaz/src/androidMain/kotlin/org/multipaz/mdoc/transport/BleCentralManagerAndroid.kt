@@ -87,7 +87,17 @@ internal class AndroidBleCentralGattCallback(
         }
         when (newState) {
             BluetoothProfile.STATE_CONNECTED -> {
-                gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+                try {
+                    gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+                } catch (e: SecurityException) {
+                    getCallback().onError(
+                        BluetoothPermissionException(
+                            "Missing Bluetooth permission to configure GATT connection priority",
+                            e,
+                        )
+                    )
+                    return
+                }
                 getCallback().onConnected()
             }
             BluetoothProfile.STATE_DISCONNECTED -> {
@@ -244,7 +254,9 @@ internal class AndroidBleCentralGattCallback(
     }
 }
 
-internal class BleCentralHalAndroid : BleCentralHal {
+internal class BleCentralHalAndroid(
+    private val bluetoothManager: BluetoothManager? = getAndroidBluetoothManager(),
+) : BleCentralHal {
     companion object {
         private const val TAG = "BleCentralHalAndroid"
         private val CLIENT_CHARACTERISTIC_CONFIG_UUID =
@@ -252,7 +264,6 @@ internal class BleCentralHalAndroid : BleCentralHal {
     }
 
     private lateinit var callback: BleCentralHal.Callback
-    private val bluetoothManager = applicationContext.getSystemService(BluetoothManager::class.java)
     private var device: BluetoothDevice? = null
     private var configuredViaPeripheralAddress = false
     private var gatt: BluetoothGatt? = null
@@ -266,9 +277,7 @@ internal class BleCentralHalAndroid : BleCentralHal {
     private var closed = false
 
     init {
-        if (bluetoothManager.adapter == null) {
-            throw IllegalStateException("Bluetooth is not available on this device")
-        }
+        requireAndroidBluetoothAdapter(bluetoothManager)
         androidL2capDeferredCloseCoordinator.flushNow("init")
     }
 
@@ -292,7 +301,12 @@ internal class BleCentralHalAndroid : BleCentralHal {
 
         override fun onScanFailed(errorCode: Int) {
             Logger.d(TAG, "onScanFailed: errorCode=$errorCode")
-            callback.onScanFailed(IllegalStateException("BLE scan failed with error code $errorCode"))
+            callback.onScanFailed(
+                mapAndroidBluetoothNullOrError(
+                    bluetoothManager?.adapter,
+                    "BLE scan failed with error code $errorCode",
+                )
+            )
         }
     }
 
@@ -306,7 +320,7 @@ internal class BleCentralHalAndroid : BleCentralHal {
     )
 
     override fun waitForPowerOn() {
-        callback.onPowerOn(null)
+        callback.onPowerOn(checkAndroidBluetoothEnabled(bluetoothManager))
     }
 
     override fun setPeripheralAddress(peripheralAddress: BlePeripheralAddress): Boolean {
@@ -318,7 +332,7 @@ internal class BleCentralHalAndroid : BleCentralHal {
 
     @RequiresApi(api = Build.VERSION_CODES.TIRAMISU)
     private fun setPeripheralAddressTiramisu(peripheralAddress: BlePeripheralAddress): Boolean {
-        val adapter = bluetoothManager.adapter ?: return false
+        val adapter = bluetoothManager?.adapter ?: return false
         val macString = formatAndroidBluetoothAddress(peripheralAddress.address)
         val androidAddressType = when (peripheralAddress.addressType) {
             BleAddressType.PUBLIC -> BluetoothDevice.ADDRESS_TYPE_PUBLIC
@@ -330,9 +344,23 @@ internal class BleCentralHalAndroid : BleCentralHal {
     }
 
     override fun startScan(serviceUuid: UUID) {
-        val scanner = bluetoothManager.adapter.bluetoothLeScanner
+        val adapter = bluetoothManager?.adapter
+        if (adapter == null) {
+            callback.onScanFailed(IllegalStateException("Bluetooth is not available on this device"))
+            return
+        }
+        val scanner = try {
+            adapter.bluetoothLeScanner
+        } catch (e: SecurityException) {
+            callback.onScanFailed(
+                BluetoothPermissionException("Missing Bluetooth permission to access BLE scanner", e)
+            )
+            return
+        }
         if (scanner == null) {
-            callback.onError(IllegalStateException("Scanner not available, is Bluetooth off?"))
+            callback.onScanFailed(
+                mapAndroidBluetoothNullOrError(adapter, "BLE scanner is not available")
+            )
             return
         }
         val filter = ScanFilter.Builder()
@@ -342,22 +370,35 @@ internal class BleCentralHalAndroid : BleCentralHal {
             .setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .build()
-        scanner.startScan(listOf(filter), settings, scanCallback)
+        try {
+            scanner.startScan(listOf(filter), settings, scanCallback)
+        } catch (e: SecurityException) {
+            callback.onScanFailed(
+                BluetoothPermissionException("Missing Bluetooth permission to start BLE scan", e)
+            )
+        } catch (e: IllegalStateException) {
+            callback.onScanFailed(
+                mapAndroidBluetoothNullOrError(adapter, "Failed to start BLE scan", e)
+            )
+        }
     }
 
     override fun stopScan() {
-        bluetoothManager.adapter.bluetoothLeScanner?.stopScan(scanCallback)
+        runBluetoothCleanupSafely(TAG, "stopping BLE scan") {
+            bluetoothManager?.adapter?.bluetoothLeScanner?.stopScan(scanCallback)
+        }
     }
 
     override fun onScanStoppedAfterDiscovery() {
-        if (bluetoothManager.adapter.isDiscovering) {
-            try {
+        val adapter = bluetoothManager?.adapter ?: return
+        try {
+            if (adapter.isDiscovering) {
                 Logger.i(TAG, "Calling cancelDiscovery()")
-                bluetoothManager.adapter.cancelDiscovery()
-            } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                Logger.w(TAG, "Ignoring error when calling cancelDiscovery", e)
+                adapter.cancelDiscovery()
             }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Logger.w(TAG, "Ignoring error when calling cancelDiscovery", e)
         }
     }
 
@@ -379,12 +420,42 @@ internal class BleCentralHalAndroid : BleCentralHal {
             }
         }
         needsGattCacheRefresh = false
-        gatt = dev.connectGatt(applicationContext, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+        val adapter = bluetoothManager?.adapter
+        gatt = try {
+            dev.connectGatt(applicationContext, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
+        } catch (e: SecurityException) {
+            callback.onError(
+                BluetoothPermissionException("Missing Bluetooth permission to connect to peripheral", e)
+            )
+            return
+        } catch (e: IllegalStateException) {
+            callback.onError(
+                mapAndroidBluetoothNullOrError(adapter, "Failed to connect to peripheral", e)
+            )
+            return
+        }
+        if (gatt == null) {
+            callback.onError(
+                mapAndroidBluetoothNullOrError(adapter, "BluetoothDevice.connectGatt() returned null")
+            )
+        }
     }
 
     override fun requestMtu(mtu: Int) {
         val g = checkNotNull(gatt) { "gatt is null" }
-        g.requestMtu(mtu)
+        try {
+            g.requestMtu(mtu)
+        } catch (e: SecurityException) {
+            callback.onMtuChanged(
+                mtu,
+                BluetoothPermissionException("Missing Bluetooth permission to request MTU", e),
+            )
+        } catch (e: IllegalStateException) {
+            callback.onMtuChanged(
+                mtu,
+                mapAndroidBluetoothNullOrError(bluetoothManager?.adapter, "Failed to request MTU", e),
+            )
+        }
     }
 
     override fun discoverServices(serviceUuid: UUID) {
@@ -400,7 +471,16 @@ internal class BleCentralHalAndroid : BleCentralHal {
                 Logger.w(TAG, "Unable to call BluetoothGatt.refresh()", e)
             }
         }
-        if (!g.discoverServices()) {
+        val started = try {
+            g.discoverServices()
+        } catch (e: SecurityException) {
+            callback.onServicesDiscovered(
+                hasTargetService = false,
+                error = BluetoothPermissionException("Missing Bluetooth permission to discover services", e),
+            )
+            return
+        }
+        if (!started) {
             callback.onServicesDiscovered(
                 hasTargetService = false,
                 error = IllegalStateException("discoverServices() returned false")
@@ -472,7 +552,15 @@ internal class BleCentralHalAndroid : BleCentralHal {
     override fun readCharacteristic(uuid: UUID) {
         val g = checkNotNull(gatt) { "gatt is null" }
         val char = checkNotNull(characteristicsByUuid[uuid]) { "Characteristic $uuid not found" }
-        g.readCharacteristic(char)
+        try {
+            g.readCharacteristic(char)
+        } catch (e: SecurityException) {
+            callback.onCharacteristicRead(
+                uuid,
+                null,
+                BluetoothPermissionException("Missing Bluetooth permission to read characteristic", e),
+            )
+        }
     }
 
     override fun enableNotifications(characteristicUuid: UUID) {
@@ -480,39 +568,46 @@ internal class BleCentralHalAndroid : BleCentralHal {
         val characteristic = checkNotNull(characteristicsByUuid[characteristicUuid]) {
             "Characteristic $characteristicUuid not found"
         }
-        if (!g.setCharacteristicNotification(characteristic, true)) {
-            callback.onDescriptorWrite(characteristicUuid, IllegalStateException("Error setting notification"))
-            return
-        }
-        val descriptor = characteristic.getDescriptor(CLIENT_CHARACTERISTIC_CONFIG_UUID)
-        if (descriptor == null) {
+        try {
+            if (!g.setCharacteristicNotification(characteristic, true)) {
+                callback.onDescriptorWrite(characteristicUuid, IllegalStateException("Error setting notification"))
+                return
+            }
+            val descriptor = characteristic.getDescriptor(CLIENT_CHARACTERISTIC_CONFIG_UUID)
+            if (descriptor == null) {
+                callback.onDescriptorWrite(
+                    characteristicUuid,
+                    IllegalStateException("Error getting clientCharacteristicConfig descriptor")
+                )
+                return
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val rc = g.writeDescriptor(
+                    descriptor,
+                    BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
+                )
+                if (rc != BluetoothStatusCodes.SUCCESS) {
+                    callback.onDescriptorWrite(
+                        characteristicUuid,
+                        IllegalStateException("Error writing to clientCharacteristicConfig descriptor rc=$rc")
+                    )
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                descriptor.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+                @Suppress("DEPRECATION")
+                if (!g.writeDescriptor(descriptor)) {
+                    callback.onDescriptorWrite(
+                        characteristicUuid,
+                        IllegalStateException("Error writing to clientCharacteristicConfig descriptor")
+                    )
+                }
+            }
+        } catch (e: SecurityException) {
             callback.onDescriptorWrite(
                 characteristicUuid,
-                IllegalStateException("Error getting clientCharacteristicConfig descriptor")
+                BluetoothPermissionException("Missing Bluetooth permission to enable notifications", e),
             )
-            return
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val rc = g.writeDescriptor(
-                descriptor,
-                BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
-            )
-            if (rc != BluetoothStatusCodes.SUCCESS) {
-                callback.onDescriptorWrite(
-                    characteristicUuid,
-                    IllegalStateException("Error writing to clientCharacteristicConfig descriptor rc=$rc")
-                )
-            }
-        } else {
-            @Suppress("DEPRECATION")
-            descriptor.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
-            @Suppress("DEPRECATION")
-            if (!g.writeDescriptor(descriptor)) {
-                callback.onDescriptorWrite(
-                    characteristicUuid,
-                    IllegalStateException("Error writing to clientCharacteristicConfig descriptor")
-                )
-            }
         }
     }
 
@@ -520,28 +615,35 @@ internal class BleCentralHalAndroid : BleCentralHal {
         val g = checkNotNull(gatt) { "gatt is null" }
         val characteristic = checkNotNull(characteristicsByUuid[uuid]) { "Characteristic $uuid not found" }
         val valueBytes = value.toByteArray()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val rc = g.writeCharacteristic(
-                characteristic,
-                valueBytes,
-                BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val rc = g.writeCharacteristic(
+                    characteristic,
+                    valueBytes,
+                    BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+                )
+                if (rc != BluetoothStatusCodes.SUCCESS) {
+                    callback.onCharacteristicWrite(
+                        uuid,
+                        IllegalStateException("Error writing to characteristic ${characteristic.uuid}, rc=$rc")
+                    )
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                characteristic.setValue(valueBytes)
+                @Suppress("DEPRECATION")
+                if (!g.writeCharacteristic(characteristic)) {
+                    callback.onCharacteristicWrite(
+                        uuid,
+                        IllegalStateException("Error writing to characteristic ${characteristic.uuid}")
+                    )
+                }
+            }
+        } catch (e: SecurityException) {
+            callback.onCharacteristicWrite(
+                uuid,
+                BluetoothPermissionException("Missing Bluetooth permission to write characteristic", e),
             )
-            if (rc != BluetoothStatusCodes.SUCCESS) {
-                callback.onCharacteristicWrite(
-                    uuid,
-                    IllegalStateException("Error writing to characteristic ${characteristic.uuid}, rc=$rc")
-                )
-            }
-        } else {
-            @Suppress("DEPRECATION")
-            characteristic.setValue(valueBytes)
-            @Suppress("DEPRECATION")
-            if (!g.writeCharacteristic(characteristic)) {
-                callback.onCharacteristicWrite(
-                    uuid,
-                    IllegalStateException("Error writing to characteristic ${characteristic.uuid}")
-                )
-            }
         }
     }
 
@@ -574,11 +676,26 @@ internal class BleCentralHalAndroid : BleCentralHal {
                     callback.onL2capConnected(BluetoothSocketL2capChannel(socket), null)
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
-                    callback.onL2capConnected(null, e)
+                    callback.onL2capConnected(
+                        null,
+                        mapAndroidBluetoothNullOrError(
+                            bluetoothManager?.adapter,
+                            "Failed to connect L2CAP channel",
+                            e,
+                        ),
+                    )
                 }
             }
         } catch (e: Exception) {
-            callback.onL2capConnected(null, e)
+            if (e is CancellationException) throw e
+            callback.onL2capConnected(
+                null,
+                mapAndroidBluetoothNullOrError(
+                    bluetoothManager?.adapter,
+                    "Failed to create L2CAP channel",
+                    e,
+                ),
+            )
         }
     }
 
@@ -599,9 +716,15 @@ internal class BleCentralHalAndroid : BleCentralHal {
         }
         closed = true
         Logger.d(TAG, "close()")
-        bluetoothManager.adapter.bluetoothLeScanner?.stopScan(scanCallback)
-        gatt?.disconnect()
-        gatt?.close()
+        runBluetoothCleanupSafely(TAG, "stopping BLE scan on close") {
+            bluetoothManager?.adapter?.bluetoothLeScanner?.stopScan(scanCallback)
+        }
+        runBluetoothCleanupSafely(TAG, "disconnecting GATT on close") {
+            gatt?.disconnect()
+        }
+        runBluetoothCleanupSafely(TAG, "closing GATT on close") {
+            gatt?.close()
+        }
         gatt = null
         device = null
         configuredViaPeripheralAddress = false

@@ -181,6 +181,126 @@ class ConnectionHelperTest {
     }
 
     @Test
+    fun allFailedWithBluetoothNotEnabledThrowsBluetoothNotEnabled() = runTest {
+        val single = TestTransport()
+        val expected = BluetoothNotEnabledException("Bluetooth off")
+        val result = CompletableDeferred<MdocTransport>()
+        val job = launch {
+            try {
+                result.complete(listOf(single).waitForConnection(senderKey))
+            } catch (e: Exception) {
+                result.completeExceptionally(e)
+            }
+        }
+        runCurrent()
+
+        single.failOpen(expected)
+        runCurrent()
+        job.join()
+
+        val thrown = assertFailsWith<BluetoothNotEnabledException> { result.await() }
+        assertEquals(expected.message, thrown.message)
+        assertTrue(single.closeCalls > 0)
+    }
+
+    @Test
+    fun allFailedWithBluetoothPermissionThrowsBluetoothPermission() = runTest {
+        val first = TestTransport()
+        val second = TestTransport()
+        val result = CompletableDeferred<MdocTransport>()
+        val job = launch {
+            try {
+                result.complete(listOf(first, second).waitForConnection(senderKey))
+            } catch (e: Exception) {
+                result.completeExceptionally(e)
+            }
+        }
+        runCurrent()
+
+        first.failOpen(BluetoothPermissionException("No scan"))
+        second.failOpen(BluetoothPermissionException("No advertise"))
+        runCurrent()
+        job.join()
+
+        assertFailsWith<BluetoothPermissionException> { result.await() }
+        assertTrue(first.closeCalls > 0)
+        assertTrue(second.closeCalls > 0)
+    }
+
+    @Test
+    fun bluetoothFailureDoesNotPreventSiblingTransportFromWinning() = runTest {
+        val ble = TestTransport()
+        val nfc = TestTransport()
+        val deferred = async { listOf(ble, nfc).waitForConnection(senderKey) }
+        runCurrent()
+
+        ble.failOpen(BluetoothNotEnabledException("Bluetooth off"))
+        runCurrent()
+        assertFalse(deferred.isCompleted)
+
+        nfc.finishOpen.complete(Unit)
+        runCurrent()
+        assertSame(nfc, deferred.await())
+        assertEquals(0, nfc.closeCalls)
+        assertTrue(ble.closeCalls > 0)
+    }
+
+    @Test
+    fun mixedBluetoothAndGenericFailureThrowsIllegalStateException() = runTest {
+        val ble = TestTransport()
+        val other = TestTransport()
+        val result = CompletableDeferred<MdocTransport>()
+        val job = launch {
+            try {
+                result.complete(listOf(ble, other).waitForConnection(senderKey))
+            } catch (e: Exception) {
+                result.completeExceptionally(e)
+            }
+        }
+        runCurrent()
+
+        ble.failOpen(BluetoothNotEnabledException("Bluetooth off"))
+        other.failOpen(IllegalStateException("Other failure"))
+        runCurrent()
+        job.join()
+
+        assertFailsWith<IllegalStateException> { result.await() }
+    }
+
+    @Test
+    fun emptyTransportListThrowsIllegalStateException() = runTest {
+        assertFailsWith<IllegalStateException> {
+            emptyList<MdocTransport>().waitForConnection(senderKey)
+        }
+    }
+
+    @Test
+    fun advertiseRethrowsBluetoothNotEnabledAndClosesEarlierTransports() = runTest {
+        val first = TestTransport()
+        val expected = BluetoothNotEnabledException("Bluetooth off")
+        val second = TestTransport().apply { advertiseError = expected }
+        val queue = ArrayDeque(listOf(first, second))
+        val factory = object : MdocTransportFactory {
+            override fun createTransport(
+                connectionMethod: MdocConnectionMethod,
+                role: MdocRole,
+                options: MdocTransportOptions,
+            ): MdocTransport = queue.removeFirst()
+        }
+        val methods = listOf(
+            MdocConnectionMethod.Nfc(0xffff, 0x10000),
+            MdocConnectionMethod.Nfc(0xffff, 0x10000),
+        )
+
+        val thrown = assertFailsWith<BluetoothNotEnabledException> {
+            methods.advertise(MdocRole.MDOC, factory, MdocTransportOptions())
+        }
+        assertSame(expected, thrown)
+        assertEquals(1, first.closeCalls)
+        assertEquals(1, second.closeCalls)
+    }
+
+    @Test
     fun invalidInitialStateThrowsWithoutOpening() = runTest {
         val first = TestTransport()
         val invalid = TestTransport().apply { state.value = MdocTransport.State.CONNECTED }
@@ -369,9 +489,9 @@ class ConnectionHelperTest {
         var openCancelled = false
         var closeCalls = 0
 
-        fun failOpen() {
+        fun failOpen(error: Exception = IllegalStateException("Synthetic connection failure")) {
             state.value = State.FAILED
-            finishOpen.completeExceptionally(IllegalStateException("Synthetic connection failure"))
+            finishOpen.completeExceptionally(error)
         }
 
         override suspend fun advertise() {

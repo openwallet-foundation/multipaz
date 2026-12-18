@@ -21,6 +21,7 @@ import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCallback
 import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.content.Context
 import android.os.Build
@@ -28,6 +29,7 @@ import com.android.identity.android.legacy.Hkdf
 import kotlinx.coroutines.CancellationException
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.crypto.Algorithm
+import org.multipaz.mdoc.transport.BluetoothPermissionException
 import org.multipaz.util.Logger
 import org.multipaz.util.toHex
 import java.io.ByteArrayOutputStream
@@ -78,10 +80,20 @@ internal class GattClient(
             val salt = null
             identValue = Hkdf.deriveKey(Algorithm.HMAC_SHA256, ikm, salt, info, 16)
         }
+        val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
         try {
             gatt = device.connectGatt(context, false, this, BluetoothDevice.TRANSPORT_LE)
         } catch (e: SecurityException) {
-            reportError(e)
+            reportError(BluetoothPermissionException("Missing Bluetooth permission to connect GATT", e))
+            return
+        } catch (e: IllegalStateException) {
+            reportError(DataTransportBle.mapBluetoothNullOrError(adapter, "Failed to connect GATT", e))
+            return
+        }
+        if (gatt == null) {
+            reportError(
+                DataTransportBle.mapBluetoothNullOrError(adapter, "BluetoothDevice.connectGatt() returned null")
+            )
         }
     }
 
@@ -656,11 +668,16 @@ internal class GattClient(
     }
 
     private fun reportError(error: Throwable) {
+        val mappedError = if (error is SecurityException) {
+            BluetoothPermissionException("Missing Bluetooth permission", error)
+        } else {
+            error
+        }
         val l = listener
         if (l != null && !inhibitCallbacks) {
             inhibitCallbacks = true
             incomingMessage.reset()
-            l.onError(error)
+            l.onError(mappedError)
         }
     }
 

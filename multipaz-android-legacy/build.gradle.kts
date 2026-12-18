@@ -53,7 +53,7 @@ android {
 }
 
 dependencies {
-    implementation(project(":multipaz"))
+    api(project(":multipaz"))
     implementation(libs.androidx.biometrics)
     implementation(libs.bouncy.castle.bcpkix)
     implementation(libs.volley)
