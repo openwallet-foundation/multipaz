@@ -1,22 +1,23 @@
-// ByteReadChannel.readAvailable lives in io.ktor.utils.io; needed for bounded streaming reads.
-@file:Suppress("ForbiddenImport")
-
 package org.multipaz.revocation
 
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpRequestTimeoutException
+import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.timeout
 import io.ktor.client.request.prepareGet
-import io.ktor.client.statement.HttpResponse
-import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.http.etag
-import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.io.bytestring.ByteString
-import kotlinx.io.bytestring.ByteStringBuilder
 import kotlinx.io.bytestring.decodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -41,11 +42,13 @@ import org.multipaz.storage.StorageTable
 import org.multipaz.storage.StorageTableSpec
 import org.multipaz.util.Logger
 import org.multipaz.util.parseToJsonElementBounded
+import org.multipaz.util.readBodyBounded
 import org.multipaz.util.toBase64Url
 import org.multipaz.webtoken.WebTokenCheck
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -65,19 +68,43 @@ import kotlin.time.Instant
  *
  * @param storage Storage instance used to persist revocation list caches.
  * @param httpClient Ktor [HttpClient] used to fetch revocation status and identifier lists over HTTP/HTTPS.
- * @param httpTimeout Timeout duration for network requests fetching revocation lists.
+ * @param httpTimeout Timeout duration for network requests fetching revocation lists. Must be finite and at least 1 ms.
  * @param cachingDuration how long to keep revocation data in cache
  * @param useETag allow `ETag` header use, mostly exposed for testing only
  * @param useLastModified allow `Last-Modified` header use, mostly exposed for testing only
+ * @throws IllegalArgumentException if [httpTimeout] is not finite or is less than 1 ms.
  */
 class CachingRevocationChecker(
     private val storage: Storage,
-    private val httpClient: HttpClient = HttpClient(),
-    private val httpTimeout: Duration = 10.seconds,
+    private val httpClient: HttpClient = HttpClient {
+        install(HttpTimeout) {
+            requestTimeoutMillis = DEFAULT_HTTP_TIMEOUT.inWholeMilliseconds
+        }
+    },
+    private val httpTimeout: Duration = DEFAULT_HTTP_TIMEOUT,
     private val cachingDuration: Duration = 60.days,
     private val useETag: Boolean = true,
     private val useLastModified: Boolean = true
 ) : RevocationChecker {
+    init {
+        require(httpTimeout.isFinite() && httpTimeout >= 1.milliseconds) {
+            "httpTimeout must be finite and at least 1ms, got $httpTimeout"
+        }
+    }
+
+    private suspend fun <T> withRevocationTimeout(block: suspend () -> T): T =
+        try {
+            withContext(Dispatchers.Default) {
+                withTimeout(httpTimeout) {
+                    block()
+                }
+            }
+        } catch (err: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            throw IllegalStateException("Revocation HTTP request timed out after $httpTimeout", err)
+        } catch (err: HttpRequestTimeoutException) {
+            throw IllegalStateException("Revocation HTTP request timed out after $httpTimeout", err)
+        }
 
     private suspend fun getCacheTable(): StorageTable {
         return storage.getTable(cacheTableSpec)
@@ -163,27 +190,28 @@ class CachingRevocationChecker(
         }
 
         val listUris = try {
-            httpClient.prepareGet(aggregationUri) {
-                timeout {
-                    requestTimeoutMillis = httpTimeout.inWholeMilliseconds
-                }
-                headers.append(HttpHeaders.Accept, ContentType.Application.Json.toString())
-            }.execute { response ->
-                if (response.status != HttpStatusCode.OK) {
-                    throw IllegalStateException("HTTP Status ${response.status} fetching aggregation manifest")
-                }
+            withRevocationTimeout {
+                httpClient.prepareGet(aggregationUri) {
+                    timeout {
+                        requestTimeoutMillis = httpTimeout.inWholeMilliseconds
+                    }
+                    headers.append(HttpHeaders.Accept, ContentType.Application.Json.toString())
+                }.execute { response ->
+                    if (response.status != HttpStatusCode.OK) {
+                        throw IllegalStateException("HTTP Status ${response.status} fetching aggregation manifest")
+                    }
 
-                val contentType = response.contentType()?.withoutParameters()
-                if (contentType != null && contentType != ContentType.Application.Json) {
-                    throw IllegalArgumentException("Unexpected aggregation Content-Type '$contentType'")
-                }
+                    val contentType = response.contentType()?.withoutParameters()
+                    if (contentType != null && contentType != ContentType.Application.Json) {
+                        throw IllegalArgumentException("Unexpected aggregation Content-Type '$contentType'")
+                    }
 
-                val rawBytes = readResponseBodyBounded(
-                    response = response,
-                    maxBytes = MAX_AGGREGATION_DOCUMENT_BYTES,
-                    label = "Aggregation",
-                )
-                parseAggregationManifest(rawBytes.decodeToString())
+                    val rawBytes = response.readBodyBounded(
+                        maxBytes = MAX_AGGREGATION_DOCUMENT_BYTES,
+                        label = "Aggregation",
+                    )
+                    parseAggregationManifest(rawBytes.decodeToString())
+                }
             }
         } catch (err: CancellationException) {
             throw err
@@ -377,94 +405,61 @@ class CachingRevocationChecker(
         }
 
         return try {
-            httpClient.prepareGet(uri) {
-                timeout {
-                    requestTimeoutMillis = httpTimeout.inWholeMilliseconds
-                }
-                if (cachedData != null) {
-                    if (useETag && cachedData.etag != null) {
-                        headers.append(HttpHeaders.IfNoneMatch, cachedData.etag)
-                    } else if (useLastModified && cachedData.lastModified != null) {
-                        headers.append(HttpHeaders.IfModifiedSince, cachedData.lastModified)
+            withRevocationTimeout {
+                httpClient.prepareGet(uri) {
+                    timeout {
+                        requestTimeoutMillis = httpTimeout.inWholeMilliseconds
                     }
-                }
-                if (acceptHeader != null) {
-                    headers.append(HttpHeaders.Accept, acceptHeader)
-                }
-            }.execute { response ->
-                if (response.status == HttpStatusCode.NotModified) {
-                    return@execute if (freshCachedData != null) {
-                        Pair(freshCachedData, null)
-                    } else if (cachedData != null) {
-                        Pair(null, IllegalStateException("Cached revocation data is expired at $atTime"))
-                    } else {
-                        Pair(null, IllegalStateException("Unexpected HTTP Status ${response.status}"))
+                    if (cachedData != null) {
+                        if (useETag && cachedData.etag != null) {
+                            headers.append(HttpHeaders.IfNoneMatch, cachedData.etag)
+                        } else if (useLastModified && cachedData.lastModified != null) {
+                            headers.append(HttpHeaders.IfModifiedSince, cachedData.lastModified)
+                        }
                     }
-                }
+                    if (acceptHeader != null) {
+                        headers.append(HttpHeaders.Accept, acceptHeader)
+                    }
+                }.execute { response ->
+                    if (response.status == HttpStatusCode.NotModified) {
+                        return@execute if (freshCachedData != null) {
+                            Pair(freshCachedData, null)
+                        } else if (cachedData != null) {
+                            Pair(null, IllegalStateException("Cached revocation data is expired at $atTime"))
+                        } else {
+                            Pair(null, IllegalStateException("Unexpected HTTP Status ${response.status}"))
+                        }
+                    }
 
-                if (response.status != HttpStatusCode.OK) {
-                    return@execute Pair(freshCachedData, IllegalStateException("HTTP Status ${response.status}"))
-                }
+                    if (response.status != HttpStatusCode.OK) {
+                        return@execute Pair(freshCachedData, IllegalStateException("HTTP Status ${response.status}"))
+                    }
 
-                val rawBytes = readResponseBodyBounded(
-                    response = response,
-                    maxBytes = MAX_REVOCATION_RESPONSE_BYTES,
-                    label = "Revocation",
-                )
-                val (data, isTrusted) = parser.invoke(rawBytes, response.contentType())
-                val updatedCacheEntry = StoredRevocationData(
-                    lastModified = response.headers[HttpHeaders.LastModified],
-                    etag = response.etag(),
-                    isTrusted = isTrusted,
-                    data = data
-                )
-                saveCacheEntry(
-                    table = table,
-                    cacheKey = cacheKey,
-                    entry = updatedCacheEntry,
-                    entryExists = rawCachedData != null,
-                )
-                Pair(updatedCacheEntry, null)
+                    val rawBytes = response.readBodyBounded(
+                        maxBytes = MAX_REVOCATION_RESPONSE_BYTES,
+                        label = "Revocation",
+                    )
+                    val (data, isTrusted) = parser.invoke(rawBytes, response.contentType())
+                    val updatedCacheEntry = StoredRevocationData(
+                        lastModified = response.headers[HttpHeaders.LastModified],
+                        etag = response.etag(),
+                        isTrusted = isTrusted,
+                        data = data
+                    )
+                    saveCacheEntry(
+                        table = table,
+                        cacheKey = cacheKey,
+                        entry = updatedCacheEntry,
+                        entryExists = rawCachedData != null,
+                    )
+                    Pair(updatedCacheEntry, null)
+                }
             }
         } catch (err: CancellationException) {
             throw err
         } catch (err: Exception) {
             Pair(freshCachedData, err)
         }
-    }
-
-    private suspend fun readResponseBodyBounded(
-        response: HttpResponse,
-        maxBytes: Int,
-        label: String,
-    ): ByteString {
-        val channel = response.bodyAsChannel()
-        val contentLength = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
-        if (contentLength != null && contentLength > maxBytes) {
-            val err = IllegalStateException("$label response exceeds maximum size ($contentLength bytes)")
-            channel.cancel(err)
-            throw err
-        }
-        val out = ByteStringBuilder()
-        val buf = ByteArray(8192)
-        var total = 0
-        while (true) {
-            val read = channel.readAvailable(buf, 0, buf.size)
-            if (read < 0) {
-                break
-            }
-            if (read == 0) {
-                continue
-            }
-            total += read
-            if (total > maxBytes) {
-                val err = IllegalStateException("$label response exceeds maximum size ($total bytes)")
-                channel.cancel(err)
-                throw err
-            }
-            out.append(buf, 0, read)
-        }
-        return out.toByteString()
     }
 
     private suspend fun saveCacheEntry(
@@ -899,6 +894,7 @@ class CachingRevocationChecker(
         private const val DEFAULT_MAX_AGGREGATED_LISTS = 64
         private const val MAX_REVOCATION_RESPONSE_BYTES = 16 * 1024 * 1024
         private const val MAX_AGGREGATION_DOCUMENT_BYTES = 2 * 1024 * 1024
+        private val DEFAULT_HTTP_TIMEOUT: Duration = 10.seconds
         private val STATUSLIST_JWT = ContentType("application", "statuslist+jwt")
         private val STATUSLIST_CWT = ContentType("application", "statuslist+cwt")
         private val IDENTIFIERLIST_CWT = ContentType("application", "identifierlist+cwt")

@@ -256,6 +256,19 @@ Multipaz uses three distinct types for binary data depending on sensitivity and 
   across collections of compressed items (e.g. `otherDocuments`); and validate compression headers (such as JWE
   `zip`) before expensive cryptography.
 
+* **Bound all HTTP response reads and configure explicit request timeouts:** Never call eager Ktor client
+  methods (`httpClient.get()`, `post()`, `submitForm()`) or unbounded body readers (`.body<ByteArray>()`,
+  `.bodyAsText()`, `.readRawBytes()`) on remote HTTP responses—Ktor buffers the entire response body in memory
+  before returning `HttpResponse`, so post-hoc size checks cannot prevent `OutOfMemoryError`. Always use
+  streaming requests (`prepareGet`, `preparePost`, `prepareForm` + `.execute { ... }`), validate the HTTP status
+  (and `Content-Type` where applicable) before reading body bytes, and read response bodies through the bounded
+  streaming helpers in `org.multipaz.util` (`HttpResponseUtil.kt`): `HttpResponse.readBodyBounded(maxBytes, label)`
+  for protocol payloads and `HttpResponse.readBodyPrefixBounded(maxBytes)` for bounded non-2xx diagnostic
+  snippets. Always configure explicit `requestTimeoutMillis` when installing `HttpTimeout` on an `HttpClient`
+  (never `install(HttpTimeout)` with default infinite timeouts); when accepting a caller-provided `HttpClient`
+  that may not have `HttpTimeout` installed, wrap HTTP calls with a coroutine `withTimeout` (checking
+  `currentCoroutineContext().ensureActive()` before converting `TimeoutCancellationException`).
+
 * **Cap recursion depth in decoders and debug printers:** Enforce an explicit `MAX_DECODE_DEPTH` in every
   recursive decoder (`ASN1`, `Cbor`, nested containers) as well as recursive formatters (`ASN1.print`, diagnostic
   printers).

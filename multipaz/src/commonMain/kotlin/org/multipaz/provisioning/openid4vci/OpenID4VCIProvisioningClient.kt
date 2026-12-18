@@ -2,12 +2,10 @@ package org.multipaz.provisioning.openid4vci
 
 import kotlinx.coroutines.CancellationException
 import io.ktor.client.HttpClient
-import io.ktor.client.request.forms.submitForm
+import io.ktor.client.request.forms.prepareForm
 import io.ktor.client.request.headers
-import io.ktor.client.request.post
+import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
-import io.ktor.client.statement.HttpResponse
-import io.ktor.client.statement.readRawBytes
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.URLProtocol
@@ -60,10 +58,14 @@ import org.multipaz.util.Logger
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.isAndroidAttestation
 import org.multipaz.util.parseToJsonElementBounded
+import org.multipaz.util.readBodyBounded
+import org.multipaz.util.readBodyPrefixBounded
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toBase64UrlBytes
 import kotlin.random.Random
 import kotlin.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
@@ -74,8 +76,14 @@ internal class OpenID4VCIProvisioningClient(
     val authorizationConfiguration: AuthorizationConfiguration,
     val secureArea: SecureArea,
     val authorizationData: OpenID4VCIAuthorizationData,
-    val random: Random = Crypto.secureRandom
+    val random: Random = Crypto.secureRandom,
+    val httpTimeout: Duration = OPENID4VCI_REQUEST_TIMEOUT,
 ): ProvisioningClient {
+    init {
+        require(httpTimeout.isFinite() && httpTimeout >= 1.milliseconds) {
+            "httpTimeout must be finite and at least 1ms, got $httpTimeout"
+        }
+    }
     var configurationId: String = credentialOffer.configurationId
     var credentialIdentifier: String? = null
     var pkceCodeVerifier: String? = null
@@ -160,14 +168,23 @@ internal class OpenID4VCIProvisioningClient(
         // obtain c_nonce (serves as challenge for the device-bound key)
         val httpClient = BackendEnvironment.getInterface(HttpClient::class)!!
         Logger.d(TAG, "Requesting nonce from ${issuerConfiguration.nonceEndpoint}")
-        val nonceResponse = httpClient.post(issuerConfiguration.nonceEndpoint!!) {}
-        if (nonceResponse.status != HttpStatusCode.OK) {
-            throw IllegalStateException("Error getting a nonce")
+        val responseText = withOpenId4VciTimeout(
+            timeout = httpTimeout,
+            label = "Nonce",
+        ) {
+            httpClient.preparePost(issuerConfiguration.nonceEndpoint!!).execute { nonceResponse ->
+                if (nonceResponse.status != HttpStatusCode.OK) {
+                    throw IllegalStateException("Error getting a nonce")
+                }
+                Logger.i(TAG, "Got successful response for nonce request")
+                // A fresh DPoP nonce might or might not be given
+                nonceResponse.headers["DPoP-Nonce"]?.let { issuerDPoPNonce = it }
+                nonceResponse.readBodyBounded(
+                    maxBytes = MAX_OPENID4VCI_RESPONSE_BYTES,
+                    label = "Nonce",
+                ).decodeToString()
+            }
         }
-        Logger.i(TAG, "Got successful response for nonce request")
-        // A fresh DPoP nonce might or might not be given
-        nonceResponse.headers["DPoP-Nonce"]?.let { issuerDPoPNonce = it }
-        val responseText = nonceResponse.readRawBytes().decodeToString()
         val json = Json.parseToJsonElementBounded(responseText).jsonObject
         Logger.dJson(TAG, "Received nonce response", json)
         val cNonce = json.string("c_nonce")
@@ -182,7 +199,6 @@ internal class OpenID4VCIProvisioningClient(
 
         // without a nonce we may need to retry
         var retry = true
-        var credentialResponse: HttpResponse
         val credentialMetadata =
             issuerConfiguration.provisioningMetadata.credentials[configurationId]!!
         val credentialConfiguration =
@@ -201,6 +217,7 @@ internal class OpenID4VCIProvisioningClient(
             }
         }
         Logger.dJson(TAG, "Sending credential request to ${issuerConfiguration.credentialEndpoint}", requestBody)
+        var responseText: String
         while (true) {
             val dpop = OpenID4VCIUtil.generateDPoP(
                 dpopKey = dpopKey,
@@ -210,32 +227,46 @@ internal class OpenID4VCIProvisioningClient(
                 accessToken = token
             )
             Logger.dJwt(TAG, "Credential DPoP JWT", dpop)
-            credentialResponse = httpClient.post(issuerConfiguration.credentialEndpoint) {
-                headers {
-                    append("Authorization", "DPoP $token")
-                    append("DPoP", dpop)
-                    contentType(ContentType.Application.Json)
-                }
-                setBody(requestBody.toString())
-            }
-            if (credentialResponse.headers.contains("DPoP-Nonce")) {
-                issuerDPoPNonce = credentialResponse.headers["DPoP-Nonce"]!!
-                if (retry) {
-                    retry = false // don't retry more than once
-                    if (credentialResponse.status != HttpStatusCode.OK) {
-                        Logger.e(TAG, "Retry with a fresh DPoP nonce")
-                        continue  // retry with the nonce
+            val attemptResult = withOpenId4VciTimeout(
+                timeout = httpTimeout,
+                label = "Credential",
+            ) {
+                httpClient.preparePost(issuerConfiguration.credentialEndpoint) {
+                    headers {
+                        append("Authorization", "DPoP $token")
+                        append("DPoP", dpop)
+                        contentType(ContentType.Application.Json)
                     }
+                    setBody(requestBody.toString())
+                }.execute { credentialResponse ->
+                    if (credentialResponse.headers.contains("DPoP-Nonce")) {
+                        issuerDPoPNonce = credentialResponse.headers["DPoP-Nonce"]!!
+                        if (retry && credentialResponse.status != HttpStatusCode.OK) {
+                            return@execute null
+                        }
+                    }
+                    if (credentialResponse.status != HttpStatusCode.OK) {
+                        val errText = credentialResponse
+                            .readBodyPrefixBounded(MAX_OPENID4VCI_ERROR_SNIPPET_BYTES)
+                            .decodeToString()
+                        Logger.e(TAG, "Credential request error: ${credentialResponse.status} $errText")
+                        throw IllegalStateException(
+                            "Error getting a credential issued: ${credentialResponse.status} $errText"
+                        )
+                    }
+                    credentialResponse.readBodyBounded(
+                        maxBytes = MAX_OPENID4VCI_CREDENTIAL_RESPONSE_BYTES,
+                        label = "Credential",
+                    ).decodeToString()
                 }
             }
+            if (attemptResult == null) {
+                retry = false // don't retry more than once
+                Logger.e(TAG, "Retry with a fresh DPoP nonce")
+                continue  // retry with the nonce
+            }
+            responseText = attemptResult
             break
-        }
-
-        val responseText = credentialResponse.readRawBytes().decodeToString()
-        if (credentialResponse.status != HttpStatusCode.OK) {
-            Logger.e(TAG,"Credential request error: ${credentialResponse.status} $responseText")
-            throw IllegalStateException(
-                "Error getting a credential issued: ${credentialResponse.status} $responseText")
         }
         Logger.i(TAG, "Got successful response for credential request")
 
@@ -321,29 +352,39 @@ internal class OpenID4VCIProvisioningClient(
                 dpopNonce = issuerDPoPNonce,
                 accessToken = token
             )
-            val response = httpClient.post(endpoint) {
-                headers {
-                    append("Authorization", "DPoP $token")
-                    append("DPoP", dpop)
-                    contentType(ContentType.Application.Json)
-                }
-                setBody(requestBody.toString())
-            }
-            if (response.headers.contains("DPoP-Nonce")) {
-                issuerDPoPNonce = response.headers["DPoP-Nonce"]!!
-                if (retry) {
-                    retry = false
-                    if (response.status.value !in 200..299) {
-                        Logger.d(TAG, "Retry notification with a fresh DPoP nonce")
-                        continue
+            val shouldRetry = withOpenId4VciTimeout(
+                timeout = minOf(httpTimeout, OPENID4VCI_FETCH_TIMEOUT),
+                label = "Notification",
+            ) {
+                httpClient.preparePost(endpoint) {
+                    headers {
+                        append("Authorization", "DPoP $token")
+                        append("DPoP", dpop)
+                        contentType(ContentType.Application.Json)
                     }
+                    setBody(requestBody.toString())
+                }.execute { response ->
+                    if (response.headers.contains("DPoP-Nonce")) {
+                        issuerDPoPNonce = response.headers["DPoP-Nonce"]!!
+                        if (retry && response.status.value !in 200..299) {
+                            return@execute true
+                        }
+                    }
+                    if (response.status.value !in 200..299) {
+                        val responseText = response
+                            .readBodyPrefixBounded(MAX_OPENID4VCI_ERROR_SNIPPET_BYTES)
+                            .decodeToString()
+                        Logger.e(TAG, "Notification request error: ${response.status} $responseText")
+                    } else {
+                        Logger.i(TAG, "Got successful response for notification request")
+                    }
+                    false
                 }
             }
-            if (response.status.value !in 200..299) {
-                val responseText = response.readRawBytes().decodeToString()
-                Logger.e(TAG, "Notification request error: ${response.status} $responseText")
-            } else {
-                Logger.i(TAG, "Got successful response for notification request")
+            if (shouldRetry) {
+                retry = false
+                Logger.d(TAG, "Retry notification with a fresh DPoP nonce")
+                continue
             }
             break
         }
@@ -439,9 +480,9 @@ internal class OpenID4VCIProvisioningClient(
             }
 
         val httpClient = BackendEnvironment.getInterface(HttpClient::class)!!
-        var response: HttpResponse
         var retryCount = 0
         val dpopKey = getDPopKey()
+        var responseText: String
 
         while (true) {
             // retry loop for DPoP nonce
@@ -517,59 +558,76 @@ internal class OpenID4VCIProvisioningClient(
             authorizationData.walletAttestation?.let { Logger.dJwt(TAG, "PAR OAuth-Client-Attestation JWT", it) }
             walletAttestationPoP?.let { Logger.dJwt(TAG, "PAR OAuth-Client-Attestation-PoP JWT", it) }
 
-            response = httpClient.submitForm(
-                url = parEndpoint,
-                formParameters = parameters {
-                    if (scope != null) {
-                        append("scope", scope)
-                    } else {
-                        append("authorization_details", buildJsonArray {
-                            addJsonObject {
-                                put("type", "openid_credential")
-                                put("credential_configuration_id", configurationId)
-                                putJsonArray("locations") {
-                                    add(issuerConfiguration.url)
+            val parResponseText = withOpenId4VciTimeout(
+                timeout = httpTimeout,
+                label = "PAR",
+            ) {
+                httpClient.prepareForm(
+                    url = parEndpoint,
+                    formParameters = parameters {
+                        if (scope != null) {
+                            append("scope", scope)
+                        } else {
+                            append("authorization_details", buildJsonArray {
+                                addJsonObject {
+                                    put("type", "openid_credential")
+                                    put("credential_configuration_id", configurationId)
+                                    putJsonArray("locations") {
+                                        add(issuerConfiguration.url)
+                                    }
                                 }
+                            }.toString())
+                        }
+                        append("resource", issuerConfiguration.url)
+                        if (credentialOffer is CredentialOffer.AuthorizationCode) {
+                            val issuerState = credentialOffer.issuerState
+                            if (issuerState != null) {
+                                append("issuer_state", issuerState)
                             }
-                        }.toString())
+                        }
+                        if (clientAssertion != null) {
+                            append("client_assertion", clientAssertion)
+                            append(
+                                "client_assertion_type",
+                                "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+                            )
+                        }
+                        append("response_type", "code")
+                        append("code_challenge_method", "S256")
+                        append("redirect_uri", clientPreferences.redirectUrl)
+                        append("code_challenge", codeChallenge)
+                        append("client_id", clientPreferences.clientId)
+                        append("state", redirectState)
                     }
-                    append("resource", issuerConfiguration.url)
-                    if (credentialOffer is CredentialOffer.AuthorizationCode) {
-                        val issuerState = credentialOffer.issuerState
-                        if (issuerState != null) {
-                            append("issuer_state", issuerState)
+                ) {
+                    headers {
+                        append("DPoP", dpop)
+                        if (authorizationData.walletAttestation != null) {
+                            append("OAuth-Client-Attestation", authorizationData.walletAttestation!!)
+                            append("OAuth-Client-Attestation-PoP", walletAttestationPoP!!)
                         }
                     }
-                    if (clientAssertion != null) {
-                        append("client_assertion", clientAssertion)
-                        append(
-                            "client_assertion_type",
-                            "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
-                        )
-                    }
-                    append("response_type", "code")
-                    append("code_challenge_method", "S256")
-                    append("redirect_uri", clientPreferences.redirectUrl)
-                    append("code_challenge", codeChallenge)
-                    append("client_id", clientPreferences.clientId)
-                    append("state", redirectState)
-                }
-            ) {
-                headers {
-                    append("DPoP", dpop)
-                    if (authorizationData.walletAttestation != null) {
-                        append("OAuth-Client-Attestation", authorizationData.walletAttestation!!)
-                        append("OAuth-Client-Attestation-PoP", walletAttestationPoP!!)
+                }.execute { response ->
+                    response.headers["DPoP-Nonce"]?.let { authorizationDPoPNonce = it }
+                    response.headers["OAuth-Client-Attestation-Challenge"]?.let { clientAttestationChallenge = it }
+                    if (response.status == HttpStatusCode.Created) {
+                        response.readBodyBounded(
+                            maxBytes = MAX_OPENID4VCI_RESPONSE_BYTES,
+                            label = "PAR",
+                        ).decodeToString()
+                    } else {
+                        val errorText = response
+                            .readBodyPrefixBounded(MAX_OPENID4VCI_ERROR_SNIPPET_BYTES)
+                            .decodeToString()
+                        Logger.e(TAG, "PAR request error: ${response.status}: $errorText")
+                        null
                     }
                 }
             }
-            response.headers["DPoP-Nonce"]?.let { authorizationDPoPNonce = it }
-            response.headers["OAuth-Client-Attestation-Challenge"]?.let { clientAttestationChallenge = it }
-            if (response.status == HttpStatusCode.Created) {
+            if (parResponseText != null) {
+                responseText = parResponseText
                 break
             }
-            val responseText = response.readRawBytes().decodeToString()
-            Logger.e(TAG, "PAR request error: ${response.status}: $responseText")
             if (retryCount == 0) {
                 retryCount++
                 if (authorizationDPoPNonce != null) {
@@ -578,7 +636,6 @@ internal class OpenID4VCIProvisioningClient(
             }
             throw IllegalStateException("Error establishing authenticated channel with issuer")
         }
-        val responseText = response.readRawBytes().decodeToString()
         val parsedResponse = Json.parseToJsonElementBounded(responseText).jsonObject
         Logger.dJson(TAG, "Received PAR response", parsedResponse)
         return parsedResponse.string("request_uri")
@@ -748,86 +805,116 @@ internal class OpenID4VCIProvisioningClient(
             authorizationData.walletAttestation?.let { Logger.dJwt(TAG, "Token OAuth-Client-Attestation JWT", it) }
             walletAttestationPoP?.let { Logger.dJwt(TAG, "Token OAuth-Client-Attestation-PoP JWT", it) }
 
-            val response = httpClient.submitForm(
-                url = authorizationConfiguration.tokenEndpoint,
-                formParameters = parameters {
-                    if (refreshToken != null) {
-                        append("grant_type", "refresh_token")
-                        append("refresh_token", refreshToken)
-                    } else if (authorizationCode != null) {
-                        append("grant_type", "authorization_code")
-                        append("code", authorizationCode)
-                    } else if (preauthorizedCode != null) {
-                        append("grant_type", "urn:ietf:params:oauth:grant-type:pre-authorized_code")
-                        append("pre-authorized_code", preauthorizedCode)
-                        if (txCode != null) {
-                            append("tx_code", txCode)
-                        }
-                        append("authorization_details", buildJsonArray {
-                            addJsonObject {
-                                put("type", "openid_credential")
-                                put("credential_configuration_id", configurationId)
-                                putJsonArray("locations") {
-                                    add(issuerConfiguration.url)
-                                }
+            var retryForTxCode = false
+            val tokenResponseString = withOpenId4VciTimeout(
+                timeout = httpTimeout,
+                label = "Token",
+            ) {
+                httpClient.prepareForm(
+                    url = authorizationConfiguration.tokenEndpoint,
+                    formParameters = parameters {
+                        if (refreshToken != null) {
+                            append("grant_type", "refresh_token")
+                            append("refresh_token", refreshToken)
+                        } else if (authorizationCode != null) {
+                            append("grant_type", "authorization_code")
+                            append("code", authorizationCode)
+                        } else if (preauthorizedCode != null) {
+                            append("grant_type", "urn:ietf:params:oauth:grant-type:pre-authorized_code")
+                            append("pre-authorized_code", preauthorizedCode)
+                            if (txCode != null) {
+                                append("tx_code", txCode)
                             }
-                        }.toString())
+                            append("authorization_details", buildJsonArray {
+                                addJsonObject {
+                                    put("type", "openid_credential")
+                                    put("credential_configuration_id", configurationId)
+                                    putJsonArray("locations") {
+                                        add(issuerConfiguration.url)
+                                    }
+                                }
+                            }.toString())
+                        }
+                        append("resource", issuerConfiguration.url)
+                        if (codeVerifier != null) {
+                            append("code_verifier", codeVerifier)
+                        }
+                        if (clientAssertion != null) {
+                            append("client_assertion", clientAssertion)
+                            append(
+                                "client_assertion_type",
+                                "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+                            )
+                        }
+                        append("client_id", clientPreferences.clientId)
+                        append("redirect_uri", clientPreferences.redirectUrl)
                     }
-                    append("resource", issuerConfiguration.url)
-                    if (codeVerifier != null) {
-                        append("code_verifier", codeVerifier)
+                ) {
+                    headers {
+                        append("DPoP", dpop)
+                        append("Content-Type", "application/x-www-form-urlencoded")
+                        if (authorizationData.walletAttestation != null) {
+                            append("OAuth-Client-Attestation", authorizationData.walletAttestation!!)
+                            append("OAuth-Client-Attestation-PoP", walletAttestationPoP!!)
+                        }
                     }
-                    if (clientAssertion != null) {
-                        append("client_assertion", clientAssertion)
-                        append(
-                            "client_assertion_type",
-                            "urn:ietf:params:oauth:client-assertion-type:jwt-bearer"
+                }.execute { response ->
+                    response.headers["DPoP-Nonce"]?.let { authorizationDPoPNonce = it }
+                    response.headers["OAuth-Client-Attestation-Challenge"]?.let { clientAttestationChallenge = it }
+                    if (response.status != HttpStatusCode.OK) {
+                        if (preauthorizedCode != null && txCode != null) {
+                            // Transaction Code may be wrong
+                            val errResponseText = response.readBodyBounded(
+                                maxBytes = MAX_OPENID4VCI_ERROR_RESPONSE_BYTES,
+                                label = "Token error",
+                            ).decodeToString()
+                            val errResponse = Json.parseToJsonElementBounded(errResponseText) as JsonObject
+                            if (errResponse.string("error") == "invalid_grant") {
+                                // NB: we do not know if the pre-authorized code is wrong (or expired)
+                                // or tx_code was mis-entered. Assume it is the latter
+                                txRetry = true
+                                retryForTxCode = true
+                                return@execute null
+                            }
+                            val errSnippet = errResponseText.take(MAX_OPENID4VCI_ERROR_SNIPPET_BYTES)
+                            if (!retried && authorizationDPoPNonce != null) {
+                                Logger.e(TAG, "DPoP nonce refreshed: $errSnippet")
+                                return@execute null
+                            }
+                            Logger.e(TAG, "Token request error: ${response.status} $errSnippet")
+                        } else {
+                            val errSnippet = response
+                                .readBodyPrefixBounded(MAX_OPENID4VCI_ERROR_SNIPPET_BYTES)
+                                .decodeToString()
+                            if (!retried && authorizationDPoPNonce != null) {
+                                Logger.e(TAG, "DPoP nonce refreshed: $errSnippet")
+                                return@execute null
+                            }
+                            Logger.e(TAG, "Token request error: ${response.status} $errSnippet")
+                        }
+                        throw IllegalStateException(
+                            if (authorizationCode != null) {
+                                "Authorization code rejected by the issuer"
+                            } else if (preauthorizedCode != null) {
+                                "Pre-authorized code rejected by the issuer"
+                            } else {
+                                "Refresh token (seed credential) rejected by the issuer"
+                            }
                         )
                     }
-                    append("client_id", clientPreferences.clientId)
-                    append("redirect_uri", clientPreferences.redirectUrl)
-                }
-            ) {
-                headers {
-                    append("DPoP", dpop)
-                    append("Content-Type", "application/x-www-form-urlencoded")
-                    if (authorizationData.walletAttestation != null) {
-                        append("OAuth-Client-Attestation", authorizationData.walletAttestation!!)
-                        append("OAuth-Client-Attestation-PoP", walletAttestationPoP!!)
-                    }
+                    response.readBodyBounded(
+                        maxBytes = MAX_OPENID4VCI_TOKEN_RESPONSE_BYTES,
+                        label = "Token",
+                    ).decodeToString()
                 }
             }
-            response.headers["DPoP-Nonce"]?.let { authorizationDPoPNonce = it }
-            response.headers["OAuth-Client-Attestation-Challenge"]?.let { clientAttestationChallenge = it }
-            if (response.status != HttpStatusCode.OK) {
-                val errResponseText = response.readRawBytes().decodeToString()
-                if (preauthorizedCode != null && txCode != null) {
-                    // Transaction Code may be wrong
-                    val errResponse = Json.parseToJsonElementBounded(errResponseText) as JsonObject
-                    if (errResponse.string("error") == "invalid_grant") {
-                        // NB: we do not know if the pre-authorized code is wrong (or expired)
-                        // or tx_code was mis-entered. Assume it is the latter
-                        txRetry = true
-                        return
-                    }
-                }
-                if (!retried && authorizationDPoPNonce != null) {
-                    retried = true
-                    Logger.e(TAG, "DPoP nonce refreshed: $errResponseText")
-                    continue
-                }
-                Logger.e(TAG, "Token request error: ${response.status} $errResponseText")
-                throw IllegalStateException(
-                    if (authorizationCode != null) {
-                        "Authorization code rejected by the issuer"
-                    } else if (preauthorizedCode != null) {
-                        "Pre-authorized code rejected by the issuer"
-                    } else {
-                        "Refresh token (seed credential) rejected by the issuer"
-                    }
-                )
+            if (retryForTxCode) {
+                return
             }
-            val tokenResponseString = response.readRawBytes().decodeToString()
+            if (tokenResponseString == null) {
+                retried = true
+                continue
+            }
             val tokenResponse = Json.parseToJsonElementBounded(tokenResponseString) as JsonObject
             Logger.dJson(TAG, "Received token response", tokenResponse)
             val newAccessToken = tokenResponse.string("access_token")
@@ -916,14 +1003,23 @@ internal class OpenID4VCIProvisioningClient(
             if (authorizationConfiguration.challengeEndpoint != null) {
                 Logger.d(TAG, "Requesting client attestation challenge from ${authorizationConfiguration.challengeEndpoint}")
                 val httpClient = BackendEnvironment.getInterface(HttpClient::class)!!
-                val response = httpClient.post(authorizationConfiguration.challengeEndpoint) {}
-                if (response.status != HttpStatusCode.OK) {
-                    throw IllegalStateException("Error getting a challenge")
+                val responseText = withOpenId4VciTimeout(
+                    timeout = httpTimeout,
+                    label = "Client attestation challenge",
+                ) {
+                    httpClient.preparePost(authorizationConfiguration.challengeEndpoint).execute { response ->
+                        if (response.status != HttpStatusCode.OK) {
+                            throw IllegalStateException("Error getting a challenge")
+                        }
+                        Logger.i(TAG, "Got successful response for challenge request")
+                        // DPoP nonce might or might not be given; keep the one we have if not.
+                        response.headers["DPoP-Nonce"]?.let { authorizationDPoPNonce = it }
+                        response.readBodyBounded(
+                            maxBytes = MAX_OPENID4VCI_RESPONSE_BYTES,
+                            label = "Client attestation challenge",
+                        ).decodeToString()
+                    }
                 }
-                Logger.i(TAG, "Got successful response for challenge request")
-                // DPoP nonce might or might not be given; keep the one we have if not.
-                response.headers["DPoP-Nonce"]?.let { authorizationDPoPNonce = it }
-                val responseText = response.readRawBytes().decodeToString()
                 val json = Json.parseToJsonElementBounded(responseText).jsonObject
                 Logger.dJson(TAG, "Received client attestation challenge response", json)
                 clientAttestationChallenge = json.string("attestation_challenge")

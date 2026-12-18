@@ -2,17 +2,29 @@ package org.multipaz.provisioning.openid4vci
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
+import io.ktor.client.request.HttpResponseData
 import io.ktor.http.ContentType
+import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.encodeURLParameter
 import io.ktor.http.headersOf
 import io.ktor.http.parseUrlEncodedParameters
+import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.writeFully
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -26,12 +38,14 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.multipaz.crypto.Algorithm
 import org.multipaz.provisioning.AuthorizationChallenge
+import org.multipaz.provisioning.AuthorizationResponse
 import org.multipaz.provisioning.CredentialFormat
 import org.multipaz.provisioning.CredentialKeyAttestation
 import org.multipaz.provisioning.CredentialNotificationEvent
 import org.multipaz.provisioning.KeyBindingInfo
 import org.multipaz.provisioning.KeyBindingType
 import org.multipaz.provisioning.Provisioning
+import org.multipaz.provisioning.SecretCodeRequest
 import org.multipaz.rpc.backend.BackendEnvironment
 import org.multipaz.securearea.CreateKeySettings
 import org.multipaz.securearea.KeyAttestation
@@ -51,6 +65,8 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -446,6 +462,13 @@ class OpenID4VCIProvisioningClientTest {
                 "mDL": {
                   "format": "mso_mdoc",
                   "doctype": "org.iso.18013.5.1.mDL"
+                },
+                "mDL_bound": {
+                  "format": "mso_mdoc",
+                  "doctype": "org.iso.18013.5.1.mDL",
+                  "proof_types_supported": {
+                    "jwt": { "proof_signing_alg_values_supported": ["ES256"] }
+                  }
                 }
               }
             }
@@ -2244,5 +2267,629 @@ class OpenID4VCIProvisioningClientTest {
         assertFalse(originMatchesUrl("https://issuer.example", "https://user@issuer.example"))
         assertFalse(originMatchesUrl("", "https://issuer.example"))
         assertFalse(originMatchesUrl("not-a-url", "https://issuer.example"))
+    }
+
+    private fun MockRequestHandleScope.respondStreamingBytes(
+        scope: CoroutineScope,
+        totalBytes: Long,
+        chunkSize: Int = 64 * 1024,
+        fillByte: Byte = 0x41,
+        status: HttpStatusCode = HttpStatusCode.OK,
+        headers: Headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+        onServedUpdate: (Long) -> Unit,
+    ): HttpResponseData {
+        val channel = ByteChannel(autoFlush = true)
+        scope.launch {
+            val chunk = ByteArray(chunkSize) { fillByte }
+            var written = 0L
+            try {
+                yield()
+                while (written < totalBytes) {
+                    val n = minOf(chunk.size.toLong(), totalBytes - written).toInt()
+                    channel.writeFully(chunk, 0, n)
+                    written += n
+                    onServedUpdate(written)
+                    yield()
+                }
+                channel.close()
+            } catch (_: Throwable) {
+                // Expected when bounded reader cancels the channel early.
+            }
+        }
+        return respond(
+            content = channel,
+            status = status,
+            headers = headers,
+        )
+    }
+
+    @Test
+    fun oversizedResponsesAreRejectedEarlyAcrossAllOpenId4VciEndpoints() = runTest {
+        val chunkBytes = 64 * 1024
+
+        // 1. IssuerConfiguration & AuthorizationConfiguration well-known metadata (> 2 MiB)
+        var issuerMetaServed = 0L
+        var asMetaServed = 0L
+        val metaClient = HttpClient(MockEngine { request ->
+            when (request.url.toString()) {
+                "https://oversized-issuer.example/.well-known/openid-credential-issuer" -> respondStreamingBytes(
+                    scope = backgroundScope,
+                    totalBytes = 12 * 1024 * 1024L,
+                    chunkSize = chunkBytes,
+                ) { issuerMetaServed = it }
+                "https://oversized-as.example/.well-known/oauth-authorization-server" -> respondStreamingBytes(
+                    scope = backgroundScope,
+                    totalBytes = 12 * 1024 * 1024L,
+                    chunkSize = chunkBytes,
+                ) { asMetaServed = it }
+                else -> error("Unexpected URL: ${request.url}")
+            }
+        })
+        try {
+            val issuerErr = assertFailsWith<IllegalStateException> {
+                IssuerConfiguration.get(
+                    url = "https://oversized-issuer.example",
+                    httpClient = metaClient,
+                    clientPreferences = clientPreferences,
+                )
+            }
+            assertTrue(issuerErr.message.orEmpty().contains("maximum size"))
+            assertTrue(
+                issuerMetaServed <= MAX_OPENID4VCI_METADATA_BYTES + 3 * 1024 * 1024L,
+                "Issuer metadata served $issuerMetaServed bytes",
+            )
+
+            withContext(testEnvironment(metaClient)) {
+                val asErr = assertFailsWith<IllegalStateException> {
+                    AuthorizationConfiguration.get(
+                        url = "https://oversized-as.example",
+                        clientPreferences = clientPreferences,
+                    )
+                }
+                assertTrue(asErr.message.orEmpty().contains("maximum size"))
+                assertTrue(
+                    asMetaServed <= MAX_OPENID4VCI_METADATA_BYTES + 3 * 1024 * 1024L,
+                    "AS metadata served $asMetaServed bytes",
+                )
+            }
+        } finally {
+            metaClient.close()
+        }
+
+        val baseIssuerMetadata = Json.parseToJsonElement(
+            """
+            {
+              "credential_issuer": "https://issuer.example",
+              "nonce_endpoint": "https://issuer.example/nonce",
+              "credential_endpoint": "https://issuer.example/credential",
+              "notification_endpoint": "https://issuer.example/notification",
+              "credential_configurations_supported": {
+                "mDL": {
+                  "format": "mso_mdoc",
+                  "doctype": "org.iso.18013.5.1.mDL",
+                  "proof_types_supported": {
+                    "jwt": { "proof_signing_alg_values_supported": ["ES256"] }
+                  }
+                }
+              }
+            }
+            """.trimIndent()
+        ).jsonObject
+        val baseAuthMetadata = Json.parseToJsonElement(
+            """
+            {
+              "issuer": "https://issuer.example",
+              "challenge_endpoint": "https://issuer.example/challenge",
+              "pushed_authorization_request_endpoint": "https://issuer.example/par",
+              "authorization_endpoint": "https://issuer.example/auth",
+              "token_endpoint": "https://issuer.example/token",
+              "token_endpoint_auth_methods_supported": ["attest_jwt_client_auth"]
+            }
+            """.trimIndent()
+        ).jsonObject
+
+        suspend fun newClient(
+            httpClient: HttpClient,
+            offer: CredentialOffer = CredentialOffer.Grantless("https://issuer.example", "mDL"),
+        ): OpenID4VCIProvisioningClient = OpenID4VCIProvisioningClient(
+            clientPreferences = clientPreferences,
+            credentialOffer = offer,
+            issuerConfiguration = IssuerConfiguration.get(
+                url = "https://issuer.example",
+                httpClient = httpClient,
+                clientPreferences = clientPreferences,
+                credentialIssuerMetadata = baseIssuerMetadata,
+            ),
+            authorizationConfiguration = AuthorizationConfiguration.get(
+                url = "https://issuer.example",
+                clientPreferences = clientPreferences,
+                authorizationServerMetadata = baseAuthMetadata,
+            ),
+            secureArea = secureArea,
+            authorizationData = OpenID4VCIAuthorizationData(
+                issuerUri = "https://issuer.example",
+                configurationId = "mDL",
+                secureAreaId = secureArea.identifier,
+                authorizationServer = null,
+            ),
+        )
+
+        // 2. Nonce endpoint (> 256 KiB)
+        var nonceServed = 0L
+        val nonceClient = HttpClient(MockEngine {
+            respondStreamingBytes(backgroundScope, 8 * 1024 * 1024L, chunkBytes) { nonceServed = it }
+        })
+        withContext(testEnvironment(nonceClient)) {
+            val client = newClient(nonceClient)
+            val err = assertFailsWith<IllegalStateException> { client.getKeyBindingChallenge() }
+            assertTrue(err.message.orEmpty().contains("maximum size"))
+            assertTrue(nonceServed <= MAX_OPENID4VCI_RESPONSE_BYTES + 3 * 1024 * 1024L)
+        }
+        nonceClient.close()
+
+        // 3. Challenge endpoint (> 256 KiB)
+        var challengeServed = 0L
+        val challengeClient = HttpClient(MockEngine {
+            respondStreamingBytes(backgroundScope, 8 * 1024 * 1024L, chunkBytes) { challengeServed = it }
+        })
+        withContext(testEnvironment(challengeClient)) {
+            val client = newClient(
+                challengeClient,
+                CredentialOffer.AuthorizationCode("https://issuer.example", "mDL", null, null),
+            )
+            val err = assertFailsWith<IllegalStateException> { client.getAuthorizationChallenges() }
+            assertTrue(err.message.orEmpty().contains("maximum size"))
+            assertTrue(challengeServed <= MAX_OPENID4VCI_RESPONSE_BYTES + 3 * 1024 * 1024L)
+        }
+        challengeClient.close()
+
+        // 4. PAR endpoint: HTTP 201 > 256 KiB, and HTTP 400 oversized error snippet bounded
+        var par201Served = 0L
+        val par201Client = HttpClient(MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/challenge" -> respond("""{"attestation_challenge":"c"}""", HttpStatusCode.OK)
+                "/par" -> respondStreamingBytes(
+                    backgroundScope,
+                    8 * 1024 * 1024L,
+                    chunkBytes,
+                    status = HttpStatusCode.Created,
+                ) { par201Served = it }
+                else -> error("Unexpected URL: ${request.url}")
+            }
+        })
+        withContext(testEnvironment(par201Client)) {
+            val client = newClient(
+                par201Client,
+                CredentialOffer.AuthorizationCode("https://issuer.example", "mDL", null, null),
+            )
+            val err = assertFailsWith<IllegalStateException> { client.getAuthorizationChallenges() }
+            assertTrue(err.message.orEmpty().contains("maximum size"))
+            assertTrue(par201Served <= MAX_OPENID4VCI_RESPONSE_BYTES + 3 * 1024 * 1024L)
+        }
+        par201Client.close()
+
+        var par400Served = 0L
+        val par400Client = HttpClient(MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/challenge" -> respond("""{"attestation_challenge":"c"}""", HttpStatusCode.OK)
+                "/par" -> respondStreamingBytes(
+                    backgroundScope,
+                    8 * 1024 * 1024L,
+                    chunkBytes,
+                    status = HttpStatusCode.BadRequest,
+                ) { par400Served = it }
+                else -> error("Unexpected URL: ${request.url}")
+            }
+        })
+        withContext(testEnvironment(par400Client)) {
+            val client = newClient(
+                par400Client,
+                CredentialOffer.AuthorizationCode("https://issuer.example", "mDL", null, null),
+            )
+            assertFailsWith<IllegalStateException> { client.getAuthorizationChallenges() }
+            assertTrue(par400Served <= 3 * 1024 * 1024L, "PAR error served $par400Served bytes")
+        }
+        par400Client.close()
+
+        // 5. Token endpoint: 200 > 1 MiB, tx_code non-200 > 64 KiB, non-tx non-200 snippet bounded
+        var token200Served = 0L
+        val token200Client = HttpClient(MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/challenge" -> respond("""{"attestation_challenge":"c"}""", HttpStatusCode.OK)
+                "/token" -> respondStreamingBytes(
+                    backgroundScope,
+                    10 * 1024 * 1024L,
+                    chunkBytes,
+                    status = HttpStatusCode.OK,
+                ) { token200Served = it }
+                else -> error("Unexpected URL: ${request.url}")
+            }
+        })
+        withContext(testEnvironment(token200Client)) {
+            val client = newClient(
+                token200Client,
+                CredentialOffer.PreauthorizedCode("https://issuer.example", "mDL", null, "pre", null),
+            )
+            val err = assertFailsWith<IllegalStateException> { client.getAuthorizationChallenges() }
+            assertTrue(err.message.orEmpty().contains("maximum size"))
+            assertTrue(token200Served <= MAX_OPENID4VCI_TOKEN_RESPONSE_BYTES + 3 * 1024 * 1024L)
+        }
+        token200Client.close()
+
+        var tokenTxErrServed = 0L
+        val tokenTxErrClient = HttpClient(MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/challenge" -> respond("""{"attestation_challenge":"c"}""", HttpStatusCode.OK)
+                "/token" -> respondStreamingBytes(
+                    backgroundScope,
+                    8 * 1024 * 1024L,
+                    chunkBytes,
+                    status = HttpStatusCode.BadRequest,
+                ) { tokenTxErrServed = it }
+                else -> error("Unexpected URL: ${request.url}")
+            }
+        })
+        withContext(testEnvironment(tokenTxErrClient)) {
+            val client = newClient(
+                tokenTxErrClient,
+                CredentialOffer.PreauthorizedCode(
+                    "https://issuer.example",
+                    "mDL",
+                    null,
+                    "pre",
+                    SecretCodeRequest(description = "PIN", length = 4, isNumeric = true),
+                ),
+            )
+            val challenges = client.getAuthorizationChallenges()
+            assertEquals(1, challenges.size)
+            val err = assertFailsWith<IllegalStateException> {
+                client.authorize(AuthorizationResponse.SecretText("tx", "1234"))
+            }
+            assertTrue(err.message.orEmpty().contains("maximum size"))
+            assertTrue(tokenTxErrServed <= MAX_OPENID4VCI_ERROR_RESPONSE_BYTES + 3 * 1024 * 1024L)
+        }
+        tokenTxErrClient.close()
+
+        var tokenPlainErrServed = 0L
+        val tokenPlainErrClient = HttpClient(MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/challenge" -> respond("""{"attestation_challenge":"c"}""", HttpStatusCode.OK)
+                "/token" -> respondStreamingBytes(
+                    backgroundScope,
+                    8 * 1024 * 1024L,
+                    chunkBytes,
+                    status = HttpStatusCode.BadRequest,
+                ) { tokenPlainErrServed = it }
+                else -> error("Unexpected URL: ${request.url}")
+            }
+        })
+        withContext(testEnvironment(tokenPlainErrClient)) {
+            val client = newClient(
+                tokenPlainErrClient,
+                CredentialOffer.PreauthorizedCode("https://issuer.example", "mDL", null, "pre", null),
+            )
+            assertFailsWith<IllegalStateException> { client.getAuthorizationChallenges() }
+            assertTrue(tokenPlainErrServed <= 3 * 1024 * 1024L, "Token error served $tokenPlainErrServed bytes")
+        }
+        tokenPlainErrClient.close()
+
+        // 6. Credential endpoint: 200 > 16 MiB and 400 error snippet bounded
+        var cred200Served = 0L
+        val cred200Client = HttpClient(MockEngine {
+            respondStreamingBytes(
+                backgroundScope,
+                28 * 1024 * 1024L,
+                chunkBytes,
+                status = HttpStatusCode.OK,
+            ) { cred200Served = it }
+        })
+        withContext(testEnvironment(cred200Client)) {
+            val client = newClient(cred200Client).apply {
+                token = "access-token"
+                tokenExpiration = Clock.System.now() + 10.minutes
+            }
+            val err = assertFailsWith<IllegalStateException> {
+                client.obtainCredentials(KeyBindingInfo.Keyless)
+            }
+            assertTrue(err.message.orEmpty().contains("maximum size"))
+            assertTrue(cred200Served <= MAX_OPENID4VCI_CREDENTIAL_RESPONSE_BYTES + 3 * 1024 * 1024L)
+        }
+        cred200Client.close()
+
+        var cred400Served = 0L
+        val cred400Client = HttpClient(MockEngine {
+            respondStreamingBytes(
+                backgroundScope,
+                8 * 1024 * 1024L,
+                chunkBytes,
+                fillByte = 'E'.code.toByte(),
+                status = HttpStatusCode.BadRequest,
+            ) { cred400Served = it }
+        })
+        withContext(testEnvironment(cred400Client)) {
+            val client = newClient(cred400Client).apply {
+                token = "access-token"
+                tokenExpiration = Clock.System.now() + 10.minutes
+            }
+            val err = assertFailsWith<IllegalStateException> {
+                client.obtainCredentials(KeyBindingInfo.Keyless)
+            }
+            assertTrue(err.message.orEmpty().length <= MAX_OPENID4VCI_ERROR_SNIPPET_BYTES + 128)
+            assertTrue(cred400Served <= 3 * 1024 * 1024L, "Credential error served $cred400Served bytes")
+        }
+        cred400Client.close()
+
+        // 7. Notification endpoint: non-2xx oversized error snippet bounded without throwing
+        var notifErrServed = 0L
+        val notifClient = HttpClient(MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/credential" -> respond(
+                    """{"notification_id":"n1","credentials":[{"credential":"YQ"}]}""",
+                    HttpStatusCode.OK,
+                )
+                "/notification" -> respondStreamingBytes(
+                    backgroundScope,
+                    8 * 1024 * 1024L,
+                    chunkBytes,
+                    status = HttpStatusCode.InternalServerError,
+                ) { notifErrServed = it }
+                else -> error("Unexpected URL: ${request.url}")
+            }
+        })
+        withContext(testEnvironment(notifClient)) {
+            val client = newClient(notifClient).apply {
+                token = "access-token"
+                tokenExpiration = Clock.System.now() + 10.minutes
+            }
+            client.obtainCredentials(KeyBindingInfo.Keyless)
+            client.notifyCredentialResult(CredentialNotificationEvent.ACCEPTED)
+            assertTrue(notifErrServed <= 3 * 1024 * 1024L, "Notification error served $notifErrServed bytes")
+        }
+        notifClient.close()
+    }
+
+    @Test
+    fun stalledOpenId4VciEndpointsTimeOutWithoutHttpTimeoutPlugin() = runTest {
+        val baseIssuerMetadata = Json.parseToJsonElement(
+            """
+            {
+              "credential_issuer": "https://issuer.example",
+              "nonce_endpoint": "https://issuer.example/nonce",
+              "credential_endpoint": "https://issuer.example/credential",
+              "notification_endpoint": "https://issuer.example/notification",
+              "credential_configurations_supported": {
+                "mDL": {
+                  "format": "mso_mdoc",
+                  "doctype": "org.iso.18013.5.1.mDL"
+                },
+                "mDL_bound": {
+                  "format": "mso_mdoc",
+                  "doctype": "org.iso.18013.5.1.mDL",
+                  "proof_types_supported": {
+                    "jwt": { "proof_signing_alg_values_supported": ["ES256"] }
+                  }
+                }
+              }
+            }
+            """.trimIndent()
+        ).jsonObject
+        val baseAuthMetadata = Json.parseToJsonElement(
+            """
+            {
+              "issuer": "https://issuer.example",
+              "challenge_endpoint": "https://issuer.example/challenge",
+              "pushed_authorization_request_endpoint": "https://issuer.example/par",
+              "authorization_endpoint": "https://issuer.example/auth",
+              "token_endpoint": "https://issuer.example/token",
+              "token_endpoint_auth_methods_supported": ["attest_jwt_client_auth"]
+            }
+            """.trimIndent()
+        ).jsonObject
+
+        val stalledClient = HttpClient(MockEngine {
+            CompletableDeferred<Unit>().await()
+            error("unreachable")
+        })
+        try {
+            val issuerConfig = IssuerConfiguration.get(
+                url = "https://issuer.example",
+                httpClient = stalledClient,
+                clientPreferences = clientPreferences,
+                credentialIssuerMetadata = baseIssuerMetadata,
+            )
+            val authConfig = AuthorizationConfiguration.get(
+                url = "https://issuer.example",
+                clientPreferences = clientPreferences,
+                authorizationServerMetadata = baseAuthMetadata,
+            )
+
+            // Reject non-finite / sub-millisecond httpTimeout at construction
+            for (badTimeout in listOf(Duration.ZERO, (-1).seconds, Duration.INFINITE)) {
+                assertFailsWith<IllegalArgumentException> {
+                    OpenID4VCIProvisioningClient(
+                        clientPreferences = clientPreferences,
+                        credentialOffer = CredentialOffer.Grantless("https://issuer.example", "mDL"),
+                        issuerConfiguration = issuerConfig,
+                        authorizationConfiguration = authConfig,
+                        secureArea = secureArea,
+                        authorizationData = OpenID4VCIAuthorizationData(
+                            issuerUri = "https://issuer.example",
+                            configurationId = "mDL",
+                            secureAreaId = secureArea.identifier,
+                            authorizationServer = null,
+                        ),
+                        httpTimeout = badTimeout,
+                    )
+                }
+            }
+
+            // 1. Issuer & Authorization metadata discovery time out
+            val issuerTimeoutErr = assertFailsWith<IllegalStateException> {
+                IssuerConfiguration.get(
+                    url = "https://stalled-issuer.example",
+                    httpClient = stalledClient,
+                    clientPreferences = clientPreferences,
+                    httpTimeout = 100.milliseconds,
+                )
+            }
+            assertTrue(issuerTimeoutErr.message.orEmpty().contains("timed out"))
+
+            withContext(testEnvironment(stalledClient)) {
+                val asTimeoutErr = assertFailsWith<IllegalStateException> {
+                    AuthorizationConfiguration.get(
+                        url = "https://stalled-as.example",
+                        clientPreferences = clientPreferences,
+                        httpTimeout = 100.milliseconds,
+                    )
+                }
+                assertTrue(asTimeoutErr.message.orEmpty().contains("timed out"))
+
+                fun timeoutClient(offer: CredentialOffer) = OpenID4VCIProvisioningClient(
+                    clientPreferences = clientPreferences,
+                    credentialOffer = offer,
+                    issuerConfiguration = issuerConfig,
+                    authorizationConfiguration = authConfig,
+                    secureArea = secureArea,
+                    authorizationData = OpenID4VCIAuthorizationData(
+                        issuerUri = "https://issuer.example",
+                        configurationId = "mDL",
+                        secureAreaId = secureArea.identifier,
+                        authorizationServer = null,
+                    ),
+                    httpTimeout = 100.milliseconds,
+                )
+
+                // 2. Nonce endpoint
+                val nonceErr = assertFailsWith<IllegalStateException> {
+                    timeoutClient(CredentialOffer.Grantless("https://issuer.example", "mDL_bound"))
+                        .getKeyBindingChallenge()
+                }
+                assertTrue(nonceErr.message.orEmpty().contains("timed out"))
+
+                // 3. Challenge endpoint (AuthorizationCode flow)
+                val challengeErr = assertFailsWith<IllegalStateException> {
+                    timeoutClient(CredentialOffer.AuthorizationCode("https://issuer.example", "mDL", null, null))
+                        .getAuthorizationChallenges()
+                }
+                assertTrue(challengeErr.message.orEmpty().contains("timed out"))
+
+                // 4. Token endpoint (PreauthorizedCode flow without challenge endpoint)
+                val noChallengeAuthConfig = AuthorizationConfiguration.get(
+                    url = "https://issuer.example",
+                    clientPreferences = clientPreferences,
+                    authorizationServerMetadata = Json.parseToJsonElement(
+                        """
+                        {
+                          "issuer": "https://issuer.example",
+                          "pushed_authorization_request_endpoint": "https://issuer.example/par",
+                          "authorization_endpoint": "https://issuer.example/auth",
+                          "token_endpoint": "https://issuer.example/token",
+                          "token_endpoint_auth_methods_supported": ["attest_jwt_client_auth"]
+                        }
+                        """.trimIndent()
+                    ).jsonObject,
+                )
+                val parClient = OpenID4VCIProvisioningClient(
+                    clientPreferences = clientPreferences,
+                    credentialOffer = CredentialOffer.AuthorizationCode("https://issuer.example", "mDL", null, null),
+                    issuerConfiguration = issuerConfig,
+                    authorizationConfiguration = noChallengeAuthConfig,
+                    secureArea = secureArea,
+                    authorizationData = OpenID4VCIAuthorizationData(
+                        issuerUri = "https://issuer.example",
+                        configurationId = "mDL",
+                        secureAreaId = secureArea.identifier,
+                        authorizationServer = null,
+                    ),
+                    httpTimeout = 100.milliseconds,
+                )
+                val parErr = assertFailsWith<IllegalStateException> { parClient.getAuthorizationChallenges() }
+                assertTrue(parErr.message.orEmpty().contains("timed out"))
+
+                val tokenClient = OpenID4VCIProvisioningClient(
+                    clientPreferences = clientPreferences,
+                    credentialOffer = CredentialOffer.PreauthorizedCode(
+                        "https://issuer.example", "mDL", null, "pre", null,
+                    ),
+                    issuerConfiguration = issuerConfig,
+                    authorizationConfiguration = noChallengeAuthConfig,
+                    secureArea = secureArea,
+                    authorizationData = OpenID4VCIAuthorizationData(
+                        issuerUri = "https://issuer.example",
+                        configurationId = "mDL",
+                        secureAreaId = secureArea.identifier,
+                        authorizationServer = null,
+                    ),
+                    httpTimeout = 100.milliseconds,
+                )
+                val tokenErr = assertFailsWith<IllegalStateException> { tokenClient.getAuthorizationChallenges() }
+                assertTrue(tokenErr.message.orEmpty().contains("timed out"))
+
+                // 5. Credential endpoint
+                val credClient = timeoutClient(CredentialOffer.Grantless("https://issuer.example", "mDL")).apply {
+                    token = "access-token"
+                    tokenExpiration = Clock.System.now() + 10.minutes
+                }
+                val credErr = assertFailsWith<IllegalStateException> {
+                    credClient.obtainCredentials(KeyBindingInfo.Keyless)
+                }
+                assertTrue(credErr.message.orEmpty().contains("timed out"))
+
+                // 6. Outer caller cancellation / timeout propagates as CancellationException (not IllegalStateException)
+                withContext(Dispatchers.Default) {
+                    val outerErr = assertFailsWith<TimeoutCancellationException> {
+                        withTimeout(50.milliseconds) {
+                            IssuerConfiguration.get(
+                                url = "https://outer-cancelled.example",
+                                httpClient = stalledClient,
+                                clientPreferences = clientPreferences,
+                                httpTimeout = 5.seconds,
+                            )
+                        }
+                    }
+                    assertIs<CancellationException>(outerErr)
+                }
+            }
+        } finally {
+            stalledClient.close()
+        }
+
+        // 7. Stalled notification endpoint times out cleanly without throwing or hanging
+        val notifStalledClient = HttpClient(MockEngine { request ->
+            when (request.url.encodedPath) {
+                "/credential" -> respond(
+                    """{"notification_id":"n1","credentials":[{"credential":"YQ"}]}""",
+                    HttpStatusCode.OK,
+                )
+                "/notification" -> {
+                    CompletableDeferred<Unit>().await()
+                    error("unreachable")
+                }
+                else -> error("Unexpected URL: ${request.url}")
+            }
+        })
+        withContext(testEnvironment(notifStalledClient)) {
+            val client = OpenID4VCIProvisioningClient(
+                clientPreferences = clientPreferences,
+                credentialOffer = CredentialOffer.Grantless("https://issuer.example", "mDL"),
+                issuerConfiguration = IssuerConfiguration.get(
+                    "https://issuer.example", notifStalledClient, clientPreferences, baseIssuerMetadata,
+                ),
+                authorizationConfiguration = AuthorizationConfiguration.get(
+                    "https://issuer.example", clientPreferences, baseAuthMetadata,
+                ),
+                secureArea = secureArea,
+                authorizationData = OpenID4VCIAuthorizationData(
+                    "https://issuer.example", "mDL", secureArea.identifier, null,
+                ),
+                httpTimeout = 100.milliseconds,
+            ).apply {
+                token = "access-token"
+                tokenExpiration = Clock.System.now() + 10.minutes
+            }
+            client.obtainCredentials(KeyBindingInfo.Keyless)
+            client.notifyCredentialResult(CredentialNotificationEvent.ACCEPTED)
+        }
+        notifStalledClient.close()
     }
 }
