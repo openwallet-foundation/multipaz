@@ -68,6 +68,9 @@ abstract class DataTransport(
     @Volatile
     var inhibitCallbacks = false
     @Volatile
+    internal var hasFailed = false
+        private set
+    @Volatile
     private var listenerAndExecutor: Pair<Listener, Executor>? = null
     private val messageQueueLock = Any()
     private val messageReceivedQueue: Queue<ByteArray> = ArrayDeque()
@@ -254,6 +257,7 @@ abstract class DataTransport(
     }
 
     protected fun reportError(error: Throwable) {
+        hasFailed = true
         val (currentListener, currentExecutor) = listenerAndExecutor ?: return
         currentExecutor.execute {
             if (!inhibitCallbacks) {

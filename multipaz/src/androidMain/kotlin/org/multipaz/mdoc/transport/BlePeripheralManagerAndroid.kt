@@ -525,7 +525,9 @@ internal class AndroidBlePeripheralGattSession<D : Any>(
     }
 }
 
-internal class BlePeripheralHalAndroid : BlePeripheralHal {
+internal class BlePeripheralHalAndroid(
+    private val bluetoothManager: BluetoothManager? = getAndroidBluetoothManager(),
+) : BlePeripheralHal {
     companion object {
         private const val TAG = "BlePeripheralHalAndroid"
         private val CLIENT_CHARACTERISTIC_CONFIG_UUID =
@@ -533,19 +535,28 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
     }
 
     private lateinit var callback: BlePeripheralHal.Callback
-    private val bluetoothManager = applicationContext.getSystemService(BluetoothManager::class.java)
     @Volatile
     private var gattServer: BluetoothGattServer? = null
     private var service: BluetoothGattService? = null
     private val gattServerCloseCoordinator = GattServerCloseCoordinator<BluetoothGattServer>(
-        closeServer = { server -> server.close() }
+        closeServer = { server ->
+            runBluetoothCleanupSafely(TAG, "closing GATT server") {
+                server.close()
+            }
+        }
     )
     private val characteristicsByUuid = mutableMapOf<UUID, BluetoothGattCharacteristic>()
     private var advertiser: BluetoothLeAdvertiser? = null
     private val gattSession = AndroidBlePeripheralGattSession<BluetoothDevice>(
         addressOf = { it.address },
         sendResponse = { peer, requestId, status, value ->
-            gattServer?.sendResponse(peer, requestId, status, 0, value?.toByteArray())
+            try {
+                gattServer?.sendResponse(peer, requestId, status, 0, value?.toByteArray())
+            } catch (e: SecurityException) {
+                callback.onError(
+                    BluetoothPermissionException("Missing Bluetooth permission to send GATT response", e)
+                )
+            }
         },
         onMtuChangedCallback = { mtu -> callback.onMtuChanged(mtu) },
         onCharacteristicReadRequestCallback = { requestId, uuid ->
@@ -580,9 +591,7 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
     private var closed = false
 
     init {
-        if (bluetoothManager.adapter == null) {
-            throw IllegalStateException("Bluetooth is not available on this device")
-        }
+        requireAndroidBluetoothAdapter(bluetoothManager)
         androidL2capDeferredCloseCoordinator.flushNow("init")
     }
 
@@ -695,19 +704,25 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
         }
 
         override fun onStartFailure(errorCode: Int) {
-            callback.onAdvertisingStarted(IllegalStateException("Started advertising failed with $errorCode"))
+            callback.onAdvertisingStarted(
+                mapAndroidBluetoothNullOrError(
+                    bluetoothManager?.adapter,
+                    "Starting advertising failed with $errorCode",
+                )
+            )
         }
     }
 
     override fun waitForPowerOn() {
-        callback.onPowerOn(null)
+        callback.onPowerOn(checkAndroidBluetoothEnabled(bluetoothManager))
     }
 
     override fun publishL2capChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             androidL2capDeferredCloseCoordinator.flushNow("publishL2cap")
             try {
-                val serverSocket = bluetoothManager.adapter.listenUsingInsecureL2capChannel()
+                val adapter = requireAndroidBluetoothAdapter(bluetoothManager)
+                val serverSocket = adapter.listenUsingInsecureL2capChannel()
                 l2capServerSocket = serverSocket
                 val psm = serverSocket.psm
                 CoroutineScope(Dispatchers.IO).launch {
@@ -715,7 +730,15 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
                 }
                 callback.onL2capPublished(psm, null)
             } catch (e: Exception) {
-                callback.onL2capPublished(null, e)
+                if (e is CancellationException) throw e
+                callback.onL2capPublished(
+                    null,
+                    mapAndroidBluetoothNullOrError(
+                        bluetoothManager?.adapter,
+                        "Failed to publish L2CAP channel",
+                        e,
+                    ),
+                )
             }
         } else {
             Logger.w(TAG, "L2CAP only supported on API 29 or later")
@@ -810,11 +833,26 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
         service = null
         gattSession.reset(stateCharacteristicUuid = stateCharacteristicUuid)
 
+        val manager = bluetoothManager
+        if (manager == null) {
+            callback.onServiceAdded(IllegalStateException("Bluetooth is not available on this device"))
+            return
+        }
         val perServerCallback = PerServerGattCallback()
-        val newServer = bluetoothManager.openGattServer(applicationContext, perServerCallback)
+        val newServer = try {
+            manager.openGattServer(applicationContext, perServerCallback)
+        } catch (e: SecurityException) {
+            callback.onServiceAdded(
+                BluetoothPermissionException("Missing Bluetooth permission to open GATT server", e)
+            )
+            return
+        }
         if (newServer == null) {
             callback.onServiceAdded(
-                IllegalStateException("BluetoothManager.openGattServer() returned null, is Bluetooth off?")
+                mapAndroidBluetoothNullOrError(
+                    manager.adapter,
+                    "BluetoothManager.openGattServer() returned null",
+                )
             )
             return
         }
@@ -857,21 +895,47 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
             )
         }
         gattServerCloseCoordinator.onAddServiceStarted(newServer)
-        if (!newServer.addService(service!!)) {
+        val addServiceError: Throwable? = try {
+            if (newServer.addService(service!!)) {
+                null
+            } else {
+                mapAndroidBluetoothNullOrError(
+                    manager.adapter,
+                    "BluetoothGattServer.addService() returned false",
+                )
+            }
+        } catch (e: SecurityException) {
+            BluetoothPermissionException("Missing Bluetooth permission to add GATT service", e)
+        } catch (e: IllegalStateException) {
+            mapAndroidBluetoothNullOrError(manager.adapter, "BluetoothGattServer.addService() failed", e)
+        }
+        if (addServiceError != null) {
             gattServerCloseCoordinator.onServiceAdded(newServer, BluetoothGatt.GATT_FAILURE)
             gattServerCloseCoordinator.releaseActiveServer()
             gattServer = null
             service = null
-            callback.onServiceAdded(
-                IllegalStateException("BluetoothGattServer.addService() returned false")
-            )
+            callback.onServiceAdded(addServiceError)
         }
     }
 
     override fun startAdvertising(serviceUuid: UUID) {
-        advertiser = bluetoothManager.adapter.bluetoothLeAdvertiser
+        val adapter = bluetoothManager?.adapter
+        if (adapter == null) {
+            callback.onAdvertisingStarted(IllegalStateException("Bluetooth is not available on this device"))
+            return
+        }
+        advertiser = try {
+            adapter.bluetoothLeAdvertiser
+        } catch (e: SecurityException) {
+            callback.onAdvertisingStarted(
+                BluetoothPermissionException("Missing Bluetooth permission to access BLE advertiser", e)
+            )
+            return
+        }
         if (advertiser == null) {
-            callback.onAdvertisingStarted(IllegalStateException("Advertiser not available, is Bluetooth off?"))
+            callback.onAdvertisingStarted(
+                mapAndroidBluetoothNullOrError(adapter, "BLE advertiser is not available")
+            )
             return
         }
         val settings = AdvertiseSettings.Builder()
@@ -885,11 +949,25 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
             .addServiceUuid(ParcelUuid(serviceUuid.toJavaUuid()))
             .build()
         Logger.d(TAG, "Started advertising UUID $serviceUuid")
-        advertiser!!.startAdvertising(settings, data, advertiseCallback)
+        try {
+            advertiser!!.startAdvertising(settings, data, advertiseCallback)
+        } catch (e: SecurityException) {
+            advertiser = null
+            callback.onAdvertisingStarted(
+                BluetoothPermissionException("Missing Bluetooth permission to start BLE advertising", e)
+            )
+        } catch (e: IllegalStateException) {
+            advertiser = null
+            callback.onAdvertisingStarted(
+                mapAndroidBluetoothNullOrError(adapter, "Failed to start BLE advertising", e)
+            )
+        }
     }
 
     override fun stopAdvertising() {
-        advertiser?.stopAdvertising(advertiseCallback)
+        runBluetoothCleanupSafely(TAG, "stopping BLE advertising") {
+            advertiser?.stopAdvertising(advertiseCallback)
+        }
     }
 
     override fun sendReadResponse(requestId: Int, statusSuccess: Boolean, value: ByteString) {
@@ -902,24 +980,31 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
         val characteristic = checkNotNull(characteristicsByUuid[uuid]) { "Characteristic $uuid not found" }
         val valueBytes = value.toByteArray()
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            val rc = gServer.notifyCharacteristicChanged(device, characteristic, false, valueBytes)
-            if (rc != BluetoothStatusCodes.SUCCESS) {
-                callback.onNotificationSent(
-                    uuid,
-                    IllegalStateException("Error notifyCharacteristicChanged on characteristic $uuid rc=$rc")
-                )
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val rc = gServer.notifyCharacteristicChanged(device, characteristic, false, valueBytes)
+                if (rc != BluetoothStatusCodes.SUCCESS) {
+                    callback.onNotificationSent(
+                        uuid,
+                        IllegalStateException("Error notifyCharacteristicChanged on characteristic $uuid rc=$rc")
+                    )
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                characteristic.setValue(valueBytes)
+                @Suppress("DEPRECATION")
+                if (!gServer.notifyCharacteristicChanged(device, characteristic, false)) {
+                    callback.onNotificationSent(
+                        uuid,
+                        IllegalStateException("Error notifyCharacteristicChanged on characteristic $uuid")
+                    )
+                }
             }
-        } else {
-            @Suppress("DEPRECATION")
-            characteristic.setValue(valueBytes)
-            @Suppress("DEPRECATION")
-            if (!gServer.notifyCharacteristicChanged(device, characteristic, false)) {
-                callback.onNotificationSent(
-                    uuid,
-                    IllegalStateException("Error notifyCharacteristicChanged on characteristic $uuid")
-                )
-            }
+        } catch (e: SecurityException) {
+            callback.onNotificationSent(
+                uuid,
+                BluetoothPermissionException("Missing Bluetooth permission to notify characteristic", e),
+            )
         }
     }
 
@@ -930,7 +1015,9 @@ internal class BlePeripheralHalAndroid : BlePeripheralHal {
         closed = true
         Logger.d(TAG, "close()")
         gattSession.reset(null)
-        advertiser?.stopAdvertising(advertiseCallback)
+        runBluetoothCleanupSafely(TAG, "stopping BLE advertising on close") {
+            advertiser?.stopAdvertising(advertiseCallback)
+        }
         advertiser = null
         // Release the BluetoothGattServer via GattServerCloseCoordinator:
         // - If addService() has already completed, gattServer.close() is called immediately

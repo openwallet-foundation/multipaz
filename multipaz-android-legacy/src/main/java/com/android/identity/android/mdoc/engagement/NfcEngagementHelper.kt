@@ -64,6 +64,7 @@ class NfcEngagementHelper private constructor(
     private val executor: Executor?
 ) {
     private var staticHandoverConnectionMethods: List<MdocConnectionMethod>? = null
+    @Volatile
     private var inhibitCallbacks = false
 
     // Dynamically created when a NFC tag reader is in the field
@@ -155,7 +156,10 @@ class NfcEngagementHelper private constructor(
         // in another thread than we're in right now. For example this happens if using
         // ThreadPoolExecutor.
         //
-        for (transport in transports) {
+        for (transport in transports.toList()) {
+            if (inhibitCallbacks) {
+                break
+            }
             transport.setListener(object : DataTransport.Listener {
                 override fun onConnecting() {
                     Logger.d(TAG, "onConnecting for $transport")
@@ -188,7 +192,9 @@ class NfcEngagementHelper private constructor(
             }, executor)
             Logger.d(TAG, "Connecting to transport $transport")
             transport.connect()
-            setupConnectionMethods.add(transport.connectionMethodForTransport)
+            if (!transport.hasFailed) {
+                setupConnectionMethods.add(transport.connectionMethodForTransport)
+            }
         }
         val setupTimeMillis = System.currentTimeMillis() - timeStartedSettingUpTransports
         Logger.d(TAG, "All transports set up in $setupTimeMillis msec")
@@ -344,9 +350,12 @@ class NfcEngagementHelper private constructor(
                 System.arraycopy(hsMessage, 0, fileContents, 2, hsMessage.size)
                 selectedNfcFile = fileContents
             } else {
-                val cmsFromTransports = setupTransports(
-                    staticHandoverConnectionMethods!!
-                )
+                val staticMethods = staticHandoverConnectionMethods!!
+                val cmsFromTransports = setupTransports(staticMethods)
+                if (staticMethods.isNotEmpty() && cmsFromTransports.isEmpty()) {
+                    Logger.w(TAG, "handleSelectFile: failed to start any static handover transport")
+                    return NfcUtil.STATUS_WORD_FILE_NOT_FOUND
+                }
                 Logger.d(TAG, "handleSelectFile: NDEF file selected and using static "
                     + "handover - calculating handover message")
                 val hsMessage = NfcUtil.createNdefMessageHandoverSelect(
@@ -682,12 +691,6 @@ class NfcEngagementHelper private constructor(
             deviceEngagement,
             options
         )
-        val fileContents = ByteArray(hsMessage.size + 2)
-        fileContents[0] = (hsMessage.size / 256).toByte()
-        fileContents[1] = (hsMessage.size and 0xff).toByte()
-        System.arraycopy(hsMessage, 0, fileContents, 2, hsMessage.size)
-        selectedNfcFile = fileContents
-        negotiatedHandoverState = NEGOTIATED_HANDOVER_STATE_EXPECT_HANDOVER_SELECT
         handoverSelectMessage = hsMessage
         handoverRequestMessage = ndefMessagePayload
         handover = Cbor.encode(
@@ -700,13 +703,27 @@ class NfcEngagementHelper private constructor(
         Logger.dCbor(TAG, "NFC negotiated DeviceEngagement", ByteString(deviceEngagement))
         Logger.dCbor(TAG, "NFC negotiated Handover", ByteString(handover))
 
+        val setupCms = setupTransports(listWithSelectedConnectionMethod)
+        if (setupCms.isEmpty()) {
+            Logger.w(TAG, "handleHandoverRequest: failed to start selected transport")
+            negotiatedHandoverState = NEGOTIATED_HANDOVER_STATE_NOT_STARTED
+            selectedNfcFile = null
+            handoverSelectMessage = null
+            handoverRequestMessage = null
+            return NfcUtil.STATUS_WORD_FILE_NOT_FOUND
+        }
+
+        val fileContents = ByteArray(hsMessage.size + 2)
+        fileContents[0] = (hsMessage.size / 256).toByte()
+        fileContents[1] = (hsMessage.size and 0xff).toByte()
+        System.arraycopy(hsMessage, 0, fileContents, 2, hsMessage.size)
+        selectedNfcFile = fileContents
+        negotiatedHandoverState = NEGOTIATED_HANDOVER_STATE_EXPECT_HANDOVER_SELECT
+
         // TODO: We're reporting this just a bit early, we should move this
         //  to handleReadBinary() instead and emit it once all bytes from
         //  mSelectedNfcFile has been read
         reportHandoverSelectMessageSent()
-
-        // Technically we should ensure the transports are up until sending the response...
-        setupTransports(listWithSelectedConnectionMethod)
         return NfcUtil.STATUS_WORD_OK
     }
 

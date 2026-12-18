@@ -3,7 +3,7 @@ package org.multipaz.mdoc.transport
 /**
  * Thrown if an unrecoverable error occurs.
  */
-class MdocTransportException : Exception {
+open class MdocTransportException : Exception {
     /**
      * Construct a new exception.
      */

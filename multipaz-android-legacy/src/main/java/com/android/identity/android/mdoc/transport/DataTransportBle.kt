@@ -15,12 +15,16 @@
  */
 package com.android.identity.android.mdoc.transport
 
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
 import android.content.Context
 import android.nfc.NdefRecord
 import android.util.Pair
 import kotlinx.io.bytestring.ByteString
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethod
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethodBle
+import org.multipaz.mdoc.transport.BluetoothNotEnabledException
+import org.multipaz.mdoc.transport.BluetoothPermissionException
 import org.multipaz.util.Logger
 import org.multipaz.util.UUID
 import java.io.ByteArrayOutputStream
@@ -30,7 +34,11 @@ import java.nio.ByteOrder
 import java.util.Locale
 
 /**
- * BLE data transport
+ * BLE data transport.
+ *
+ * When Bluetooth is not enabled or a required Bluetooth permission is missing, [connect] and
+ * subsequent asynchronous operations report [BluetoothNotEnabledException] or
+ * [BluetoothPermissionException] via [Listener.onError].
  */
 abstract class DataTransportBle(
     context: Context,
@@ -63,8 +71,67 @@ abstract class DataTransportBle(
     override val connectionMethodForTransport: MdocConnectionMethod
         get() = connectionMethodToReturn
 
+    internal data class BluetoothHandles(
+        val manager: BluetoothManager,
+        val adapter: BluetoothAdapter,
+    )
+
+    internal fun requireEnabledBluetooth(): BluetoothHandles? {
+        val manager = context.getSystemService(BluetoothManager::class.java)
+        val adapter = manager?.adapter
+        if (manager == null || adapter == null) {
+            reportError(IllegalStateException("Bluetooth is not available on this device"))
+            return null
+        }
+        val error = checkAdapterEnabled(adapter)
+        if (error != null) {
+            reportError(error)
+            return null
+        }
+        return BluetoothHandles(manager, adapter)
+    }
+
     companion object {
         private const val TAG = "DataTransportBle"
+
+        internal fun checkAdapterEnabled(adapter: BluetoothAdapter): Throwable? =
+            try {
+                if (!adapter.isEnabled) {
+                    BluetoothNotEnabledException("Bluetooth is not enabled")
+                } else {
+                    null
+                }
+            } catch (e: SecurityException) {
+                BluetoothPermissionException("Missing Bluetooth permission to query adapter state", e)
+            }
+
+        internal fun mapBluetoothNullOrError(
+            adapter: BluetoothAdapter?,
+            fallbackMessage: String,
+            cause: Throwable? = null,
+        ): Throwable {
+            if (cause is BluetoothNotEnabledException || cause is BluetoothPermissionException) {
+                return cause
+            }
+            if (cause is SecurityException) {
+                return BluetoothPermissionException(fallbackMessage, cause)
+            }
+            if (adapter != null) {
+                val disabledOrPermission = checkAdapterEnabled(adapter)
+                if (disabledOrPermission != null) {
+                    return if (cause != null && disabledOrPermission is BluetoothNotEnabledException) {
+                        BluetoothNotEnabledException("Bluetooth is not enabled", cause)
+                    } else {
+                        disabledOrPermission
+                    }
+                }
+            }
+            return if (cause != null) {
+                IllegalStateException(fallbackMessage, cause)
+            } else {
+                IllegalStateException(fallbackMessage)
+            }
+        }
 
         // The size of buffer for read() calls when using L2CAP sockets.
         const val L2CAP_BUF_SIZE = 65536

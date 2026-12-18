@@ -118,7 +118,17 @@ abstract class MdocTransport {
      * Starts advertising the connection.
      *
      * This is optional for transports to implement.
+     *
+     * @throws BluetoothNotEnabledException if Bluetooth is required and not enabled.
+     * @throws BluetoothPermissionException if a required Bluetooth permission is missing.
+     * @throws MdocTransportException if an unrecoverable error occurs.
      */
+    @Throws(
+        CancellationException::class,
+        BluetoothNotEnabledException::class,
+        BluetoothPermissionException::class,
+        MdocTransportException::class,
+    )
     abstract suspend fun advertise()
 
     /**
@@ -127,7 +137,16 @@ abstract class MdocTransport {
      * @param eSenderKeyBytes The exact wire-encoded `EDeviceKeyBytes` if using forward engagement
      *   or `EReaderKeyBytes` if using reverse engagement, including the `#6.24` CBOR tag, used for
      *   BLE `Ident` derivation per ISO/IEC 18013-5 Second Edition clause 10.1.4.1.
+     * @throws BluetoothNotEnabledException if Bluetooth is required and not enabled.
+     * @throws BluetoothPermissionException if a required Bluetooth permission is missing.
+     * @throws MdocTransportException if an unrecoverable error occurs.
      */
+    @Throws(
+        CancellationException::class,
+        BluetoothNotEnabledException::class,
+        BluetoothPermissionException::class,
+        MdocTransportException::class,
+    )
     abstract suspend fun open(eSenderKeyBytes: ByteString)
 
     /**
@@ -168,12 +187,17 @@ abstract class MdocTransport {
     abstract suspend fun close()
 
     /**
-     * Wraps this [Throwable] as an [MdocTransportException] unless it's a [CancellationException].
+     * Wraps this [Throwable] as an [MdocTransportException] unless it is already a
+     * [CancellationException] or [MdocTransportException].
      *
      * @param message the error message for the [MdocTransportException].
-     * @return this throwable if it is a [CancellationException], or a new [MdocTransportException].
+     * @return this throwable if it is a [CancellationException] or [MdocTransportException], or a
+     *   new [MdocTransportException].
      */
     protected fun Throwable.wrapUnlessCancellationException(message: String): Throwable =
-        if (this is CancellationException) this
-        else MdocTransportException(message, this)
+        when (this) {
+            is CancellationException -> this
+            is MdocTransportException -> this
+            else -> MdocTransportException(message, this)
+        }
 }

@@ -22,6 +22,7 @@ import android.content.Context
 import android.os.Build
 import androidx.annotation.RequiresApi
 import kotlinx.coroutines.CancellationException
+import org.multipaz.mdoc.transport.BluetoothPermissionException
 import org.multipaz.util.Logger
 import kotlinx.io.bytestring.ByteStringBuilder
 import kotlinx.io.bytestring.buildByteString
@@ -48,11 +49,23 @@ internal class L2CAPClient(private val context: Context, val listener: Listener)
 
         // As per https://developer.android.com/reference/android/bluetooth/BluetoothAdapter#cancelDiscovery()
         // we should cancel any ongoing discovery since it interfere with the connection process
-        val adapter = context.getSystemService(
-            BluetoothManager::class.java
-        ).adapter
-        if (!adapter.cancelDiscovery()) {
-            reportError(Error("Error canceling BluetoothDiscovery"))
+        val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
+        if (adapter == null) {
+            reportError(IllegalStateException("Bluetooth is not available on this device"))
+            return
+        }
+        val cancelled = try {
+            adapter.cancelDiscovery()
+        } catch (e: SecurityException) {
+            reportError(
+                BluetoothPermissionException("Missing Bluetooth permission to cancel discovery", e)
+            )
+            return
+        }
+        if (!cancelled) {
+            reportError(
+                DataTransportBle.mapBluetoothNullOrError(adapter, "Error canceling BluetoothDiscovery")
+            )
             return
         }
         Logger.d(TAG, "Connecting to " + bluetoothDevice.address + " and PSM " + psm)
@@ -61,11 +74,25 @@ internal class L2CAPClient(private val context: Context, val listener: Listener)
                 try {
                     socket = bluetoothDevice.createInsecureL2capChannel(psm)
                     socket!!.connect()
+                } catch (e: SecurityException) {
+                    Logger.e(TAG, "Missing Bluetooth permission connecting to L2CAP socket", e)
+                    reportError(
+                        BluetoothPermissionException(
+                            "Missing Bluetooth permission to connect to L2CAP socket",
+                            e,
+                        )
+                    )
+                    socket = null
+                    return
                 } catch (e: Exception) {
                     if (e is CancellationException) throw e
                     Logger.e(TAG, "Error connecting to L2CAP socket: ${e.message}", e)
                     reportError(
-                        IllegalStateException("Error connecting to L2CAP socket: ${e.message}", e)
+                        DataTransportBle.mapBluetoothNullOrError(
+                            adapter,
+                            "Error connecting to L2CAP socket: ${e.message}",
+                            e,
+                        )
                     )
                     socket = null
                     return

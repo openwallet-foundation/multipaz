@@ -15,6 +15,7 @@
  */
 package com.android.identity.android.mdoc.transport
 
+import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothDevice
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.AdvertiseCallback
@@ -29,6 +30,7 @@ import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.os.ParcelUuid
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethodBle
+import org.multipaz.mdoc.transport.BluetoothPermissionException
 import org.multipaz.util.Logger
 import org.multipaz.util.toJavaUuid
 import java.util.UUID
@@ -69,7 +71,12 @@ class DataTransportBlePeripheralServerMode(
     private var advertiseCallback: AdvertiseCallback = object : AdvertiseCallback() {
         override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {}
         override fun onStartFailure(errorCode: Int) {
-            reportError(Error("BLE advertise failed with error code $errorCode"))
+            reportError(
+                mapBluetoothNullOrError(
+                    bluetoothManager?.adapter,
+                    "BLE advertise failed with error code $errorCode",
+                )
+            )
         }
     }
 
@@ -90,15 +97,23 @@ class DataTransportBlePeripheralServerMode(
             scanningTimeMillis = System.currentTimeMillis() - timeScanningStartedMillis
             Logger.i(TAG, "Scanned for $scanningTimeMillis" + " milliseconds. "
                         + "Connecting to device with address ${result.device.address}")
-            if (scanner != null) {
+            val currentScanner = scanner
+            if (currentScanner != null) {
+                scanner = null
                 Logger.d(TAG, "Stopped scanning for UUID $serviceUuid")
                 try {
-                    scanner!!.stopScan(this)
+                    currentScanner.stopScan(this)
                 } catch (e: SecurityException) {
-                    reportError(e)
+                    reportError(
+                        BluetoothPermissionException("Missing Bluetooth permission to stop BLE scan", e)
+                    )
+                    return
+                } catch (e: IllegalStateException) {
+                    reportError(
+                        mapBluetoothNullOrError(bluetoothManager?.adapter, "Failed to stop BLE scan", e)
+                    )
                     return
                 }
-                scanner = null
             }
             connectToDevice(result.device)
             // TODO: Investigate. When testing with Reader C (which is on iOS) we get two callbacks
@@ -110,7 +125,12 @@ class DataTransportBlePeripheralServerMode(
         }
 
         override fun onScanFailed(errorCode: Int) {
-            reportError(Error("BLE scan failed with error code $errorCode"))
+            reportError(
+                mapBluetoothNullOrError(
+                    bluetoothManager?.adapter,
+                    "BLE scan failed with error code $errorCode",
+                )
+            )
         }
     }
     
@@ -167,19 +187,14 @@ class DataTransportBlePeripheralServerMode(
         this.encodedEDeviceKeyBytes = encodedEDeviceKeyBytes
     }
 
-    private fun connectAsMdoc() {
-        val bluetoothManager = context.getSystemService(
-            BluetoothManager::class.java
-        )
-        val bluetoothAdapter = bluetoothManager.adapter
+    private fun connectAsMdoc(bluetoothManager: BluetoothManager, bluetoothAdapter: BluetoothAdapter) {
+        this.bluetoothManager = bluetoothManager
 
         // TODO: It would be nice if we got get the MAC address that will be assigned to
         //  this advertisement so we can send it to the mDL reader, out of band. Android
         //  currently doesn't have any APIs to do this but it's possible this could be
         //  added without violating the security/privacy goals behind removing identifiers.
         //
-
-        // TODO: Check if BLE is enabled and error out if not so...
         var characteristicL2CAPUuid: UUID? = null
         if (options.bleUseL2CAP) {
             characteristicL2CAPUuid = characteristicL2CAPUuidMdoc
@@ -196,14 +211,28 @@ class DataTransportBlePeripheralServerMode(
                 Logger.d(TAG, "onPeerConnected")
                 reportConnected()
                 // No need to advertise anymore since we now have a client...
-                if (bluetoothLeAdvertiser != null) {
+                val currentAdvertiser = bluetoothLeAdvertiser
+                if (currentAdvertiser != null) {
+                    bluetoothLeAdvertiser = null
                     Logger.d(TAG, "Stopping advertising UUID $serviceUuid")
                     try {
-                        bluetoothLeAdvertiser!!.stopAdvertising(advertiseCallback)
+                        currentAdvertiser.stopAdvertising(advertiseCallback)
                     } catch (e: SecurityException) {
-                        reportError(e)
+                        reportError(
+                            BluetoothPermissionException(
+                                "Missing Bluetooth permission to stop BLE advertising",
+                                e,
+                            )
+                        )
+                    } catch (e: IllegalStateException) {
+                        reportError(
+                            mapBluetoothNullOrError(
+                                bluetoothAdapter,
+                                "Failed to stop BLE advertising",
+                                e,
+                            )
+                        )
                     }
-                    bluetoothLeAdvertiser = null
                 }
             }
 
@@ -227,17 +256,38 @@ class DataTransportBlePeripheralServerMode(
                 reportError(error)
             }
         }
-        if (!gattServer!!.start()) {
-            reportError(Error("Error starting Gatt Server"))
-            gattServer!!.stop()
-            gattServer = null
+        val server = gattServer!!
+        if (!server.start()) {
+            gattServer?.let {
+                gattServer = null
+                it.listener = null
+                it.stop()
+            }
             return
         }
-        bluetoothLeAdvertiser = bluetoothAdapter.bluetoothLeAdvertiser
-        if (bluetoothLeAdvertiser == null) {
-            reportError(Error("Failed to create BLE advertiser"))
-            gattServer!!.stop()
-            gattServer = null
+        val currentAdvertiser = try {
+            bluetoothAdapter.bluetoothLeAdvertiser
+        } catch (e: SecurityException) {
+            gattServer?.let {
+                gattServer = null
+                it.listener = null
+                it.stop()
+            }
+            reportError(
+                BluetoothPermissionException("Missing Bluetooth permission to access BLE advertiser", e)
+            )
+            return
+        }
+        bluetoothLeAdvertiser = currentAdvertiser
+        if (currentAdvertiser == null) {
+            gattServer?.let {
+                gattServer = null
+                it.listener = null
+                it.stop()
+            }
+            reportError(
+                mapBluetoothNullOrError(bluetoothAdapter, "Failed to create BLE advertiser")
+            )
         } else {
             val settings = AdvertiseSettings.Builder()
                 .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
@@ -251,24 +301,63 @@ class DataTransportBlePeripheralServerMode(
                 .build()
             Logger.d(TAG, "Started advertising UUID $serviceUuid")
             try {
-                bluetoothLeAdvertiser!!.startAdvertising(settings, data, advertiseCallback)
+                currentAdvertiser.startAdvertising(settings, data, advertiseCallback)
             } catch (e: SecurityException) {
-                reportError(e)
+                bluetoothLeAdvertiser = null
+                gattServer?.let {
+                    gattServer = null
+                    it.listener = null
+                    it.stop()
+                }
+                reportError(
+                    BluetoothPermissionException("Missing Bluetooth permission to start BLE advertising", e)
+                )
+            } catch (e: IllegalStateException) {
+                bluetoothLeAdvertiser = null
+                gattServer?.let {
+                    gattServer = null
+                    it.listener = null
+                    it.stop()
+                }
+                reportError(
+                    mapBluetoothNullOrError(bluetoothAdapter, "Failed to start BLE advertising", e)
+                )
             }
         }
     }
 
-    private fun connectAsMdocReader() {
-        // Start scanning...
-        bluetoothManager = context.getSystemService(BluetoothManager::class.java)
-        val bluetoothAdapter = bluetoothManager!!.getAdapter()
+    private fun connectAsMdocReader(
+        bluetoothManager: BluetoothManager,
+        bluetoothAdapter: BluetoothAdapter,
+    ) {
+        this.bluetoothManager = bluetoothManager
         val macAddress = connectionMethod.peripheralServerModeMacAddress
         if (macAddress != null) {
             Logger.i(TAG, "MAC address provided, no scanning needed")
-            val device = bluetoothAdapter.getRemoteDevice(macAddress.toByteArray())
+            val device = try {
+                bluetoothAdapter.getRemoteDevice(macAddress.toByteArray())
+            } catch (e: SecurityException) {
+                reportError(
+                    BluetoothPermissionException("Missing Bluetooth permission to get remote device", e)
+                )
+                return
+            }
             connectToDevice(device)
             return
         }
+        val currentScanner = try {
+            bluetoothAdapter.bluetoothLeScanner
+        } catch (e: SecurityException) {
+            reportError(
+                BluetoothPermissionException("Missing Bluetooth permission to access BLE scanner", e)
+            )
+            return
+        }
+        if (currentScanner == null) {
+            reportError(mapBluetoothNullOrError(bluetoothAdapter, "BLE scanner is not available"))
+            return
+        }
+        // Start scanning...
         val filter = ScanFilter.Builder()
             .setServiceUuid(ParcelUuid(serviceUuid!!.toJavaUuid()))
             .build()
@@ -278,48 +367,61 @@ class DataTransportBlePeripheralServerMode(
             .build()
         timeScanningStartedMillis = System.currentTimeMillis()
         Logger.d(TAG, "Started scanning for UUID $serviceUuid")
-        scanner = bluetoothAdapter.bluetoothLeScanner
+        scanner = currentScanner
         val filterList: MutableList<ScanFilter> = ArrayList()
         filterList.add(filter)
         try {
-            scanner!!.startScan(filterList, settings, scanCallback)
+            currentScanner.startScan(filterList, settings, scanCallback)
         } catch (e: SecurityException) {
-            reportError(e)
+            scanner = null
+            reportError(
+                BluetoothPermissionException("Missing Bluetooth permission to start BLE scan", e)
+            )
+        } catch (e: IllegalStateException) {
+            scanner = null
+            reportError(mapBluetoothNullOrError(bluetoothAdapter, "Failed to start BLE scan", e))
         }
     }
 
     override fun connect() {
-        // TODO: Check if BLE is enabled and error out if not so...
+        val handles = requireEnabledBluetooth() ?: return
         if (role === Role.MDOC) {
-            connectAsMdoc()
+            connectAsMdoc(handles.manager, handles.adapter)
         } else {
-            connectAsMdocReader()
+            connectAsMdocReader(handles.manager, handles.adapter)
         }
     }
 
     override fun close() {
         inhibitCallbacks()
-        if (bluetoothLeAdvertiser != null) {
+        val currentAdvertiser = bluetoothLeAdvertiser
+        if (currentAdvertiser != null) {
+            bluetoothLeAdvertiser = null
             Logger.d(TAG, "Stopping advertising UUID $serviceUuid")
             try {
-                bluetoothLeAdvertiser!!.stopAdvertising(advertiseCallback)
+                currentAdvertiser.stopAdvertising(advertiseCallback)
             } catch (e: SecurityException) {
                 Logger.e(TAG, "Caught SecurityException while shutting down: $e")
+            } catch (e: IllegalStateException) {
+                Logger.e(TAG, "Caught IllegalStateException while shutting down: $e")
             }
-            bluetoothLeAdvertiser = null
         }
-        if (gattServer != null) {
-            gattServer!!.listener = null
-            gattServer!!.stop()
+        val currentGattServer = gattServer
+        if (currentGattServer != null) {
             gattServer = null
+            currentGattServer.listener = null
+            currentGattServer.stop()
         }
-        if (scanner != null) {
+        val currentScanner = scanner
+        if (currentScanner != null) {
+            scanner = null
             try {
-                scanner!!.stopScan(scanCallback)
+                currentScanner.stopScan(scanCallback)
             } catch (e: SecurityException) {
                 Logger.e(TAG, "Caught SecurityException while shutting down: $e")
+            } catch (e: IllegalStateException) {
+                Logger.e(TAG, "Caught IllegalStateException while shutting down: $e")
             }
-            scanner = null
         }
         if (gattClient != null) {
             gattClient!!.listener = null

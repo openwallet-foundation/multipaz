@@ -19,7 +19,12 @@ import org.multipaz.util.UUID
 import org.multipaz.util.toKotlinError
 import platform.CoreBluetooth.CBCentralManager
 import platform.CoreBluetooth.CBCentralManagerDelegateProtocol
-import platform.CoreBluetooth.CBCentralManagerStatePoweredOn
+import platform.CoreBluetooth.CBManagerStatePoweredOff
+import platform.CoreBluetooth.CBManagerStatePoweredOn
+import platform.CoreBluetooth.CBManagerStateResetting
+import platform.CoreBluetooth.CBManagerStateUnauthorized
+import platform.CoreBluetooth.CBManagerStateUnknown
+import platform.CoreBluetooth.CBManagerStateUnsupported
 import platform.CoreBluetooth.CBCharacteristic
 import platform.CoreBluetooth.CBCharacteristicWriteWithoutResponse
 import platform.CoreBluetooth.CBL2CAPChannel
@@ -200,11 +205,7 @@ internal class BleCentralHalIos : BleCentralHal {
     private val centralManagerDelegate = object : NSObject(), CBCentralManagerDelegateProtocol {
         override fun centralManagerDidUpdateState(cbCentralManager: CBCentralManager) {
             Logger.d(TAG, "didUpdateState state=${centralManager.state}")
-            if (centralManager.state == CBCentralManagerStatePoweredOn) {
-                callback.onPowerOn(null)
-            } else {
-                callback.onPowerOn(IllegalStateException("Expected poweredOn, got ${centralManager.state}"))
-            }
+            reportCurrentPowerState()
         }
 
         override fun centralManager(
@@ -276,10 +277,32 @@ internal class BleCentralHalIos : BleCentralHal {
         this.callback = callback
     }
 
-    override fun waitForPowerOn() {
-        if (centralManager.state == CBCentralManagerStatePoweredOn) {
-            callback.onPowerOn(null)
+    private fun reportCurrentPowerState() {
+        if (!::callback.isInitialized) {
+            return
         }
+        when (centralManager.state) {
+            CBManagerStatePoweredOn -> callback.onPowerOn(null)
+            CBManagerStatePoweredOff -> callback.onPowerOn(
+                BluetoothNotEnabledException("Bluetooth is not enabled")
+            )
+            CBManagerStateUnauthorized -> callback.onPowerOn(
+                BluetoothPermissionException("Bluetooth permission is not granted")
+            )
+            CBManagerStateUnsupported -> callback.onPowerOn(
+                IllegalStateException("Bluetooth is not supported on this device")
+            )
+            CBManagerStateUnknown, CBManagerStateResetting -> {
+                // Wait for CoreBluetooth to transition to a settled state.
+            }
+            else -> callback.onPowerOn(
+                IllegalStateException("Expected poweredOn, got ${centralManager.state}")
+            )
+        }
+    }
+
+    override fun waitForPowerOn() {
+        reportCurrentPowerState()
     }
 
     override fun startScan(serviceUuid: UUID) {

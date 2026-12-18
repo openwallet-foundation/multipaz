@@ -31,6 +31,7 @@ import com.android.identity.android.legacy.Hkdf
 import kotlinx.coroutines.CancellationException
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.crypto.Algorithm
+import org.multipaz.mdoc.transport.BluetoothPermissionException
 import org.multipaz.util.Logger
 import org.multipaz.util.toHex
 import java.io.ByteArrayOutputStream
@@ -137,13 +138,17 @@ internal class GattServer(
         if (encodedEDeviceKeyBytes != null) {
             setEDeviceKeyBytes(encodedEDeviceKeyBytes)
         }
+        val adapter = bluetoothManager.adapter
         gattServer = try {
             bluetoothManager.openGattServer(context, this)
         } catch (e: SecurityException) {
-            reportError(e)
+            reportError(
+                BluetoothPermissionException("Missing Bluetooth permission to open GATT server", e)
+            )
             return false
         }
         if (gattServer == null) {
+            reportError(DataTransportBle.mapBluetoothNullOrError(adapter, "Error starting Gatt Server"))
             return false
         }
         val service = BluetoothGattService(
@@ -230,7 +235,20 @@ internal class GattServer(
                 },
                 onPeerAccepted = { tryBindL2cap() },
             )
-            psm = l2capServer!!.start(bluetoothManager.adapter)
+            psm = try {
+                if (adapter == null) {
+                    null
+                } else {
+                    l2capServer!!.start(adapter)
+                }
+            } catch (e: SecurityException) {
+                l2capServer = null
+                usingL2CAP = false
+                reportError(
+                    BluetoothPermissionException("Missing Bluetooth permission to start L2CAP server", e)
+                )
+                return false
+            }
             if (psm == null) {
                 Logger.w(TAG, "Error starting L2CAP server")
                 l2capServer = null
@@ -249,7 +267,18 @@ internal class GattServer(
         try {
             gattServer!!.addService(service)
         } catch (e: SecurityException) {
-            reportError(e)
+            reportError(
+                BluetoothPermissionException("Missing Bluetooth permission to add GATT service", e)
+            )
+            return false
+        } catch (e: IllegalStateException) {
+            reportError(
+                DataTransportBle.mapBluetoothNullOrError(
+                    adapter,
+                    "Failed to add GATT service",
+                    e,
+                )
+            )
             return false
         }
         return true
@@ -810,11 +839,16 @@ internal class GattServer(
     }
 
     fun reportError(error: Throwable) {
+        val mappedError = if (error is SecurityException) {
+            BluetoothPermissionException("Missing Bluetooth permission", error)
+        } else {
+            error
+        }
         val l = listener
         if (l != null && !inhibitCallbacks) {
             inhibitCallbacks = true
             incomingMessage.reset()
-            l.onError(error)
+            l.onError(mappedError)
         }
     }
 

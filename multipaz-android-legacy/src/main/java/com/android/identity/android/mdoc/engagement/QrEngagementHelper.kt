@@ -43,6 +43,7 @@ class QrEngagementHelper internal constructor(
     private val listener: Listener?,
     private val executor: Executor?
 ) {
+    @Volatile
     private var inhibitCallbacks = false
     private var transports = mutableListOf<DataTransport>()
 
@@ -95,7 +96,10 @@ class QrEngagementHelper internal constructor(
         // in another thread than we're in right now. For example this happens if using
         // ThreadPoolExecutor.
         //
-        for (transport in this.transports) {
+        for (transport in this.transports.toList()) {
+            if (inhibitCallbacks) {
+                break
+            }
             transport.setListener(object : DataTransport.Listener {
                 override fun onConnecting() {
                     Logger.d(TAG, "onConnecting for $transport")
@@ -131,7 +135,7 @@ class QrEngagementHelper internal constructor(
         }
         Logger.d(TAG, "All transports are now set up")
         val connectionMethodsSetup = ArrayList<MdocConnectionMethod>()
-        for (transport in this.transports) {
+        for (transport in this.transports.toList()) {
             connectionMethodsSetup.add(transport.connectionMethodForTransport)
         }
 

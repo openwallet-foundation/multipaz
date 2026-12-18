@@ -26,7 +26,16 @@ private const val TAG = "connectionHelper"
  * @param transportFactory the [MdocTransportFactory] used to create [MdocTransport] instances.
  * @param options the [MdocTransportOptions] to use when creating [MdocTransport] instances.
  * @return a list of [MdocTransport] methods that are being advertised.
+ * @throws BluetoothNotEnabledException if Bluetooth is required and not enabled.
+ * @throws BluetoothPermissionException if a required Bluetooth permission is missing.
+ * @throws MdocTransportException if an unrecoverable error occurs while advertising.
  */
+@Throws(
+    CancellationException::class,
+    BluetoothNotEnabledException::class,
+    BluetoothPermissionException::class,
+    MdocTransportException::class,
+)
 suspend fun List<MdocConnectionMethod>.advertise(
     role: MdocRole,
     transportFactory: MdocTransportFactory,
@@ -71,10 +80,20 @@ suspend fun List<MdocConnectionMethod>.advertise(
  *   `EReaderKeyBytes` if using reverse engagement, including the `#6.24` CBOR tag.
  * @return the [MdocTransport] a remote peer connected to, will be in [MdocTransport.State.CONNECTED] state.
  * @throws IllegalArgumentException if the list contains duplicate transports.
+ * @throws BluetoothNotEnabledException if all transports failed with Bluetooth disabled or permission
+ *   errors and [BluetoothNotEnabledException] was reported first.
+ * @throws BluetoothPermissionException if all transports failed with Bluetooth disabled or permission
+ *   errors and [BluetoothPermissionException] was reported first.
  * @throws IllegalStateException if no transport connected or if a transport is not in
  *   [MdocTransport.State.ADVERTISING] or [MdocTransport.State.IDLE] state.
  */
-@Throws(CancellationException::class, IllegalArgumentException::class, IllegalStateException::class)
+@Throws(
+    CancellationException::class,
+    IllegalArgumentException::class,
+    BluetoothNotEnabledException::class,
+    BluetoothPermissionException::class,
+    IllegalStateException::class,
+)
 suspend fun List<MdocTransport>.waitForConnection(
     eSenderKeyBytes: ByteString,
 ): MdocTransport {
@@ -83,6 +102,7 @@ suspend fun List<MdocTransport>.waitForConnection(
     }
     val resultingTransportLock = Mutex()
     var resultingTransport: MdocTransport? = null
+    val failureErrors = mutableListOf<Exception>()
 
     forEach { transport ->
         check(
@@ -113,6 +133,9 @@ suspend fun List<MdocTransport>.waitForConnection(
                     } catch (error: Exception) {
                         if (error is CancellationException) throw error
                         Logger.e(TAG, "Caught exception while opening connection ${transport.connectionMethod}", error)
+                        resultingTransportLock.withLock {
+                            failureErrors.add(error)
+                        }
                         return@launch
                     }
                     if (transport.state.value == MdocTransport.State.CONNECTED) {
@@ -161,6 +184,12 @@ suspend fun List<MdocTransport>.waitForConnection(
         }
     }
     if (resultingTransport == null) {
+        if (failureErrors.isNotEmpty() &&
+            failureErrors.size == size &&
+            failureErrors.all { it is BluetoothNotEnabledException || it is BluetoothPermissionException }
+        ) {
+            throw failureErrors.first()
+        }
         throw IllegalStateException("Unexpected resultingTransport is null")
     }
     return resultingTransport
