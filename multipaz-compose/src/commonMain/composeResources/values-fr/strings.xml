@@ -164,6 +164,8 @@
     <string name="presentment_activity_something_went_wrong">Une erreur est survenue</string>
     <string name="presentment_activity_canceled">Annulé</string>
     <string name="presentment_activity_cannot_satisfy_request">Impossible de satisfaire la demande</string>
+    <string name="presentment_activity_pass_cannot_be_sent">Impossible d'envoyer la carte</string>
+    <string name="presentment_activity_close">Fermer</string>
     <string name="presentment_activity_authentication_failed">Échec de l'authentification</string>
     <string name="presentment_activity_face_match_failed">Échec de la reconnaissance faciale</string>
     <string name="presentment_activity_open_wallet">Ouvrir %1$s</string>

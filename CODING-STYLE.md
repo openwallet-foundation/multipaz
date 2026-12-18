@@ -348,6 +348,35 @@ Multipaz uses three distinct types for binary data depending on sensitivity and 
 * **Never strip unvalidated security claims from API outputs:** Server and facade layers must enforce validity
   (`exp`, `nbf`, `notAfter`) before stripping standard metadata claims from processed responses.
 
+### Pre-Consent Privacy and Anti-Probing Guards
+
+* **Never send protocol error responses before explicit End-User interaction:** Under OpenID4VP 1.0 §15.4.1
+  and §15.9.2, returning an automatic error when a query cannot be satisfied leaks a 1-bit oracle about
+  whether the wallet holds matching credentials, trusted issuers, or specific claim `values` (because matching
+  queries block on consent while mismatched queries reply immediately). Default automatic error-posting
+  switches (`sendErrorResponse`) to `false`, and when enabled require an interaction gate callback
+  (`onBeforeSendErrorResponse`) that suspends until the user explicitly acknowledges/dismisses the failure UI
+  before any error POST leaves the device.
+
+* **Preserve wire-error symmetry across all post-matching outcomes:** Never suppress error POSTs only on
+  request-satisfaction failure while still sending `access_denied` when the user cancels consent—doing so
+  still distinguishes match (`access_denied`) from mismatch (silence). Map all failures that occur during or
+  after `DocumentStore` / DCQL query evaluation and before End-User consent interaction (including
+  `PresentmentCannotSatisfyRequestException`, `TransactionDataRendererNotAvailableException`,
+  `PromptUiNotAvailableException`, and `PromptModelNotAvailableException`) to the same `access_denied`
+  wire error code rather than `invalid_request` so error codes cannot reveal whether the query matched.
+
+* **Evaluate credential-independent checks before querying `DocumentStore`:** Validate `response_uri`,
+  `transaction_data` syntax, and static `client_metadata.vp_formats_supported` compatibility
+  (`hasSatisfiableFormat`) prior to executing DCQL queries against stored credentials, and still gate any
+  `response_uri` error POST behind user interaction.
+
+* **Require explicit user dismissal on pre-consent error UI:** Presentment UI components (such as
+  `PresentmentActivityContent` and `RequestAuthorizationView`) must display a clear dismissible error screen
+  or bottom sheet (e.g., `"Pass cannot be sent"` with a Close button) for pre-consent and
+  request-satisfaction errors rather than auto-dismissing on a fixed timer, both to prevent silent probing and
+  to avoid leaving users unsure why sharing failed.
+
 ### Deprecated API Hygiene and Security KDoc Accuracy
 
 * **Never leave deprecated security-sensitive APIs unpatched:** When adding a security check to a replacement API

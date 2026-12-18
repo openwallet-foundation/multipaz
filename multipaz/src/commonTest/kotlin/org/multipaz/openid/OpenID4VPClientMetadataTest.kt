@@ -3296,6 +3296,8 @@ class OpenID4VPClientMetadataTest {
             ),
         )) {
             val postedBodies = mutableListOf<String>()
+            var beforeCallbackCalls = 0
+            var postsAtCallback = -1
             val factory = mockFactory(signUriRequestWithMeta(badMeta)) { postedBodies.add(it) }
             try {
                 uriSchemePresentment(
@@ -3304,6 +3306,11 @@ class OpenID4VPClientMetadataTest {
                     appId = null,
                     origin = ORIGIN,
                     httpClientEngineFactory = factory,
+                    sendErrorResponse = true,
+                    onBeforeSendErrorResponse = {
+                        beforeCallbackCalls++
+                        postsAtCallback = postedBodies.size
+                    },
                 )
                 error("Expected uriSchemePresentment to fail")
             } catch (e: Exception) {
@@ -3313,11 +3320,33 @@ class OpenID4VPClientMetadataTest {
                     "Expected $expectedException but got ${e::class}",
                 )
             }
+            assertEquals(1, beforeCallbackCalls)
+            assertEquals(0, postsAtCallback, "No POST before onBeforeSendErrorResponse completes")
             assertEquals(1, postedBodies.size, "Rejected URI scheme request must POST Section 8.5 error")
             val postedErrorParams = postedBodies.single().parseUrlEncodedParameters()
             assertEquals(expectedErrorCode, postedErrorParams["error"])
             assertEquals(null, postedErrorParams["vp_token"])
             assertEquals(null, postedErrorParams["response"])
+
+            var defaultPostCount = 0
+            val defaultFactory = mockFactory(signUriRequestWithMeta(badMeta)) { defaultPostCount++ }
+            try {
+                uriSchemePresentment(
+                    source = harness.presentmentSource,
+                    uri = "openid4vp://?request_uri=https%3A%2F%2F$DNS_NAME%2Foid4vp%2Freq",
+                    appId = null,
+                    origin = ORIGIN,
+                    httpClientEngineFactory = defaultFactory,
+                )
+                error("Expected uriSchemePresentment to fail")
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                assertTrue(
+                    expectedException.isInstance(e),
+                    "Expected $expectedException but got ${e::class}",
+                )
+            }
+            assertEquals(0, defaultPostCount, "Default sendErrorResponse (false) must suppress error POSTs")
 
             var suppressedPostCount = 0
             val suppressedFactory = mockFactory(signUriRequestWithMeta(badMeta)) { suppressedPostCount++ }

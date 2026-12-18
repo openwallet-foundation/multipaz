@@ -165,6 +165,7 @@ kotlin {
                 implementation(libs.bouncy.castle.bcpkix)
                 implementation(libs.kotlin.test)
                 implementation(libs.kotlinx.coroutines.test)
+                implementation(libs.ktor.client.mock)
                 implementation(libs.robolectric)
                 implementation(libs.compose.junit4)
                 implementation(libs.compose.test.manifest)

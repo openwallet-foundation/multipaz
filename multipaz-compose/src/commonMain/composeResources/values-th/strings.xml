@@ -156,6 +156,8 @@
     <string name="presentment_activity_something_went_wrong">เกิดข้อผิดพลาด</string>
     <string name="presentment_activity_canceled">ยกเลิกแล้ว</string>
     <string name="presentment_activity_cannot_satisfy_request">ไม่สามารถดำเนินการตามคำขอได้</string>
+    <string name="presentment_activity_pass_cannot_be_sent">ไม่สามารถส่งบัตรได้</string>
+    <string name="presentment_activity_close">ปิด</string>
     <string name="presentment_activity_authentication_failed">การยืนยันตัวตนล้มเหลว</string>
     <string name="presentment_activity_face_match_failed">การเปรียบเทียบใบหน้าล้มเหลว</string>
     <string name="presentment_activity_open_wallet">เปิด %1$s</string>

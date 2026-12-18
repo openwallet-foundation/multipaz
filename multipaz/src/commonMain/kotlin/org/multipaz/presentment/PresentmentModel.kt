@@ -1,5 +1,7 @@
 package org.multipaz.presentment
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -92,6 +94,7 @@ class PresentmentModel {
     }
 
     private var mutableShowDocumentChooser: DocumentChooserData? = null
+    private var pendingErrorDismissal: CompletableDeferred<Unit>? = null
 
     /**
      * Whether to show a document chooser.
@@ -117,6 +120,8 @@ class PresentmentModel {
         preselectedDocuments: List<Document>,
         showDocumentChooser: DocumentChooserData? = null,
     ) {
+        pendingErrorDismissal?.cancel(CancellationException("Presentment model reset"))
+        pendingErrorDismissal = null
         mutableState.value = State.Reset
         mutableSource = source
         mutableDocumentsSelected.value = preselectedDocuments
@@ -181,18 +186,67 @@ class PresentmentModel {
     }
 
     /**
+     * Transitions the model to [State.ShowingError] and suspends until the UI layer invokes
+     * [State.ShowingError.onDismiss].
+     *
+     * If the model is already in [State.CanceledByUser], or if this coroutine is canceled, or if
+     * [setCanceledByUser], [setCompleted], or [reset] is called while waiting, this method throws
+     * [CancellationException] so callers can abort any follow-up action (such as posting an
+     * OpenID4VP error response).
+     *
+     * @param error the [Throwable] to present to the user.
+     * @throws CancellationException if canceled before the user dismisses the error prompt.
+     */
+    @Throws(CancellationException::class)
+    suspend fun showErrorAndWaitForDismissal(error: Throwable) {
+        if (mutableState.value == State.CanceledByUser) {
+            throw CancellationException("Presentment was canceled by user")
+        }
+        val dismissed = CompletableDeferred<Unit>()
+        pendingErrorDismissal?.cancel(CancellationException("Superseded by newer error prompt"))
+        pendingErrorDismissal = dismissed
+        val showingState = State.ShowingError(
+            error = error,
+            onDismiss = { dismissed.complete(Unit) },
+        )
+        mutableState.value = showingState
+        var wasDismissed = false
+        try {
+            dismissed.await()
+            wasDismissed = true
+        } finally {
+            if (pendingErrorDismissal === dismissed) {
+                pendingErrorDismissal = null
+            }
+            if (mutableState.value === showingState) {
+                mutableState.value = if (wasDismissed) {
+                    State.WaitingForUserInput
+                } else {
+                    State.CanceledByUser
+                }
+            }
+        }
+    }
+
+    /**
      * Should be called by the mechanism when the transaction is complete.
      *
      * This moves the model into the [State.Completed] state.
      *
      * @param error if the transaction fails, this should be set to a non-`null` value.
      * @param telemetry optional telemetry collected during the presentment session.
+     * @param errorAlreadyShown `true` if [error] was already displayed to and dismissed by the user
+     *   (for example via [showErrorAndWaitForDismissal]), so the UI should finish without showing
+     *   duplicate error UI.
      */
     fun setCompleted(
         error: Throwable?,
         telemetry: PresentmentTelemetry? = null,
+        errorAlreadyShown: Boolean = false,
     ) {
-        mutableState.value = State.Completed(error, telemetry)
+        pendingErrorDismissal?.cancel(CancellationException("Presentment completed"))
+        pendingErrorDismissal = null
+        mutableState.value = State.Completed(error, telemetry, errorAlreadyShown)
     }
 
     /**
@@ -205,6 +259,8 @@ class PresentmentModel {
      */
     fun setCanceledByUser() {
         mutableState.value = State.CanceledByUser
+        pendingErrorDismissal?.cancel(CancellationException("Presentment canceled by user"))
+        pendingErrorDismissal = null
     }
 
     /**
@@ -226,14 +282,30 @@ class PresentmentModel {
         /** Waiting to send the response to the credential reader. */
         data object Sending: State()
 
+        /**
+         * Showing a pre-completion error prompt to the user and waiting for explicit dismissal
+         * before continuing (for example, before posting an OpenID4VP Section 8.5 error response).
+         *
+         * @param error the [Throwable] being presented to the user.
+         * @param onDismiss callback invoked by the UI layer once the user dismisses the error prompt.
+         */
+        data class ShowingError(
+            val error: Throwable,
+            val onDismiss: () -> Unit,
+        ): State()
+
         /** The presentment has completed.
          *
          * @param error if `null` the transaction succeeded, otherwise a [Throwable] conveying what went wrong.
          * @param telemetry optional telemetry collected during the presentment session.
+         * @param errorAlreadyShown `true` if [error] was already displayed to and dismissed by the user
+         *   (for example via [showErrorAndWaitForDismissal]), so the UI should finish without showing
+         *   duplicate error UI.
          */
         data class Completed(
             val error: Throwable?,
             val telemetry: PresentmentTelemetry? = null,
+            val errorAlreadyShown: Boolean = false,
         ): State()
 
         /** The user canceled the transaction from the UI. */

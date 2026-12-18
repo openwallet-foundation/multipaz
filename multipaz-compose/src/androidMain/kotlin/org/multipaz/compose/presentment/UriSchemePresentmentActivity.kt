@@ -17,6 +17,7 @@ import io.ktor.client.engine.HttpClientEngineFactory
 import io.ktor.client.engine.android.Android
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import org.multipaz.compose.branding.Branding
@@ -74,6 +75,8 @@ abstract class UriSchemePresentmentActivity: FragmentActivity() {
      */
     var openRedirectUri: String? = null
 
+    private var presentmentJob: Job? = null
+
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -108,7 +111,7 @@ abstract class UriSchemePresentmentActivity: FragmentActivity() {
                             showDocumentChooser = null
                         )
 
-                        CoroutineScope(Dispatchers.IO + promptModel).launch {
+                        presentmentJob = CoroutineScope(Dispatchers.IO + promptModel).launch {
                             // wait until we're faded in
                             startChannel.receive()
 
@@ -136,6 +139,11 @@ abstract class UriSchemePresentmentActivity: FragmentActivity() {
                                     referrerUrl = referrerUrl,
                                     settings = settings
                                 )
+                            } else {
+                                presentmentModel.setCompleted(
+                                    error = IllegalArgumentException("Missing URI in launch intent"),
+                                    telemetry = null,
+                                )
                             }
                         }
 
@@ -154,7 +162,7 @@ abstract class UriSchemePresentmentActivity: FragmentActivity() {
         }
     }
 
-    private suspend fun startPresentment(
+    internal suspend fun startPresentment(
         url: String,
         appId: String?,
         referrerUrl: String?,
@@ -165,6 +173,7 @@ abstract class UriSchemePresentmentActivity: FragmentActivity() {
             "${url.protocol}://${url.host}${if (url.port != -1) ":${url.port}" else ""}"
         }
         var lastTelemetry: PresentmentTelemetry? = null
+        var errorShownBeforeCompletion = false
         try {
             presentmentModel.setWaitingForUserInput()
             openRedirectUri = uriSchemePresentment(
@@ -177,17 +186,28 @@ abstract class UriSchemePresentmentActivity: FragmentActivity() {
                     presentmentModel.setDocumentsSelected(documents)
                 },
                 onTelemetry = { lastTelemetry = it },
+                sendErrorResponse = true,
+                onBeforeSendErrorResponse = { error ->
+                    presentmentModel.showErrorAndWaitForDismissal(error)
+                    errorShownBeforeCompletion = true
+                },
                 onErrorRedirectUri = { openRedirectUri = it },
             )
             presentmentModel.setCompleted(error = null, telemetry = lastTelemetry)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Logger.i(TAG, "Error processing request", e)
-            presentmentModel.setCompleted(error = e, telemetry = lastTelemetry)
+            presentmentModel.setCompleted(
+                error = e,
+                telemetry = lastTelemetry,
+                errorAlreadyShown = errorShownBeforeCompletion,
+            )
         }
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        presentmentJob?.cancel()
+        presentmentJob = null
     }
 }

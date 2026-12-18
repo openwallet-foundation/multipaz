@@ -547,6 +547,16 @@ object OpenID4VP {
             trustedRequesterIdentity = trustedRequesterIdentity,
         )
 
+        // Check static client_metadata.vp_formats_supported compatibility before touching
+        // DocumentStore so format-mismatch errors never depend on held credentials.
+        val vpFormats = clientMetadata?.vpFormatsSupported
+        if (vpFormats != null && !hasSatisfiableFormat(dcqlQuery, vpFormats)) {
+            throw PresentmentCannotSatisfyRequestException(
+                "Unable to satisfy the request: no satisfiable format in client_metadata.vp_formats_supported",
+                DcqlCredentialQueryException("No satisfiable format in client_metadata.vp_formats_supported"),
+            )
+        }
+
         val presentmentData = try {
             dcqlQuery.execute(
                 presentmentSource = source,
