@@ -1,17 +1,12 @@
-// ByteReadChannel.readAvailable lives in io.ktor.utils.io; needed for bounded streaming reads.
-@file:Suppress("ForbiddenImport")
-
 package org.multipaz.provisioning.openid4vci
 
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.request.prepareGet
-import io.ktor.client.statement.HttpResponse
-import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.URLProtocol
 import io.ktor.http.parseUrl
-import io.ktor.utils.io.readAvailable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
@@ -20,7 +15,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.io.bytestring.ByteString
-import kotlinx.io.bytestring.ByteStringBuilder
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -36,16 +30,47 @@ import org.multipaz.openid.claim.OpenID4VCIClaimDisplay
 import org.multipaz.provisioning.Display
 import org.multipaz.util.Logger
 import org.multipaz.util.fromBase64
+import org.multipaz.util.readBodyBounded
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 private const val TAG = "JsonParsing"
 internal const val MAX_OPENID4VCI_IMAGE_BYTES = 2 * 1024 * 1024
 internal const val MAX_OPENID4VCI_OFFER_BYTES = 256 * 1024
+internal const val MAX_OPENID4VCI_METADATA_BYTES = 2 * 1024 * 1024
+internal const val MAX_OPENID4VCI_RESPONSE_BYTES = 256 * 1024
+internal const val MAX_OPENID4VCI_TOKEN_RESPONSE_BYTES = 1 * 1024 * 1024
+internal const val MAX_OPENID4VCI_ERROR_RESPONSE_BYTES = 64 * 1024
+internal const val MAX_OPENID4VCI_ERROR_SNIPPET_BYTES = 4 * 1024
+internal const val MAX_OPENID4VCI_CREDENTIAL_RESPONSE_BYTES = 16 * 1024 * 1024
 private const val MAX_OPENID4VCI_REDIRECTS = 5
 private val REDIRECT_STATUS_CODES = setOf(301, 302, 303, 307, 308)
 private val SCHEME_PREFIX_REGEX = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*:")
 internal val OPENID4VCI_FETCH_TIMEOUT: Duration = 10.seconds
+internal val OPENID4VCI_REQUEST_TIMEOUT: Duration = 30.seconds
+
+internal suspend fun <T> withOpenId4VciTimeout(
+    timeout: Duration = OPENID4VCI_REQUEST_TIMEOUT,
+    label: String,
+    block: suspend () -> T,
+): T {
+    require(timeout.isFinite() && timeout >= 1.milliseconds) {
+        "timeout must be finite and at least 1ms, got $timeout"
+    }
+    return try {
+        withContext(Dispatchers.Default) {
+            withTimeout(timeout) {
+                block()
+            }
+        }
+    } catch (e: TimeoutCancellationException) {
+        currentCoroutineContext().ensureActive()
+        throw IllegalStateException("$label HTTP request timed out after $timeout", e)
+    } catch (e: HttpRequestTimeoutException) {
+        throw IllegalStateException("$label HTTP request timed out after $timeout", e)
+    }
+}
 
 /**
  * Parses OpenID4VCI JSON objects.
@@ -432,11 +457,10 @@ internal open class JsonParsing(
                             }
                             return@execute null
                         }
-                        readResponseBodyBounded(
-                            response = response,
+                        response.readBodyBounded(
                             maxBytes = maxBytes,
-                            label = label
-                        )
+                            label = label,
+                        ).toByteArray()
                     }
                     val redirectTarget = nextRedirectUri
                     if (redirectTarget != null) {
@@ -453,42 +477,6 @@ internal open class JsonParsing(
                 }
             }
         }
-    }
-
-    private suspend fun readResponseBodyBounded(
-        response: HttpResponse,
-        maxBytes: Int,
-        label: String,
-    ): ByteArray {
-        val contentLength = response.headers[HttpHeaders.ContentLength]?.toLongOrNull()
-        if (contentLength != null && contentLength > maxBytes) {
-            throw IllegalStateException("$label response exceeds maximum size ($maxBytes bytes)")
-        }
-        val channel = response.bodyAsChannel()
-        val out = ByteStringBuilder()
-        val buf = ByteArray(8192)
-        var total = 0
-        while (true) {
-            val read = try {
-                channel.readAvailable(buf, 0, buf.size)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                throw IllegalStateException("Failed reading $label response body", e)
-            }
-            if (read < 0) {
-                break
-            }
-            if (read == 0) {
-                continue
-            }
-            total += read
-            if (total > maxBytes) {
-                throw IllegalStateException("$label response exceeds maximum size ($maxBytes bytes)")
-            }
-            out.append(buf, 0, read)
-        }
-        return out.toByteString().toByteArray()
     }
 
     private fun resolveRedirectUri(currentUri: String, location: String): String {

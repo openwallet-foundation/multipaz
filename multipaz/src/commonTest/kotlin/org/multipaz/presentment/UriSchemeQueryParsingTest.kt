@@ -10,11 +10,20 @@ import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.HttpResponseData
 import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.ContentType
+import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import io.ktor.utils.io.ByteChannel
+import io.ktor.utils.io.writeFully
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
@@ -57,6 +66,7 @@ import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
 import org.multipaz.mdoc.engagement.DeviceEngagement
 import org.multipaz.mdoc.engagement.ReaderEngagement
 import org.multipaz.mdoc.engagement.buildDeviceEngagement
+import org.multipaz.mdoc.request.buildDeviceRequest
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.mdoc.sessionencryption.SessionEncryption
 import org.multipaz.mdoc.util.MdocUtil
@@ -78,6 +88,9 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Regression tests for the query parsing and HTTP error handling in [uriSchemePresentment].
@@ -1385,5 +1398,531 @@ class UriSchemeQueryParsingTest {
             )
         }
         assertNotNull(mdocEarlyFailureTelemetry)
+    }
+
+    private fun MockRequestHandleScope.respondStreamingBytes(
+        scope: CoroutineScope,
+        totalBytes: Long,
+        chunkSize: Int = 64 * 1024,
+        fillByte: Byte = 0x41,
+        status: HttpStatusCode = HttpStatusCode.OK,
+        headers: Headers = headersOf(),
+        onServedUpdate: (Long) -> Unit,
+    ): HttpResponseData {
+        val channel = ByteChannel(autoFlush = true)
+        scope.launch {
+            val chunk = ByteArray(chunkSize) { fillByte }
+            var written = 0L
+            try {
+                yield()
+                while (written < totalBytes) {
+                    val n = minOf(chunk.size.toLong(), totalBytes - written).toInt()
+                    channel.writeFully(chunk, 0, n)
+                    written += n
+                    onServedUpdate(written)
+                    yield()
+                }
+                channel.close()
+            } catch (_: Throwable) {
+                // Expected when bounded reader cancels the channel early.
+            }
+        }
+        return respond(
+            content = channel,
+            status = status,
+            headers = headers,
+        )
+    }
+
+    @Test
+    fun openId4VpRequestUriRejectsOversizedGetAndPostAndBadStatusWithoutReadingFullBody() = runTest {
+        val harness = DocumentStoreTestHarness()
+        harness.initialize()
+        val requestObjectMediaType = "application/oauth-authz-req+jwt"
+        val chunkBytes = 64 * 1024
+        val streamTotal = 10 * 1024 * 1024L
+        val requestLimit = 1 * 1024 * 1024L
+
+        // 1. Headerless oversized stream on GET
+        var getHeaderlessServed = 0L
+        var getHeaderlessTelemetry: PresentmentTelemetry? = null
+        val getHeaderlessErr = assertFailsWith<IllegalStateException> {
+            uriSchemePresentment(
+                source = harness.presentmentSource,
+                uri = "openid4vp://?request_uri=https%3A%2F%2Fverifier.example%2Freq",
+                appId = null,
+                origin = null,
+                httpClientEngineFactory = mockEngineFactory {
+                    respondStreamingBytes(
+                        scope = backgroundScope,
+                        totalBytes = streamTotal,
+                        chunkSize = chunkBytes,
+                        headers = headersOf(HttpHeaders.ContentType, requestObjectMediaType),
+                    ) { getHeaderlessServed = it }
+                },
+                onTelemetry = { getHeaderlessTelemetry = it },
+            )
+        }
+        assertTrue(getHeaderlessErr.message.orEmpty().contains("maximum size"))
+        assertNull(getHeaderlessTelemetry?.requestSizeBytes)
+        assertTrue(
+            getHeaderlessServed <= requestLimit + 3 * 1024 * 1024L,
+            "GET headerless should abort early near 1 MiB, served $getHeaderlessServed bytes",
+        )
+
+        // 2. Spoofed small Content-Length with oversized stream on GET
+        var getSpoofedServed = 0L
+        val getSpoofedErr = assertFailsWith<IllegalStateException> {
+            uriSchemePresentment(
+                source = harness.presentmentSource,
+                uri = "openid4vp://?request_uri=https%3A%2F%2Fverifier.example%2Freq",
+                appId = null,
+                origin = null,
+                httpClientEngineFactory = mockEngineFactory {
+                    respondStreamingBytes(
+                        scope = backgroundScope,
+                        totalBytes = streamTotal,
+                        chunkSize = chunkBytes,
+                        headers = headersOf(
+                            HttpHeaders.ContentType to listOf(requestObjectMediaType),
+                            HttpHeaders.ContentLength to listOf("128"),
+                        ),
+                    ) { getSpoofedServed = it }
+                },
+            )
+        }
+        assertTrue(getSpoofedErr.message.orEmpty().contains("maximum size"))
+        assertTrue(
+            getSpoofedServed <= requestLimit + 3 * 1024 * 1024L,
+            "GET spoofed CL served $getSpoofedServed bytes",
+        )
+
+        // 3. Truthful oversized Content-Length fast-fails before streaming
+        val getTruthfulChannel = ByteChannel(autoFlush = true)
+        val getTruthfulErr = assertFailsWith<IllegalStateException> {
+            uriSchemePresentment(
+                source = harness.presentmentSource,
+                uri = "openid4vp://?request_uri=https%3A%2F%2Fverifier.example%2Freq",
+                appId = null,
+                origin = null,
+                httpClientEngineFactory = mockEngineFactory {
+                    respond(
+                        content = getTruthfulChannel,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(
+                            HttpHeaders.ContentType to listOf(requestObjectMediaType),
+                            HttpHeaders.ContentLength to listOf(streamTotal.toString()),
+                        ),
+                    )
+                },
+            )
+        }
+        assertTrue(getTruthfulErr.message.orEmpty().contains("maximum size"))
+        assertTrue(getTruthfulChannel.isClosedForWrite)
+
+        // 4. Oversized stream on request_uri_method=post
+        var postServed = 0L
+        val postErr = assertFailsWith<IllegalStateException> {
+            uriSchemePresentment(
+                source = harness.presentmentSource,
+                uri = "openid4vp://?request_uri=https%3A%2F%2Fverifier.example%2Freq&request_uri_method=post",
+                appId = null,
+                origin = null,
+                httpClientEngineFactory = mockEngineFactory {
+                    respondStreamingBytes(
+                        scope = backgroundScope,
+                        totalBytes = streamTotal,
+                        chunkSize = chunkBytes,
+                        headers = headersOf(HttpHeaders.ContentType, requestObjectMediaType),
+                    ) { postServed = it }
+                },
+            )
+        }
+        assertTrue(postErr.message.orEmpty().contains("maximum size"))
+        assertTrue(postServed <= requestLimit + 3 * 1024 * 1024L, "POST served $postServed bytes")
+
+        // 5. Non-200 status and wrong Content-Type fail before reading body stream
+        val badStatusChannel = ByteChannel(autoFlush = true)
+        assertFailsWith<IllegalStateException> {
+            uriSchemePresentment(
+                source = harness.presentmentSource,
+                uri = "openid4vp://?request_uri=https%3A%2F%2Fverifier.example%2Freq",
+                appId = null,
+                origin = null,
+                httpClientEngineFactory = mockEngineFactory {
+                    respond(
+                        content = badStatusChannel,
+                        status = HttpStatusCode.InternalServerError,
+                        headers = headersOf(HttpHeaders.ContentType, requestObjectMediaType),
+                    )
+                },
+            )
+        }
+        assertTrue(badStatusChannel.isClosedForWrite)
+
+        val badContentTypeChannel = ByteChannel(autoFlush = true)
+        assertFailsWith<IllegalStateException> {
+            uriSchemePresentment(
+                source = harness.presentmentSource,
+                uri = "openid4vp://?request_uri=https%3A%2F%2Fverifier.example%2Freq",
+                appId = null,
+                origin = null,
+                httpClientEngineFactory = mockEngineFactory {
+                    respond(
+                        content = badContentTypeChannel,
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "text/plain"),
+                    )
+                },
+            )
+        }
+        assertTrue(badContentTypeChannel.isClosedForWrite)
+    }
+
+    @Test
+    fun openId4VpResponseUriAndBestEffortErrorPostBoundResponseBodies() = runTest {
+        val harness = DocumentStoreTestHarness()
+        harness.provisionStandardDocuments()
+        val requestUri = "https://verifier.example/oid4vp/request/abc"
+        val responseUri = "https://verifier.example/oid4vp/response/abc"
+        val requestJwt = createSignedRequestJwt(harness, responseUri)
+        val chunkBytes = 32 * 1024
+        val streamTotal = 8 * 1024 * 1024L
+        val responseLimit = 64 * 1024L
+
+        val approveSource = SimplePresentmentSource(
+            documentStore = harness.documentStore,
+            documentTypeRepository = harness.documentTypeRepository,
+            showConsentPromptFn = ::promptModelSilentConsent,
+            domainsMdocSignature = listOf("mdoc"),
+        )
+
+        // 1. HTTP 200 oversized JSON reply on response_uri
+        var okOversizedServed = 0L
+        val okOversizedErr = assertFailsWith<IllegalStateException> {
+            uriSchemePresentment(
+                source = approveSource,
+                uri = "openid4vp://?request_uri=https%3A%2F%2Fverifier.example%2Foid4vp%2Frequest%2Fabc",
+                appId = null,
+                origin = "https://verifier.example",
+                httpClientEngineFactory = mockEngineFactory { request ->
+                    when (request.url.toString()) {
+                        requestUri -> respond(
+                            content = requestJwt,
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/oauth-authz-req+jwt"),
+                        )
+                        responseUri -> respondStreamingBytes(
+                            scope = backgroundScope,
+                            totalBytes = streamTotal,
+                            chunkSize = chunkBytes,
+                            headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                        ) { okOversizedServed = it }
+                        else -> error("Unexpected URL: ${request.url}")
+                    }
+                },
+            )
+        }
+        assertTrue(okOversizedErr.message.orEmpty().contains("maximum size"))
+        assertTrue(okOversizedServed <= responseLimit + 3 * 1024 * 1024L, "Served $okOversizedServed bytes")
+
+        // 2. HTTP 500 oversized error body on response_uri is truncated safely without full stream read
+        var errOversizedServed = 0L
+        val errOversizedEx = assertFailsWith<IllegalStateException> {
+            uriSchemePresentment(
+                source = approveSource,
+                uri = "openid4vp://?request_uri=https%3A%2F%2Fverifier.example%2Foid4vp%2Frequest%2Fabc",
+                appId = null,
+                origin = "https://verifier.example",
+                httpClientEngineFactory = mockEngineFactory { request ->
+                    when (request.url.toString()) {
+                        requestUri -> respond(
+                            content = requestJwt,
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, "application/oauth-authz-req+jwt"),
+                        )
+                        responseUri -> respondStreamingBytes(
+                            scope = backgroundScope,
+                            totalBytes = streamTotal,
+                            chunkSize = chunkBytes,
+                            fillByte = 'X'.code.toByte(),
+                            status = HttpStatusCode.InternalServerError,
+                            headers = headersOf(HttpHeaders.ContentType, "text/plain"),
+                        ) { errOversizedServed = it }
+                        else -> error("Unexpected URL: ${request.url}")
+                    }
+                },
+            )
+        }
+        val msg = errOversizedEx.message.orEmpty()
+        assertTrue(msg.contains("500"))
+        assertTrue(msg.length <= 1200, "Error snippet should be truncated, length=${msg.length}")
+        assertTrue(errOversizedServed <= 3 * 1024 * 1024L, "Served $errOversizedServed bytes")
+
+        // 3. Best-effort Section 8.5 error POST also bounds oversized 200 and non-200 responses
+        val cancelSource = SimplePresentmentSource(
+            documentStore = harness.documentStore,
+            documentTypeRepository = harness.documentTypeRepository,
+            showConsentPromptFn = { _, _, _, _, _ -> null },
+            domainsMdocSignature = listOf("mdoc"),
+        )
+        for (errorPostStatus in listOf(HttpStatusCode.OK, HttpStatusCode.BadGateway)) {
+            var errorPostRequested = false
+            var errorPostServed = 0L
+            assertFailsWith<PresentmentCanceledException> {
+                uriSchemePresentment(
+                    source = cancelSource,
+                    uri = "openid4vp://?request_uri=https%3A%2F%2Fverifier.example%2Foid4vp%2Frequest%2Fabc",
+                    appId = null,
+                    origin = "https://verifier.example",
+                    sendErrorResponse = true,
+                    onBeforeSendErrorResponse = {},
+                    httpClientEngineFactory = mockEngineFactory { request ->
+                        when (request.url.toString()) {
+                            requestUri -> respond(
+                                content = requestJwt,
+                                status = HttpStatusCode.OK,
+                                headers = headersOf(HttpHeaders.ContentType, "application/oauth-authz-req+jwt"),
+                            )
+                            responseUri -> {
+                                errorPostRequested = true
+                                respondStreamingBytes(
+                                    scope = backgroundScope,
+                                    totalBytes = streamTotal,
+                                    chunkSize = chunkBytes,
+                                    status = errorPostStatus,
+                                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                                ) { errorPostServed = it }
+                            }
+                            else -> error("Unexpected URL: ${request.url}")
+                        }
+                    },
+                )
+            }
+            assertTrue(
+                errorPostRequested,
+                "Expected Section 8.5 error POST to response_uri for status $errorPostStatus",
+            )
+            assertTrue(
+                errorPostServed in 1L..(responseLimit + 3 * 1024 * 1024L),
+                "Best-effort error POST ($errorPostStatus) served $errorPostServed bytes",
+            )
+        }
+    }
+
+    @Test
+    fun mdocAnnexARejectsOversizedInitialAndLoopResponsesAndBadStatus() = runTest {
+        val harness = DocumentStoreTestHarness()
+        harness.provisionStandardDocuments()
+        val source = SimplePresentmentSource(
+            documentStore = harness.documentStore,
+            documentTypeRepository = harness.documentTypeRepository,
+            showConsentPromptFn = ::promptModelSilentConsent,
+            domainsMdocSignature = listOf("mdoc"),
+        )
+
+        val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val readerUrl = "https://reader.example/session"
+        val readerEngagement = buildDeviceEngagement(eDeviceKey = eReaderKey.publicKey) {
+            addConnectionMethod(MdocConnectionMethod.Http(uri = readerUrl))
+        }
+        val readerEngagementEncoded = Cbor.encode(readerEngagement.toDataItem())
+        val mdocUri = "mdoc://${readerEngagementEncoded.toBase64Url()}"
+        val chunkBytes = 64 * 1024
+        val streamTotal = 10 * 1024 * 1024L
+        val annexALimit = 1 * 1024 * 1024L
+
+        // 1. Initial POST oversized streaming response
+        var initialOversizedServed = 0L
+        val initialErr = assertFailsWith<IllegalStateException> {
+            uriSchemePresentment(
+                source = source,
+                uri = mdocUri,
+                appId = null,
+                origin = null,
+                httpClientEngineFactory = mockEngineFactory {
+                    respondStreamingBytes(
+                        scope = backgroundScope,
+                        totalBytes = streamTotal,
+                        chunkSize = chunkBytes,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Cbor.toString()),
+                    ) { initialOversizedServed = it }
+                },
+            )
+        }
+        assertTrue(initialErr.message.orEmpty().contains("maximum size"))
+        assertTrue(initialOversizedServed <= annexALimit + 3 * 1024 * 1024L, "Served $initialOversizedServed bytes")
+
+        // 2. Initial POST non-200 skips body
+        val initialBadStatusChannel = ByteChannel(autoFlush = true)
+        assertFailsWith<IllegalStateException> {
+            uriSchemePresentment(
+                source = source,
+                uri = mdocUri,
+                appId = null,
+                origin = null,
+                httpClientEngineFactory = mockEngineFactory {
+                    respond(
+                        content = initialBadStatusChannel,
+                        status = HttpStatusCode.BadGateway,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Cbor.toString()),
+                    )
+                },
+            )
+        }
+        assertTrue(initialBadStatusChannel.isClosedForWrite)
+
+        // 3. Subsequent loop POST oversized streaming response after serving one valid DeviceRequest
+        var loopCallCount = 0
+        var loopOversizedServed = 0L
+        val loopErr = assertFailsWith<IllegalStateException> {
+            uriSchemePresentment(
+                source = source,
+                uri = mdocUri,
+                appId = null,
+                origin = null,
+                httpClientEngineFactory = mockEngineFactory { request ->
+                    loopCallCount++
+                    if (loopCallCount == 1) {
+                        val requestMap = Cbor.decode(ByteString(request.body.toByteArray()))
+                        val deviceEngagementBytesDataItem = requestMap["deviceEngagementBytes"]
+                        val deviceEngagement = DeviceEngagement.fromDataItem(
+                            deviceEngagementBytesDataItem.asTaggedEncodedCbor
+                        )
+                        val engagementToApp = Bstr(
+                            Crypto.digest(
+                                Algorithm.SHA256,
+                                Cbor.encode(
+                                    Tagged(
+                                        tagNumber = Tagged.ENCODED_CBOR,
+                                        taggedItem = Bstr(readerEngagementEncoded),
+                                    )
+                                )
+                            )
+                        )
+                        val sessionTranscript = buildCborArray {
+                            add(deviceEngagementBytesDataItem)
+                            add(Cbor.decode(readerEngagement.eDeviceKeyBytes))
+                            add(engagementToApp)
+                        }
+                        val readerSessionEncryption = SessionEncryption(
+                            role = MdocRole.MDOC_READER,
+                            eSelfKey = eReaderKey,
+                            remotePublicKey = deviceEngagement.eDeviceKey,
+                            encodedSessionTranscript = Cbor.encode(sessionTranscript),
+                        ).apply {
+                            setSendSessionEstablishment(false)
+                        }
+                        val deviceRequest = buildDeviceRequest(sessionTranscript = sessionTranscript) {
+                            addDocRequest(
+                                docType = DrivingLicense.MDL_DOCTYPE,
+                                nameSpaces = mapOf(DrivingLicense.MDL_NAMESPACE to mapOf("given_name" to false)),
+                            )
+                        }
+                        val encryptedRequest = readerSessionEncryption.use {
+                            it.encryptMessage(
+                                messagePlaintext = Cbor.encode(deviceRequest.toDataItem()),
+                                statusCode = null,
+                            )
+                        }
+                        respond(
+                            content = encryptedRequest.toByteArray(),
+                            status = HttpStatusCode.OK,
+                            headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Cbor.toString()),
+                        )
+                    } else {
+                        respondStreamingBytes(
+                            scope = backgroundScope,
+                            totalBytes = streamTotal,
+                            chunkSize = chunkBytes,
+                            headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Cbor.toString()),
+                        ) { loopOversizedServed = it }
+                    }
+                },
+            )
+        }
+        assertEquals(2, loopCallCount)
+        assertTrue(loopErr.message.orEmpty().contains("maximum size"))
+        assertTrue(loopOversizedServed <= annexALimit + 3 * 1024 * 1024L, "Served $loopOversizedServed bytes")
+    }
+
+    @Test
+    fun uriSchemePresentmentEnforcesPositiveHttpTimeoutOnOpenId4VpAndAnnexA() = runTest {
+        val harness = DocumentStoreTestHarness()
+        harness.initialize()
+
+        var requestsMade = 0
+        val unusedFactory = mockEngineFactory {
+            requestsMade++
+            error("Must not perform HTTP calls for invalid timeout")
+        }
+        for (badTimeout in listOf(Duration.ZERO, (-1).seconds, Duration.INFINITE)) {
+            assertFailsWith<IllegalArgumentException> {
+                uriSchemePresentment(
+                    source = harness.presentmentSource,
+                    uri = "openid4vp://?request_uri=https%3A%2F%2Fverifier.example%2Freq",
+                    appId = null,
+                    origin = null,
+                    httpClientEngineFactory = unusedFactory,
+                    httpTimeout = badTimeout,
+                )
+            }
+        }
+        assertEquals(0, requestsMade)
+
+        withContext(Dispatchers.Default) {
+            val oid4vpEngines = mutableListOf<HttpClientEngine>()
+            var oid4vpTelemetry: PresentmentTelemetry? = null
+            val stalledOpenId4VpFactory = object : HttpClientEngineFactory<MockEngineConfig> {
+                override fun create(block: MockEngineConfig.() -> Unit): HttpClientEngine =
+                    MockEngine {
+                        CompletableDeferred<Unit>().await()
+                        error("unreachable")
+                    }.also { oid4vpEngines.add(it) }
+            }
+            val oid4vpErr = assertFailsWith<IllegalStateException> {
+                uriSchemePresentment(
+                    source = harness.presentmentSource,
+                    uri = "openid4vp://?request_uri=https%3A%2F%2Fverifier.example%2Freq",
+                    appId = null,
+                    origin = null,
+                    httpClientEngineFactory = stalledOpenId4VpFactory,
+                    onTelemetry = { oid4vpTelemetry = it },
+                    httpTimeout = 100.milliseconds,
+                )
+            }
+            assertTrue(oid4vpErr.message.orEmpty().contains("timed out"))
+            assertNotNull(oid4vpTelemetry)
+            assertFalse(oid4vpEngines.single().isActive)
+
+            val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P256)
+            val readerEngagement = buildDeviceEngagement(eDeviceKey = eReaderKey.publicKey) {
+                addConnectionMethod(MdocConnectionMethod.Http(uri = "https://reader.example/session"))
+            }
+            val mdocUri = "mdoc://${Cbor.encode(readerEngagement.toDataItem()).toBase64Url()}"
+            val mdocEngines = mutableListOf<HttpClientEngine>()
+            var mdocTelemetry: PresentmentTelemetry? = null
+            val stalledMdocFactory = object : HttpClientEngineFactory<MockEngineConfig> {
+                override fun create(block: MockEngineConfig.() -> Unit): HttpClientEngine =
+                    MockEngine {
+                        CompletableDeferred<Unit>().await()
+                        error("unreachable")
+                    }.also { mdocEngines.add(it) }
+            }
+            val mdocErr = assertFailsWith<IllegalStateException> {
+                uriSchemePresentment(
+                    source = harness.presentmentSource,
+                    uri = mdocUri,
+                    appId = null,
+                    origin = null,
+                    httpClientEngineFactory = stalledMdocFactory,
+                    onTelemetry = { mdocTelemetry = it },
+                    httpTimeout = 100.milliseconds,
+                )
+            }
+            assertTrue(mdocErr.message.orEmpty().contains("timed out"))
+            assertNotNull(mdocTelemetry)
+            assertFalse(mdocEngines.single().isActive)
+        }
     }
 }

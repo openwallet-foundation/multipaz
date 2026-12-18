@@ -3,6 +3,9 @@ package org.multipaz.provisioning.openid4vci
 import io.ktor.client.HttpClient
 import io.ktor.http.Url
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -92,14 +95,19 @@ internal sealed class CredentialOffer {
                         ?: throw IllegalStateException("Neither 'credential_offer' nor 'credential_offer_uri' are given")
                     validateExternalHttpsUrl(url, "credential_offer_uri")
                     Logger.d(TAG, "Fetching credential offer from URI: $url")
-                    readBoundedBytes(
-                        httpClient = httpClient,
-                        uri = url,
-                        maxBytes = MAX_OPENID4VCI_OFFER_BYTES,
-                        label = "Credential offer",
-                        throwOnNonOk = true,
-                        validateRedirectTarget = true,
-                    )!!.decodeToString()
+                    try {
+                        readBoundedBytes(
+                            httpClient = httpClient,
+                            uri = url,
+                            maxBytes = MAX_OPENID4VCI_OFFER_BYTES,
+                            label = "Credential offer",
+                            throwOnNonOk = true,
+                            validateRedirectTarget = true,
+                        )!!.decodeToString()
+                    } catch (err: TimeoutCancellationException) {
+                        currentCoroutineContext().ensureActive()
+                        throw IllegalStateException("Credential offer HTTP request timed out", err)
+                    }
                 }
                 val json = Json.parseToJsonElementBounded(credentialOfferString).jsonObject
                 Logger.dJson(TAG, "Parsed credential offer", json)

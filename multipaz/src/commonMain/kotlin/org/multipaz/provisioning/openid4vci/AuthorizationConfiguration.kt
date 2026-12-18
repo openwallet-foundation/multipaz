@@ -1,9 +1,9 @@
 package org.multipaz.provisioning.openid4vci
 
 import io.ktor.client.HttpClient
-import io.ktor.client.request.get
-import io.ktor.client.statement.readRawBytes
+import io.ktor.client.request.prepareGet
 import io.ktor.http.HttpStatusCode
+import kotlinx.io.bytestring.decodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -13,6 +13,8 @@ import org.multipaz.openid.wellKnown
 import org.multipaz.rpc.backend.BackendEnvironment
 import org.multipaz.util.Logger
 import org.multipaz.util.parseToJsonElementBounded
+import org.multipaz.util.readBodyBounded
+import kotlin.time.Duration
 
 internal data class AuthorizationConfiguration(
     val identifier: String,
@@ -33,7 +35,8 @@ internal data class AuthorizationConfiguration(
             clientPreferences: OpenID4VCIClientPreferences,
             // TODO: Out-of-spec inline metadata from unmerged OpenID4VCI PR #476
             //  (https://github.com/openid/OpenID4VCI/pull/476). Remove once standardized/no longer needed.
-            authorizationServerMetadata: JsonObject? = null
+            authorizationServerMetadata: JsonObject? = null,
+            httpTimeout: Duration = OPENID4VCI_REQUEST_TIMEOUT,
         ): AuthorizationConfiguration {
             validateHttpsUrl(url, "Authorization server URL")
             val metadata = if (authorizationServerMetadata != null) {
@@ -48,11 +51,20 @@ internal data class AuthorizationConfiguration(
                 // Fetch issuer metadata
                 val metadataUrl = wellKnown(url, "oauth-authorization-server", dropTrailingSlash = true)
                 Logger.d(TAG, "Fetching authorization server metadata from $metadataUrl")
-                val metadataRequest = httpClient.get(metadataUrl) {}
-                if (metadataRequest.status != HttpStatusCode.OK) {
-                    throw IllegalStateException("Invalid issuer, no $metadataUrl")
+                val metadataText = withOpenId4VciTimeout(
+                    timeout = httpTimeout,
+                    label = "Authorization server metadata",
+                ) {
+                    httpClient.prepareGet(metadataUrl).execute { metadataRequest ->
+                        if (metadataRequest.status != HttpStatusCode.OK) {
+                            throw IllegalStateException("Invalid issuer, no $metadataUrl")
+                        }
+                        metadataRequest.readBodyBounded(
+                            maxBytes = MAX_OPENID4VCI_METADATA_BYTES,
+                            label = "Authorization server metadata",
+                        ).decodeToString()
+                    }
                 }
-                val metadataText = metadataRequest.readRawBytes().decodeToString()
                 val parsed = Json.parseToJsonElementBounded(metadataText).jsonObject
                 Logger.dJson(TAG, "Received authorization server metadata", parsed)
                 parsed

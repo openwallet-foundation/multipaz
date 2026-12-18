@@ -1,11 +1,11 @@
 package org.multipaz.provisioning.openid4vci
 
 import io.ktor.client.HttpClient
-import io.ktor.client.request.get
-import io.ktor.client.statement.readRawBytes
+import io.ktor.client.request.prepareGet
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.io.bytestring.decodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -17,6 +17,7 @@ import org.multipaz.provisioning.KeyBindingType
 import org.multipaz.provisioning.ProvisioningMetadata
 import org.multipaz.util.Logger
 import org.multipaz.util.parseToJsonElementBounded
+import org.multipaz.util.readBodyBounded
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -91,6 +92,7 @@ internal data class IssuerConfiguration(
             credentialIssuerMetadata: JsonObject? = null,
             clock: Clock = Clock.System,
             selectedConfigurationId: String? = null,
+            httpTimeout: Duration = OPENID4VCI_REQUEST_TIMEOUT,
         ): IssuerConfiguration {
             validateHttpsUrl(url, "Issuer URL")
             val cacheKey = CacheKey(url, clientPreferences)
@@ -120,11 +122,20 @@ internal data class IssuerConfiguration(
                 // Fetch issuer metadata
                 val issuerMetadataUrl = wellKnown(url, "openid-credential-issuer")
                 Logger.d(TAG, "Fetching issuer metadata from $issuerMetadataUrl")
-                val issuerMetadataRequest = httpClient.get(issuerMetadataUrl) {}
-                if (issuerMetadataRequest.status != HttpStatusCode.OK) {
-                    throw IllegalStateException("Invalid issuer, no $issuerMetadataUrl")
+                val credentialMetadataText = withOpenId4VciTimeout(
+                    timeout = httpTimeout,
+                    label = "Issuer metadata",
+                ) {
+                    httpClient.prepareGet(issuerMetadataUrl).execute { issuerMetadataRequest ->
+                        if (issuerMetadataRequest.status != HttpStatusCode.OK) {
+                            throw IllegalStateException("Invalid issuer, no $issuerMetadataUrl")
+                        }
+                        issuerMetadataRequest.readBodyBounded(
+                            maxBytes = MAX_OPENID4VCI_METADATA_BYTES,
+                            label = "Issuer metadata",
+                        ).decodeToString()
+                    }
                 }
-                val credentialMetadataText = issuerMetadataRequest.readRawBytes().decodeToString()
                 val parsed = Json.parseToJsonElementBounded(credentialMetadataText).jsonObject
                 Logger.dJson(TAG, "Received issuer metadata", parsed)
                 parsed

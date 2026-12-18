@@ -10,6 +10,7 @@ import io.ktor.http.headersOf
 import io.ktor.utils.io.ByteChannel
 import io.ktor.utils.io.ByteReadChannel
 import io.ktor.utils.io.writeFully
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
@@ -47,14 +48,17 @@ import org.multipaz.webtoken.buildJwt
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
@@ -1068,7 +1072,7 @@ class CachingRevocationCheckerTest {
             atTime = now,
         )
         assertNotNull(aggHeaderlessRes.error)
-        assertTrue(aggHeaderlessRes.error!!.message!!.contains("maximum size"))
+        assertTrue(aggHeaderlessRes.error.message?.contains("maximum size") == true)
 
         val aggSpoofedRes = checker.prefetchFromAggregationUri(
             aggregationUri = aggSpoofedUri,
@@ -1076,7 +1080,7 @@ class CachingRevocationCheckerTest {
             atTime = now,
         )
         assertNotNull(aggSpoofedRes.error)
-        assertTrue(aggSpoofedRes.error!!.message!!.contains("maximum size"))
+        assertTrue(aggSpoofedRes.error.message?.contains("maximum size") == true)
 
         val statusHeaderlessRes = checker.check(
             revocationStatus = RevocationStatus.StatusList(idx = 0, uri = statusHeaderlessUri, certificate = null),
@@ -1099,5 +1103,60 @@ class CachingRevocationCheckerTest {
         assertEquals(RevocationCheckState.UNKNOWN, statusSpoofedRes.state)
         assertFalse(statusSpoofedRes.isTrusted)
         assertTrue(statusSpoofedRes.error?.message?.contains("maximum size") == true)
+    }
+
+    @Test
+    fun stalledRevocationFetchesTimeOutWithoutHttpTimeoutPlugin() = runTest {
+        val dsKey = createTestDsKey()
+        val iacaCert = dsKey.certChain.certificates.last()
+        val now = Instant.fromEpochSeconds(Clock.System.now().epochSeconds)
+
+        val bareClient = HttpClient(MockEngine {
+            CompletableDeferred<Unit>().await()
+            error("unreachable")
+        })
+        try {
+            for (badTimeout in listOf(Duration.ZERO, (-1).seconds, Duration.INFINITE)) {
+                assertFailsWith<IllegalArgumentException> {
+                    CachingRevocationChecker(
+                        storage = EphemeralStorage(),
+                        httpClient = bareClient,
+                        httpTimeout = badTimeout,
+                    )
+                }
+            }
+
+            val checker = CachingRevocationChecker(
+                storage = EphemeralStorage(),
+                httpClient = bareClient,
+                httpTimeout = 100.milliseconds,
+                useETag = false,
+                useLastModified = false,
+            )
+
+            val aggResult = checker.prefetchFromAggregationUri(
+                aggregationUri = "https://issuer.example/agg-stalled",
+                issuerCert = iacaCert,
+                atTime = now,
+            )
+            assertNotNull(aggResult.error)
+            assertTrue(aggResult.error.message.orEmpty().contains("timed out"))
+
+            val checkResult = checker.check(
+                revocationStatus = RevocationStatus.StatusList(
+                    idx = 0,
+                    uri = "https://issuer.example/status-stalled",
+                    certificate = null,
+                ),
+                issuerCert = iacaCert,
+                onlyTrusted = true,
+                atTime = now,
+            )
+            assertEquals(RevocationCheckState.UNKNOWN, checkResult.state)
+            assertFalse(checkResult.isTrusted)
+            assertTrue(checkResult.error?.message.orEmpty().contains("timed out"))
+        } finally {
+            bareClient.close()
+        }
     }
 }

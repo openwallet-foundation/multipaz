@@ -1,12 +1,13 @@
 package org.multipaz.presentment
 
 import io.ktor.client.HttpClient
-import io.ktor.client.call.body
 import io.ktor.client.engine.HttpClientEngineFactory
+import io.ktor.client.plugins.HttpRequestTimeoutException
 import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.timeout
 import io.ktor.client.request.accept
-import io.ktor.client.request.get
-import io.ktor.client.request.post
+import io.ktor.client.request.prepareGet
+import io.ktor.client.request.preparePost
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.http.ContentType
@@ -16,6 +17,12 @@ import io.ktor.http.Url
 import io.ktor.http.contentType
 import io.ktor.http.formUrlEncode
 import io.ktor.http.parseUrlEncodedParameters
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.io.bytestring.decodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -43,7 +50,6 @@ import org.multipaz.mdoc.request.DeviceRequest
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.mdoc.sessionencryption.SessionEncryption
 import org.multipaz.openid.OpenID4VP
-import org.multipaz.util.wrapAsByteStringUnsafe
 import org.multipaz.openid.OpenID4VPErrorCode
 import org.multipaz.openid.OpenID4VPWalletMetadata
 import org.multipaz.openid.dcql.DcqlQuery
@@ -55,23 +61,70 @@ import org.multipaz.util.Constants
 import org.multipaz.util.Logger
 import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.fromBase64Url
+import org.multipaz.util.readBodyBounded
+import org.multipaz.util.readBodyPrefixBounded
 import org.multipaz.util.toBase64UrlBytes
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.random.Random
 import kotlin.time.Clock
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 private const val TAG = "uriSchemePresentment"
+private const val MAX_REQUEST_OBJECT_BYTES = 1 * 1024 * 1024
+private const val MAX_REDIRECT_URI_RESPONSE_BYTES = 64 * 1024
+private const val MAX_ERROR_BODY_SNIPPET_BYTES = 4 * 1024
+private const val MAX_ANNEX_A_RESPONSE_BYTES = 1 * 1024 * 1024
+private val DEFAULT_HTTP_TIMEOUT: Duration = 30.seconds
+private val MAX_ERROR_POST_HTTP_TIMEOUT: Duration = 10.seconds
+
+private suspend inline fun <T> executeBoundedHttpCall(
+    httpTimeout: Duration,
+    block: () -> T,
+): T = try {
+    block()
+} catch (e: HttpRequestTimeoutException) {
+    throw IllegalStateException("HTTP request timed out after $httpTimeout", e)
+}
+
+private suspend fun closeHttpClient(client: HttpClient?) {
+    if (client == null) {
+        return
+    }
+    try {
+        client.close()
+        // Ktor's HttpClient.close() marks clientJob completing and closes the engine asynchronously
+        // once in-flight request-timeout coroutines finish unwinding on the engine dispatcher.
+        // Switch to Dispatchers.Default so wall-clock timeout applies even inside runTest virtual time.
+        withContext(NonCancellable + Dispatchers.Default) {
+            withTimeoutOrNull(5.seconds) {
+                client.coroutineContext[Job]?.join()
+            }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Logger.w(TAG, "Failed closing HttpClient", e)
+    }
+}
 
 private suspend fun parseRedirectUriResponse(
     httpResponse: HttpResponse,
     targetUri: String,
 ): String? {
-    val bodyText = (httpResponse.body() as ByteArray).decodeToString()
-    check(httpResponse.status == HttpStatusCode.OK) {
-        val truncatedBody = bodyText.take(1024)
-        "Unexpected HTTP response ${httpResponse.status} from $targetUri: $truncatedBody"
+    if (httpResponse.status != HttpStatusCode.OK) {
+        val truncatedBody = httpResponse
+            .readBodyPrefixBounded(MAX_ERROR_BODY_SNIPPET_BYTES)
+            .decodeToString()
+            .take(1024)
+        throw IllegalStateException(
+            "Unexpected HTTP response ${httpResponse.status} from $targetUri: $truncatedBody"
+        )
     }
+    val bodyText = httpResponse
+        .readBodyBounded(MAX_REDIRECT_URI_RESPONSE_BYTES, "OpenID4VP response_uri")
+        .decodeToString()
     if (bodyText.isBlank()) {
         return null
     }
@@ -133,6 +186,7 @@ private suspend fun postOpenID4VPErrorBestEffort(
     responseUri: String,
     authorizationRequest: AuthorizationRequest,
     errorCode: String,
+    httpTimeout: Duration,
     onErrorRedirectUri: (redirectUri: String) -> Unit,
 ) {
     val errorBody = AuthorizationResponse.Error(
@@ -140,13 +194,17 @@ private suspend fun postOpenID4VPErrorBestEffort(
         state = authorizationRequest.state,
     ).toDirectPostParams().toFormUrlEncodedBytes()
     try {
-        val errorResponse = httpClient.post(responseUri) {
+        val errorTimeout = minOf(httpTimeout, MAX_ERROR_POST_HTTP_TIMEOUT)
+        val errRedirectUri = httpClient.preparePost(responseUri) {
+            timeout {
+                requestTimeoutMillis = errorTimeout.inWholeMilliseconds
+            }
             contentType(ContentType.Application.FormUrlEncoded)
             setBody(errorBody)
+        }.execute { errorResponse ->
+            parseRedirectUriResponse(errorResponse, responseUri)
         }
-        parseRedirectUriResponse(errorResponse, responseUri)?.let { errRedirectUri ->
-            onErrorRedirectUri(errRedirectUri)
-        }
+        errRedirectUri?.let { onErrorRedirectUri(it) }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -199,16 +257,19 @@ internal fun parseQueryParameters(uri: String) = uri.substringAfter('?', "").par
  * @param onErrorRedirectUri optional callback invoked with a validated `https://` `redirect_uri`
  *   returned by `response_uri` in response to an OpenID4VP Section 8.5 error POST.
  * @param random source of randomness used to generate `wallet_nonce` for `request_uri_method=post`.
+ * @param httpTimeout timeout applied to each HTTP request. Must be finite and at least 1 ms.
  * @return the redirect URI, caller should open this in the user's default browser.
- * @throws IllegalArgumentException if the launch URI or Request Object parameters are invalid, or
- *   if [sendErrorResponse] is `true` without [onBeforeSendErrorResponse].
+ * @throws IllegalArgumentException if [httpTimeout] is not finite or is less than 1 ms, if the
+ *   launch URI or Request Object parameters are invalid, or if [sendErrorResponse] is `true`
+ *   without [onBeforeSendErrorResponse].
  * @throws AuthenticationFailedException if user authentication failed or was canceled.
  * @throws FaceNotMatchedException if face matching failed or was canceled.
  * @throws PresentmentCanceledException if the user canceled in a consent prompt.
  * @throws PresentmentCannotSatisfyRequestException if it's not possible to satisfy the request.
  * @throws TransactionDataRendererNotAvailableException if the request holds a transaction type
  *   with no renderer in [source]'s transaction data renderer repository.
- * @throws IllegalStateException if the HTTP exchange, request object, or credential state is invalid.
+ * @throws IllegalStateException if the HTTP exchange fails, times out, or exceeds size limits, or
+ *   if the request object or credential state is invalid.
  */
 @Throws(
     AuthenticationFailedException::class,
@@ -233,7 +294,11 @@ suspend fun uriSchemePresentment(
     onBeforeSendErrorResponse: (suspend (error: Exception) -> Unit)? = null,
     onErrorRedirectUri: (redirectUri: String) -> Unit = {},
     random: Random = Crypto.secureRandom,
+    httpTimeout: Duration = DEFAULT_HTTP_TIMEOUT,
 ): String? {
+    require(httpTimeout.isFinite() && httpTimeout >= 1.milliseconds) {
+        "httpTimeout must be finite and at least 1ms, got $httpTimeout"
+    }
     require(!uri.startsWith(ReaderEngagement.QR_URI_PREFIX, ignoreCase = true)) {
         "Reader QR URIs ('${ReaderEngagement.QR_URI_PREFIX}...') use proximity BLE; " +
             "call Iso18013ReaderQrPresentment() instead"
@@ -250,7 +315,8 @@ suspend fun uriSchemePresentment(
             origin = origin,
             httpClientEngineFactory = httpClientEngineFactory,
             onDocumentsInFocus = onDocumentsInFocus,
-            onTelemetry = onTelemetry
+            onTelemetry = onTelemetry,
+            httpTimeout = httpTimeout,
         )
     }
     val startTime = Clock.System.now()
@@ -276,13 +342,15 @@ suspend fun uriSchemePresentment(
 
         val httpClient = HttpClient(httpClientEngineFactory) {
             followRedirects = false
-            install(HttpTimeout)
+            install(HttpTimeout) {
+                requestTimeoutMillis = httpTimeout.inWholeMilliseconds
+            }
         }
         createdHttpClient = httpClient
         val requestObjectMediaType = ContentType("application", "oauth-authz-req+jwt")
         var sentWalletNonce: String? = null
         val tBeforeFetch = Clock.System.now()
-        val httpResponse = when (requestUriMethod) {
+        val requestStatement = when (requestUriMethod) {
             "post" -> {
                 val generatedNonce = random.nextBytes(16).toBase64UrlBytes()
                 sentWalletNonce = generatedNonce
@@ -296,26 +364,32 @@ suspend fun uriSchemePresentment(
                     )
                     append("wallet_nonce", generatedNonce)
                 }.formUrlEncode().encodeToByteArray()
-                httpClient.post(requestUri) {
+                httpClient.preparePost(requestUri) {
                     contentType(ContentType.Application.FormUrlEncoded)
                     accept(requestObjectMediaType)
                     setBody(postBody)
                 }
             }
-            "get" -> httpClient.get(requestUri) {
+            "get" -> httpClient.prepareGet(requestUri) {
                 accept(requestObjectMediaType)
             }
             else -> throw IllegalArgumentException("Unexpected method $requestUriMethod")
         }
-        check(httpResponse.status == HttpStatusCode.OK) {
-            "Unexpected HTTP response ${httpResponse.status} from $requestUri"
+        val reqJwtBytes = executeBoundedHttpCall(httpTimeout) {
+            requestStatement.execute { httpResponse ->
+                check(httpResponse.status == HttpStatusCode.OK) {
+                    "Unexpected HTTP response ${httpResponse.status} from $requestUri"
+                }
+                val requestContentType = httpResponse.contentType()
+                check(requestContentType != null && requestContentType.match(requestObjectMediaType)) {
+                    "Expected $requestObjectMediaType, got $requestContentType"
+                }
+                httpResponse.readBodyBounded(
+                    maxBytes = MAX_REQUEST_OBJECT_BYTES,
+                    label = "OpenID4VP Request Object",
+                )
+            }
         }
-        val requestContentType = httpResponse.contentType()
-        check(requestContentType != null && requestContentType.match(requestObjectMediaType)) {
-            "Expected $requestObjectMediaType, got $requestContentType"
-        }
-
-        val reqJwtBytes = httpResponse.body() as ByteArray
         waitingForRequestTime = Clock.System.now() - tBeforeFetch
         requestSizeBytes = reqJwtBytes.size
         reqJwt = reqJwtBytes.decodeToString()
@@ -403,6 +477,7 @@ suspend fun uriSchemePresentment(
                         responseUri = responseUri,
                         authorizationRequest = authRequest,
                         errorCode = errorCode,
+                        httpTimeout = httpTimeout,
                         onErrorRedirectUri = onErrorRedirectUri,
                     )
                 }
@@ -425,23 +500,20 @@ suspend fun uriSchemePresentment(
         responseSizeBytes = postBodyBytes.size
 
         val tBeforePost = Clock.System.now()
-        val postResponseResponse = httpClient.post(responseUri) {
-            contentType(ContentType.Application.FormUrlEncoded)
-            setBody(postBodyBytes)
+        redirectUri = executeBoundedHttpCall(httpTimeout) {
+            httpClient.preparePost(responseUri) {
+                contentType(ContentType.Application.FormUrlEncoded)
+                setBody(postBodyBytes)
+            }.execute { postResponse ->
+                parseRedirectUriResponse(postResponse, responseUri)
+            }
         }
         sendingResponseTime = Clock.System.now() - tBeforePost
-        redirectUri = parseRedirectUriResponse(postResponseResponse, responseUri)
     } catch (e: Throwable) {
         outcome = classifyPresentmentException(e)
         throw e
     } finally {
-        try {
-            createdHttpClient?.close()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Logger.w(TAG, "Failed closing HttpClient", e)
-        }
+        closeHttpClient(createdHttpClient)
         telemetry = PresentmentTelemetry(
             protocol = PresentmentProtocol.URI_SCHEME_OPENID4VP,
             outcome = outcome,
@@ -489,6 +561,7 @@ private suspend fun mdocUriSchemePresentment(
     httpClientEngineFactory: HttpClientEngineFactory<*>,
     onDocumentsInFocus: (documents: List<Document>) -> Unit = {},
     onTelemetry: (telemetry: PresentmentTelemetry) -> Unit = {},
+    httpTimeout: Duration = DEFAULT_HTTP_TIMEOUT,
 ): String? {
     val startTime = Clock.System.now()
     var outcome = PresentmentOutcome.SUCCESS
@@ -551,7 +624,9 @@ private suspend fun mdocUriSchemePresentment(
 
         val httpClient = HttpClient(httpClientEngineFactory) {
             followRedirects = false
-            install(HttpTimeout)
+            install(HttpTimeout) {
+                requestTimeoutMillis = httpTimeout.inWholeMilliseconds
+            }
         }
         createdHttpClient = httpClient
         val deviceEngagementBytesDataItem = Tagged(
@@ -591,14 +666,20 @@ private suspend fun mdocUriSchemePresentment(
         createdSessionEncryption = sessionEncryption
 
         val tBeforeInitialPost = Clock.System.now()
-        val initialResponse = httpClient.post(readerUrl) {
-            contentType(ContentType.Application.Cbor)
-            setBody(Cbor.encode(deviceEngagementMessage).toByteArray())
+        var sessionMessage = executeBoundedHttpCall(httpTimeout) {
+            httpClient.preparePost(readerUrl) {
+                contentType(ContentType.Application.Cbor)
+                setBody(Cbor.encode(deviceEngagementMessage).toByteArray())
+            }.execute { initialResponse ->
+                if (initialResponse.status != HttpStatusCode.OK) {
+                    throw IllegalStateException("Unexpected HTTP response ${initialResponse.status} from reader")
+                }
+                initialResponse.readBodyBounded(
+                    maxBytes = MAX_ANNEX_A_RESPONSE_BYTES,
+                    label = "ISO 18013-7 Annex A",
+                )
+            }
         }
-        if (initialResponse.status != HttpStatusCode.OK) {
-            throw IllegalStateException("Unexpected HTTP response ${initialResponse.status} from reader")
-        }
-        var sessionMessage = initialResponse.body<ByteArray>().wrapAsByteStringUnsafe()
         waitingForRequestTime = Clock.System.now() - tBeforeInitialPost
 
         while (true) {
@@ -656,14 +737,20 @@ private suspend fun mdocUriSchemePresentment(
                 responseObject.durationResponseGeneration + (Clock.System.now() - encryptStartTime)
 
             val tBeforeResponsePost = Clock.System.now()
-            val postResponse = httpClient.post(readerUrl) {
-                contentType(ContentType.Application.Cbor)
-                setBody(encryptedResponse.toByteArray())
+            sessionMessage = executeBoundedHttpCall(httpTimeout) {
+                httpClient.preparePost(readerUrl) {
+                    contentType(ContentType.Application.Cbor)
+                    setBody(encryptedResponse.toByteArray())
+                }.execute { postResponse ->
+                    if (postResponse.status != HttpStatusCode.OK) {
+                        throw IllegalStateException("Unexpected HTTP response ${postResponse.status} from reader")
+                    }
+                    postResponse.readBodyBounded(
+                        maxBytes = MAX_ANNEX_A_RESPONSE_BYTES,
+                        label = "ISO 18013-7 Annex A",
+                    )
+                }
             }
-            if (postResponse.status != HttpStatusCode.OK) {
-                throw IllegalStateException("Unexpected HTTP response ${postResponse.status} from reader")
-            }
-            sessionMessage = postResponse.body<ByteArray>().wrapAsByteStringUnsafe()
             sendingResponseTime = (sendingResponseTime ?: Duration.ZERO) + (Clock.System.now() - tBeforeResponsePost)
 
             numRequestsServed += 1
@@ -695,13 +782,7 @@ private suspend fun mdocUriSchemePresentment(
         } catch (e: Exception) {
             Logger.w(TAG, "Failed closing ephemeral device key", e)
         }
-        try {
-            createdHttpClient?.close()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Logger.w(TAG, "Failed closing HttpClient", e)
-        }
+        closeHttpClient(createdHttpClient)
         telemetry = PresentmentTelemetry(
             protocol = PresentmentProtocol.ISO_18013_7_ANNEX_A,
             outcome = outcome,
