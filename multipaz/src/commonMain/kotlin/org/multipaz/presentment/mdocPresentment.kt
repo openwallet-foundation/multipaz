@@ -855,6 +855,7 @@ internal suspend fun computeTransactionResponse(
     val groupedByNamespace = mutableMapOf<String, MutableMap<String, DataItem>>()
 
     if (isIso18013) {
+        val typesWithResponseElements = mutableSetOf<String>()
         for (transaction in match.transactionData) {
             val responseMap = transaction.generateMdocResponseElements(
                 credential = match.credential,
@@ -867,7 +868,16 @@ internal suspend fun computeTransactionResponse(
                 }
             }
             val ns = ISO_18013_TRANSACTION_DATA_NAMESPACE
-            groupedByNamespace.getOrPut(ns) { mutableMapOf() }[transaction.type.identifier] = cborMap
+            val identifier = transaction.type.identifier
+            val responses = groupedByNamespace.getOrPut(ns) { mutableMapOf() }
+            if (responseMap.isNotEmpty()) {
+                check(typesWithResponseElements.add(identifier)) {
+                    "Duplicate transaction response for '$identifier'"
+                }
+                responses[identifier] = cborMap
+            } else if (identifier !in responses) {
+                responses[identifier] = cborMap
+            }
         }
     } else {
         for (transaction in match.transactionData) {
@@ -879,6 +889,7 @@ internal suspend fun computeTransactionResponse(
             val ns = transaction.type.getMdocResponseNamespace(TransactionProtocol.OPENID4VP)
             val nsMap = groupedByNamespace.getOrPut(ns) { mutableMapOf() }
             for ((key, value) in responseMap) {
+                check(key !in nsMap) { "Duplicate transaction response element '$key' in '$ns'" }
                 nsMap[key] = value
             }
         }

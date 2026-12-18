@@ -96,6 +96,8 @@ object OpenID4VP {
 
     private val MAX_REQUEST_CLOCK_SKEW: Duration = 5.minutes
 
+    private val TRANSACTION_HASH_CLAIMS = setOf("transaction_data_hashes", "transaction_data_hashes_alg")
+
     /**
      * Transport/delivery mechanism used for an OpenID4VP authorization response.
      */
@@ -852,6 +854,9 @@ object OpenID4VP {
      * @param docRequestId index of the specific document request in the context of ISO 18013
      *   presentation
      * @return additional attributes to add to the SD-JWT+KB body
+     * @throws IllegalStateException if required acceptance is missing, more than one item
+     *   returns claims for the same response key, or a response key is reserved for transaction hashes.
+     * @throws IllegalArgumentException if the items have no common transaction hash algorithm.
      */
     suspend fun processTransactions(
         credential: SdJwtVcCredential,
@@ -860,10 +865,8 @@ object OpenID4VP {
         docRequestId: Int? = null
     ): Map<String, JsonElement> {
         val transactionResponse = mutableMapOf<String, JsonElement>()
-        // Refuse to sign a transaction that requires explicit acceptance unless the wallet
-        // actually collected it, and refuse more than one such transaction per type. This keeps
-        // presentment fail-closed when no consent prompt was shown or no application renderer
-        // was registered for the type.
+        // Require explicit acceptance where applicable. Delegating types can share one
+        // acceptance across their items. Duplicate response claims are checked separately below.
         checkTransactionsPresentable(
             transactions = transactionData,
             transactionUserInput = transactionUserInput
@@ -876,6 +879,12 @@ object OpenID4VP {
                 docRequestId
             )
             if (responseClaims.isNotEmpty()) {
+                check(data.type.kbJwtResponseClaimName !in TRANSACTION_HASH_CLAIMS) {
+                    "Transaction type '${data.type.identifier}' uses a reserved response claim"
+                }
+                check(data.type.kbJwtResponseClaimName !in transactionResponse) {
+                    "Duplicate transaction response claim '${data.type.kbJwtResponseClaimName}'"
+                }
                 transactionResponse[data.type.kbJwtResponseClaimName] = buildJsonObject {
                     for ((name, value) in responseClaims) {
                         put(name, value)

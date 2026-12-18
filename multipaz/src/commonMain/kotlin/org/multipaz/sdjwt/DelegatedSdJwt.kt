@@ -16,6 +16,7 @@ import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcPublicKey
 import org.multipaz.crypto.PublicKey
 import org.multipaz.crypto.SignatureVerificationException
+import org.multipaz.documenttype.SdJwtDelegation
 import org.multipaz.documenttype.TransactionType
 import org.multipaz.presentment.TransactionData
 import org.multipaz.sdjwt.DisclosureUtil.toArrayDigestElement
@@ -155,6 +156,94 @@ data class VerifiedDelegatedSdJwt(
     val finalDelegatePayloads: List<JsonObject>
         get() = delegations.last().delegatePayloads
 }
+
+/**
+ * Checks that this delegation's payloads meet the rules a `KB-SD-JWT` hop enforces when it is
+ * built — [DelegatedSdJwt] enforces them again at signing time — so a mandate that cannot be
+ * signed as asked is refused before the person approves it, not after:
+ *
+ * - a digest algorithm with a registered hash algorithm name and at least one delegate payload;
+ * - no `_sd_alg` in a payload: Delegate SD-JWT §5.1.4 keeps it out of the Delegate Payload, where
+ *   it would name the hop's own digest algorithm;
+ * - well-formed disclosures, none repeated, within or across payloads;
+ * - a payload carrying a `cnf` claim carries a usable one, and the `typ` agrees with whether any
+ *   payload does — `null` selects the type from that, an explicit one must agree with it.
+ *
+ * A [TransactionType] that delegates runs this in its `validateTransactionRequest()`, before any
+ * consent is shown.
+ *
+ * @throws IllegalArgumentException if a rule is violated.
+ */
+@Throws(IllegalArgumentException::class)
+fun SdJwtDelegation.requireValid() {
+    require(digestAlgorithm.hashAlgorithmName != null) { "Delegation digest algorithm must be a hash algorithm" }
+    require(delegatePayloads.isNotEmpty()) {
+        "'delegatePayloads' must not be empty"
+    }
+    val seenDisclosures = mutableSetOf<String>()
+    var hasAnyCnf = false
+    for (payload in delegatePayloads) {
+        when (payload) {
+            is DelegatePayload.Clear -> {
+                require("_sd_alg" !in payload.content) {
+                    "Delegate payload must not contain '_sd_alg'"
+                }
+                if ("cnf" in payload.content) {
+                    DelegatedSdJwt.extractCnfPublicKey(payload.content, asIllegalArgument = true)
+                    hasAnyCnf = true
+                }
+                for (discStr in payload.disclosures) {
+                    DelegatedSdJwt.validateChildDisclosure(discStr)
+                    require(seenDisclosures.add(discStr)) {
+                        "Duplicate disclosure in delegation hop"
+                    }
+                }
+            }
+
+            is DelegatePayload.Encoded -> {
+                val arrayDiscStr = payload.arrayDisclosure
+                require(arrayDiscStr.isNotEmpty() && '~' !in arrayDiscStr) {
+                    "Delegate array disclosure cannot be empty or contain '~'"
+                }
+                val parsedArrayDisc = Disclosure.fromDisclosureString(arrayDiscStr)
+                require(parsedArrayDisc.isArrayElement) {
+                    "Delegate payload disclosure must be an array disclosure [salt, object]"
+                }
+                val payloadObj = parsedArrayDisc.claimValue as? JsonObject
+                    ?: throw IllegalArgumentException(
+                        "Delegate array disclosure value must be a JSON object"
+                    )
+                require("_sd_alg" !in payloadObj) {
+                    "Delegate payload must not contain '_sd_alg'"
+                }
+                if ("cnf" in payloadObj) {
+                    DelegatedSdJwt.extractCnfPublicKey(payloadObj, asIllegalArgument = true)
+                    hasAnyCnf = true
+                }
+                require(seenDisclosures.add(arrayDiscStr)) {
+                    "Duplicate disclosure in delegation hop"
+                }
+                for (discStr in payload.disclosures) {
+                    DelegatedSdJwt.validateChildDisclosure(discStr)
+                    require(seenDisclosures.add(discStr)) {
+                        "Duplicate disclosure in delegation hop"
+                    }
+                }
+            }
+        }
+    }
+    val effectiveType = type ?: if (hasAnyCnf) DelegatedSdJwt.TYPE_KB_SD_JWT_KB else DelegatedSdJwt.TYPE_KB_SD_JWT
+    when (effectiveType) {
+        DelegatedSdJwt.TYPE_KB_SD_JWT -> require(!hasAnyCnf) {
+            "KB-SD-JWT with typ '${DelegatedSdJwt.TYPE_KB_SD_JWT}' cannot carry a 'cnf' claim"
+        }
+        in DelegatedSdJwt.KB_SD_JWT_KB_TYPES -> require(hasAnyCnf) {
+            "KB-SD-JWT with typ '$effectiveType' requires at least one 'cnf' claim"
+        }
+        else -> throw IllegalArgumentException("Unsupported KB-SD-JWT type '$effectiveType'")
+    }
+}
+
 
 /**
  * A Delegated SD-JWT (`dSD-JWT` or `dSD-JWT+KB`) according to
@@ -707,7 +796,7 @@ class DelegatedSdJwt private constructor(
          */
         const val TYPE_KB_SD_JWT_KB_LEGACY = "kb+sd-jwt+kb"
 
-        private val KB_SD_JWT_KB_TYPES = setOf(TYPE_KB_SD_JWT_KB, TYPE_KB_SD_JWT_KB_LEGACY)
+        internal val KB_SD_JWT_KB_TYPES = setOf(TYPE_KB_SD_JWT_KB, TYPE_KB_SD_JWT_KB_LEGACY)
         private const val MAX_DELEGATION_HOPS = 32
         private val RESERVED_KB_JWT_OWN_CLAIMS = setOf("iat", "aud", "nonce", "sd_hash")
         private val RESERVED_KB_SD_JWT_CLAIMS = setOf(
@@ -847,12 +936,16 @@ class DelegatedSdJwt private constructor(
             saltSizeNumBits: Int,
             additionalClaimBuilderAction: JsonObjectBuilder.() -> Unit,
         ): SdJwt {
-            require(delegatePayloads.isNotEmpty()) {
-                "'delegatePayloads' must not be empty"
-            }
             require(saltSizeNumBits >= 128 && saltSizeNumBits % 8 == 0) {
                 "saltSizeNumBits must be at least 128 and a multiple of 8, got $saltSizeNumBits"
             }
+            // The same rules `requireValid()` gives the type before consent, enforced again on
+            // what is actually being signed.
+            SdJwtDelegation(
+                delegatePayloads = delegatePayloads,
+                type = type,
+                digestAlgorithm = digestAlgorithm,
+            ).requireValid()
             require(signingKey.publicKey == expectedSigningKey) {
                 "Public part of signing key does not match key in 'cnf' claim"
             }
@@ -873,15 +966,20 @@ class DelegatedSdJwt private constructor(
 
             val digestObjects = mutableListOf<JsonObject>()
             val allDisclosures = mutableListOf<String>()
+            // Unlike requireValid(), this also checks newly generated disclosures for collisions
+            // with each other and with caller-supplied disclosures.
             val seenDisclosures = mutableSetOf<String>()
+            for (payload in delegatePayloads) {
+                seenDisclosures.addAll(payload.disclosures)
+                if (payload is DelegatePayload.Encoded) {
+                    seenDisclosures.add(payload.arrayDisclosure)
+                }
+            }
             var hasAnyCnf = false
 
             for (payload in delegatePayloads) {
                 when (payload) {
                     is DelegatePayload.Clear -> {
-                        require("_sd_alg" !in payload.content) {
-                            "Delegate payload must not contain '_sd_alg'"
-                        }
                         val generatedDisclosures = mutableListOf<JsonArray>()
                         val preparedContent = if (payload.disclosureMetadata != null) {
                             SdJwt.applyDisclosureMetadata(
@@ -896,7 +994,6 @@ class DelegatedSdJwt private constructor(
                             payload.content
                         }
                         if ("cnf" in preparedContent) {
-                            extractCnfPublicKey(preparedContent, asIllegalArgument = true)
                             hasAnyCnf = true
                         }
                         val arrayDisclosureJson = preparedContent.toArrayDisclosure(
@@ -917,33 +1014,14 @@ class DelegatedSdJwt private constructor(
                             }
                             allDisclosures.add(discStr)
                         }
-                        for (discStr in payload.disclosures) {
-                            validateChildDisclosure(discStr)
-                            if (!seenDisclosures.add(discStr)) {
-                                throw IllegalArgumentException("Duplicate disclosure in delegation hop")
-                            }
-                            allDisclosures.add(discStr)
-                        }
+                        allDisclosures.addAll(payload.disclosures)
                     }
 
                     is DelegatePayload.Encoded -> {
                         val arrayDiscStr = payload.arrayDisclosure
-                        require(arrayDiscStr.isNotEmpty() && '~' !in arrayDiscStr) {
-                            "Delegate array disclosure cannot be empty or contain '~'"
-                        }
                         val parsedArrayDisc = Disclosure.fromDisclosureString(arrayDiscStr)
-                        require(parsedArrayDisc.isArrayElement) {
-                            "Delegate payload disclosure must be an array disclosure [salt, object]"
-                        }
-                        val payloadObj = parsedArrayDisc.claimValue as? JsonObject
-                            ?: throw IllegalArgumentException(
-                                "Delegate array disclosure value must be a JSON object"
-                            )
-                        require("_sd_alg" !in payloadObj) {
-                            "Delegate payload must not contain '_sd_alg'"
-                        }
+                        val payloadObj = parsedArrayDisc.claimValue as JsonObject
                         if ("cnf" in payloadObj) {
-                            extractCnfPublicKey(payloadObj, asIllegalArgument = true)
                             hasAnyCnf = true
                         }
                         val digest = Crypto.digest(
@@ -951,32 +1029,13 @@ class DelegatedSdJwt private constructor(
                             arrayDiscStr.encodeToByteString(),
                         ).toBase64Url()
                         digestObjects.add(buildJsonObject { put("...", digest) })
-                        if (!seenDisclosures.add(arrayDiscStr)) {
-                            throw IllegalArgumentException("Duplicate disclosure in delegation hop")
-                        }
                         allDisclosures.add(arrayDiscStr)
-                        for (discStr in payload.disclosures) {
-                            validateChildDisclosure(discStr)
-                            if (!seenDisclosures.add(discStr)) {
-                                throw IllegalArgumentException("Duplicate disclosure in delegation hop")
-                            }
-                            allDisclosures.add(discStr)
-                        }
+                        allDisclosures.addAll(payload.disclosures)
                     }
                 }
             }
 
             val effectiveType = type ?: if (hasAnyCnf) TYPE_KB_SD_JWT_KB else TYPE_KB_SD_JWT
-            when (effectiveType) {
-                TYPE_KB_SD_JWT -> require(!hasAnyCnf) {
-                    "KB-SD-JWT with typ '$TYPE_KB_SD_JWT' cannot carry a 'cnf' claim"
-                }
-                in KB_SD_JWT_KB_TYPES -> require(hasAnyCnf) {
-                    "KB-SD-JWT with typ '$effectiveType' requires at least one 'cnf' claim"
-                }
-                else -> throw IllegalArgumentException("Unsupported KB-SD-JWT type '$effectiveType'")
-            }
-
             val extraClaims = buildJsonObject { additionalClaimBuilderAction() }
             for (claimName in extraClaims.keys) {
                 require(claimName !in RESERVED_KB_SD_JWT_CLAIMS) {
@@ -1023,7 +1082,7 @@ class DelegatedSdJwt private constructor(
             return SdJwt.fromCompactSerialization(compact)
         }
 
-        private fun validateChildDisclosure(disclosureString: String) {
+        internal fun validateChildDisclosure(disclosureString: String) {
             require(disclosureString.isNotEmpty() && '~' !in disclosureString) {
                 "Disclosure cannot be empty or contain '~'"
             }
@@ -1200,7 +1259,7 @@ class DelegatedSdJwt private constructor(
             return resolvedObjects
         }
 
-        private fun extractCnfPublicKey(obj: JsonObject, asIllegalArgument: Boolean): PublicKey {
+        internal fun extractCnfPublicKey(obj: JsonObject, asIllegalArgument: Boolean): PublicKey {
             val cnf = obj["cnf"] as? JsonObject
                 ?: failValidation(asIllegalArgument, "Invalid 'cnf' claim: expected JSON object")
             val jwk = cnf["jwk"] as? JsonObject

@@ -30,6 +30,7 @@ import org.multipaz.crypto.EcPublicKeyDoubleCoordinate
 import org.multipaz.crypto.SignatureVerificationException
 import org.multipaz.crypto.X500Name
 import org.multipaz.crypto.X509CertChain
+import org.multipaz.documenttype.SdJwtDelegation
 import org.multipaz.documenttype.TransactionType
 import org.multipaz.mdoc.util.MdocUtil
 import org.multipaz.presentment.TransactionData
@@ -2714,6 +2715,24 @@ class DelegatedSdJwtTest {
                 ),
                 creationTime = actors.now,
             )
+        }
+        // Input validation cannot detect a collision with a disclosure generated during signing.
+        val generatedCollision = arrayDisclosure(closedPaymentMandate(), Random(42).getRandomSalt(128))
+        val clearPayload = DelegatePayload.fromJsonObject(closedPaymentMandate())
+        val encodedPayload = DelegatePayload.fromArrayDisclosure(generatedCollision)
+        for (payloads in listOf(listOf(clearPayload, encodedPayload), listOf(encodedPayload, clearPayload))) {
+            SdJwtDelegation(delegatePayloads = payloads).requireValid()
+            assertFailsWithMessage<IllegalArgumentException>("Duplicate disclosure") {
+                actors.rootCredential.delegate(
+                    signingKey = AsymmetricKey.anonymous(actors.holderKey, Algorithm.ES256),
+                    nonce = "n",
+                    audience = "a",
+                    delegatePayloads = payloads,
+                    random = Random(42),
+                    saltSizeNumBits = 128,
+                    creationTime = actors.now,
+                )
+            }
         }
         assertFailsWithMessage<IllegalArgumentException>("Cannot specify both") {
             DelegatePayload.fromJsonObject(

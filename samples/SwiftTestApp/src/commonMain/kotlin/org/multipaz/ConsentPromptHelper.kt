@@ -5,6 +5,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.multipaz.crypto.JsonWebSignature
+import org.multipaz.utopia.knowntypes.DelegateTransaction
 import org.multipaz.openid.OpenID4VP
 import org.multipaz.openid.dcql.DcqlQuery
 import org.multipaz.presentment.PresentmentData
@@ -48,7 +49,7 @@ object ConsentPromptHelper {
         val query = DcqlQuery.fromJsonString(dcql = dcqlString)
         val rawData = query.execute(
             presentmentSource = source,
-            transactionDataMap = transactionDataMap,
+            transactionDataMap = validateDelegateTransactions(transactionDataMap),
             requesterIdentities = requesterIdentities,
         )
         val generatedRequest = OpenID4VP.generateRequest(
@@ -87,4 +88,16 @@ object ConsentPromptHelper {
         }
         return rawData.copy(request = presentmentRequest)
     }
+}
+
+
+/** Validates one AP2 group per demo credential query and preserves the order of all items. */
+internal suspend fun validateDelegateTransactions(
+    transactionDataMap: Map<String, List<TransactionData<*>>>,
+): Map<String, List<TransactionData<*>>> = transactionDataMap.mapValues { (_, items) ->
+    @Suppress("UNCHECKED_CAST")
+    val delegateItems = items.filter { it.type == DelegateTransaction }
+        as List<TransactionData<DelegateTransaction.Payload>>
+    val validated = DelegateTransaction.validateTransactionRequest(delegateItems).iterator()
+    items.map { if (it.type == DelegateTransaction) validated.next() else it }
 }

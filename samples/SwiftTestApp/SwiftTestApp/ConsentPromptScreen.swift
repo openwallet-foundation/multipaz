@@ -11,6 +11,7 @@ private enum RequestType: String, CaseIterable {
     case photoIdMandatory = "PhotoID: Mandatory data elements (two docs)"
     case payment = "DPC: Payment Confirmation"
     case paymentOnlyConf = "DPC: Payment Confirmation (only confirmation)"
+    case ap2Delegate = "AP2: let an agent spend up to 400 USD"
     case openid4vpComplexExampleFromAppendixD = "Complex example from OpenID4VP Appendix D"
     case mdlAndBoardingPass = "mDL AND Boarding pass"
     case mdlAndOptionalBoardingPass = "mDL AND optional Boarding pass"
@@ -100,13 +101,13 @@ struct ConsentPromptScreen: View {
                 VStack {
                     Button(action: {
                         Task {
-                            let requestData = await calcRequestData(
-                                requestType: RequestType(rawValue: selectedRequestTypeString)!,
-                                trustPointType: TrustPointType(rawValue: selectedTrustPointTypeString)!,
-                                encryptionTarget: EncryptionTarget(rawValue: selectedEncryptionTargetString)!,
-                                verifierOrigin: VerifierOrigin(rawValue: selectedVerifierOriginString)!
-                            )
                             do {
+                                let requestData = try await calcRequestData(
+                                    requestType: RequestType(rawValue: selectedRequestTypeString)!,
+                                    trustPointType: TrustPointType(rawValue: selectedTrustPointTypeString)!,
+                                    encryptionTarget: EncryptionTarget(rawValue: selectedEncryptionTargetString)!,
+                                    verifierOrigin: VerifierOrigin(rawValue: selectedVerifierOriginString)!
+                                )
                                 let selection = try await promptModelRequestConsent(
                                     requester: requestData.requester,
                                     trustedRequesterIdentity: requestData.trustedRequesterIdentity,
@@ -150,12 +151,16 @@ private struct RequestData {
     let trustedRequesterIdentity: TrustedRequesterIdentity?
 }
 
+private enum DemoRequestError: Error {
+    case missingAp2CannedRequest
+}
+
 private func calcRequestData(
     requestType: RequestType,
     trustPointType: TrustPointType,
     encryptionTarget: EncryptionTarget,
     verifierOrigin: VerifierOrigin
-) async -> RequestData {
+) async throws -> RequestData {
     let storage = EphemeralStorage(clock: KotlinClockCompanion.shared.getSystem())
     let secureArea = try! await Platform.shared.getSecureArea(storage: storage)
     let secureAreaRepository = SecureAreaRepository.Builder()
@@ -445,7 +450,37 @@ private func calcRequestData(
     )
     
     let zks: [ZkSystemSpec] = []
+    let ap2Request: SingleDocumentCannedRequest?
+    let ap2DcqlString: String?
+    if requestType == .ap2Delegate {
+        guard let cannedRequest = documentTypeRepository.extraSingleDocumentCannedRequests.first(where: {
+            $0.id == "ap2_delegate"
+        }), let jsonRequest = cannedRequest.jsonRequest else {
+            throw DemoRequestError.missingAp2CannedRequest
+        }
+        ap2Request = cannedRequest
+        ap2DcqlString = jsonRequest.toDcqlString()
+        let _ = try await documentStore.provisionSdJwtVc(
+            displayName: "Erika's Payment Card (SD-JWT)",
+            vct: DigitalPaymentCredentialSdJwt.shared.CARD_VCT,
+            claims: ["credential_id": "UT-DPC-1234", "network": "multipaz", "last_four": "1234"],
+            secureArea: secureArea,
+            signedAt: signedAt,
+            validFrom: validFrom,
+            validUntil: validUntil,
+            dsKey: AsymmetricKey.X509CertifiedExplicit(
+                certChain: X509CertChain(certificates: [dsCert]),
+                privateKey: dsKey,
+                algorithm: Algorithm.esp256
+            )
+        )
+    } else {
+        ap2Request = nil
+        ap2DcqlString = nil
+    }
     let dcqlString: String? = switch requestType {
+    case .ap2Delegate:
+        ap2DcqlString
     case .mdlUsTransportation:
         mdlDocType.cannedRequests.first(where: { cr in cr.id == "us-transportation" })!.mdocRequest!.toDcqlString(zkSystemSpecs: zks)
     case .mdlAgeOver21AndPortrait:
@@ -889,6 +924,8 @@ private func calcRequestData(
     )
     
     let transactionDataMap: [String: [TransactionData<AnyObject>]] = switch requestType {
+    case .ap2Delegate:
+        ap2Request?.toTransactionDataMap(credentialId: "cred1") ?? [:]
     case .payment:
         paymentDocType.cannedRequests.first(where: { cr in cr.id == "payment_transaction" })!.toTransactionDataMap(credentialId: "cred1")
     case .paymentOnlyConf:
@@ -908,7 +945,7 @@ private func calcRequestData(
                 clientId: "x509_san_dns:verifier.multipaz.org"
             )
         ]
-        let presentmentData = try! await ConsentPromptHelper.shared.buildOpenId4VpPresentmentData(
+        let presentmentData = try await ConsentPromptHelper.shared.buildOpenId4VpPresentmentData(
             dcqlString: dcqlString!,
             origin: requester.origin ?? "https://verifier.multipaz.org",
             nonce: "test-nonce-1234",

@@ -416,6 +416,9 @@ abstract class TransactionType<PayloadT: Any>(
      * ordinary SD-JWT+KB or ISO mdoc presentation.
      *
      * When `true`:
+     * - Multiple items share one acceptance and one delegation hop. Only one item may
+     *   return non-empty SD-JWT response claims for [kbJwtResponseClaimName]. Response
+     *   generation rejects duplicate claims. Put the authorized data in the delegation payloads.
      * - [isApplicable] returns `false` for credentials other than [KeyBoundSdJwtVcCredential].
      * - The wallet answers with a Delegated SD-JWT: [generateSdJwtDelegation] must return a
      *   delegation for each item of this type, or the request is refused when the response is
@@ -639,16 +642,16 @@ abstract class TransactionType<PayloadT: Any>(
  * evidence is generated.
  *
  * Every transaction that requires user acceptance must have collected it, and a credential may
- * carry at most one transaction of such a type: the response is keyed by type (the element named
- * by [TransactionType.identifier] in the response namespace, or [TransactionType.kbJwtResponseClaimName]
- * in a KB-JWT), so a second statement of the same type would be silently dropped while the
- * holder's single acceptance appears to cover both.
+ * carry at most one transaction of such a type. Acceptance is recorded once per type, so
+ * individual statements of the same type cannot be approved separately. A
+ * [TransactionType.delegates] type is the exception: its items are answered together in one
+ * Delegated SD-JWT hop, and the holder accepts the permission as a whole.
  *
  * @param transactions the transaction data of the credential.
  * @param transactionUserInput the user input the wallet collected, keyed by
  * [TransactionType.identifier], or `null` if none was collected.
  * @throws IllegalStateException if a transaction requires an acceptance that was not collected,
- * or if more than one transaction of an acceptance-requiring type is present.
+ * or if more than one transaction of an acceptance-requiring, non-delegating type is present.
  */
 fun checkTransactionsPresentable(
     transactions: List<TransactionData<*>>,
@@ -658,7 +661,7 @@ fun checkTransactionsPresentable(
         transaction.type.checkPresentationAllowed(
             transactionUserInput?.get(transaction.type.identifier)
         )
-        if (transaction.type.requiresUserAcceptance) {
+        if (transaction.type.requiresUserAcceptance && !transaction.type.delegates) {
             check(transactions.count { it.type == transaction.type } == 1) {
                 "Can't present more than one transaction '${transaction.type.identifier}': it " +
                     "requires the holder to accept its contents, and only one acceptance and " +

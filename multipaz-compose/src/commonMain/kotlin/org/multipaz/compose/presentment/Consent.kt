@@ -65,6 +65,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -653,19 +654,21 @@ fun Consent(
 
             composable("transactionDetails") {
                 transactionDetails?.let { target ->
-                    TransactionDetailsPage(
-                        target = target,
-                        requester = requester,
-                        trustedRequesterIdentity = trustedRequesterIdentity,
-                        purposes = purposes,
-                        userInput = transactionUserInput[target.match]?.get(target.block.identifier),
-                        onUserInputChanged = { userInput ->
-                            onTransactionUserInputChanged(target.match, target.block.identifier, userInput)
-                        },
-                        onBackClicked = {
-                            navController.navigateUp()
-                        },
-                    )
+                    key(target.match, target.block.items) {
+                        TransactionDetailsPage(
+                            target = target,
+                            requester = requester,
+                            trustedRequesterIdentity = trustedRequesterIdentity,
+                            purposes = purposes,
+                            userInput = transactionUserInput[target.match]?.get(target.block.identifier),
+                            onUserInputChanged = { userInput ->
+                                onTransactionUserInputChanged(target.match, target.block.identifier, userInput)
+                            },
+                            onBackClicked = {
+                                navController.navigateUp()
+                            },
+                        )
+                    }
                 }
             }
 

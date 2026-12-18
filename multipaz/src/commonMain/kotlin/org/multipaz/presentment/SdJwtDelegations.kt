@@ -7,6 +7,7 @@ import org.multipaz.documenttype.SdJwtDelegation
 import org.multipaz.documenttype.TransactionType
 import org.multipaz.documenttype.TransactionUserInput
 import org.multipaz.sdjwt.SdJwt
+import org.multipaz.sdjwt.requireValid
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Instant
 
@@ -67,7 +68,13 @@ internal suspend fun requestedSdJwtDelegation(
     check(delegations.map { (type, _) -> type }.distinct().size <= 1) {
         "At most one transaction type may request a delegation"
     }
-    return mergeSdJwtDelegations(delegations.map { (_, delegation) -> delegation })
+    // A last check that the merged delegation can be signed as asked, for types that did not run
+    // `requireValid()` in their own pre-consent validation.
+    return try {
+        mergeSdJwtDelegations(delegations.map { (_, delegation) -> delegation })?.also { it.requireValid() }
+    } catch (err: IllegalArgumentException) {
+        throw IllegalStateException("Invalid requested delegation", err)
+    }
 }
 
 /**

@@ -1666,6 +1666,8 @@ public struct Consent: View {
                                 isActive: true,
                                 onScrollMetricsChange: onMetrics
                             )
+                            .id(target.items)
+                            .id(target.match)
                         }
                     }
                 }

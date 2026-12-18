@@ -14,8 +14,10 @@ import org.multipaz.documenttype.checkTransactionsPresentable
  *
  * A request carrying more than one item of a type that
  * [TransactionType.requiresUserAcceptance] is also refused here, before the holder is asked to
- * accept: the response is keyed by type, so a second statement would be silently dropped while
- * the one acceptance appeared to cover both. [checkTransactionsPresentable] keeps that check at
+ * accept. The prompt records acceptance once per type and cannot record separate approvals
+ * for those items. A type that [TransactionType.delegates] is the
+ * exception — all of its items are answered together by one Delegated SD-JWT, and the holder
+ * accepts the permission as a whole — and [checkTransactionsPresentable] keeps these checks at
  * signing time as defense in depth.
  *
  * @param transactionDataMap maps credential id in the query to its transaction data.
@@ -30,7 +32,7 @@ internal suspend fun validateTransactionRequests(
     }
     val byType = items.groupBy { it.type }
     for ((type, typeItems) in byType) {
-        require(!type.requiresUserAcceptance || typeItems.size == 1) {
+        require(!type.requiresUserAcceptance || type.delegates || typeItems.size == 1) {
             "At most one transaction '${type.identifier}' may require the holder to accept it"
         }
     }

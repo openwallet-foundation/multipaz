@@ -409,4 +409,8 @@
     <string name="jwt_viewer_key_binding_jwt">Key Binding JWT</string>
     <string name="jwt_viewer_raw_token">Raw token</string>
     <string name="jwt_viewer_parse_error">Unable to parse as JWT / SD-JWT</string>
+    <string name="credential_presentment_delegate_tx_accept_checkbox">I authorize this agent to act within these limits.</string>
+    <string name="credential_presentment_delegate_tx_review_hint">Open the spending permission and authorize it before continuing.</string>
+    <string name="credential_presentment_delegate_tx_scroll_hint">Scroll to the end of the spending permission to authorize it.</string>
+    <string name="credential_presentment_delegate_tx_more_conditions">Additional conditions in the details: %1$d</string>
 </resources>

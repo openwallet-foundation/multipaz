@@ -15,6 +15,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import org.multipaz.validateDelegateTransactions
 import org.multipaz.asn1.ASN1Integer
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
@@ -95,6 +96,7 @@ import org.multipaz.request.OpenID4VPRequesterIdentity
 import org.multipaz.request.Requester
 import org.multipaz.request.TrustedRequesterIdentity
 import org.multipaz.sdjwt.SdJwt
+import org.multipaz.sdjwt.credential.KeyBoundSdJwtVcCredential
 import org.multipaz.sdjwt.credential.KeylessSdJwtVcCredential
 import org.multipaz.securearea.CreateKeySettings
 import org.multipaz.securearea.SecureArea
@@ -109,7 +111,9 @@ import org.multipaz.util.decodeFromStringBounded
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
+import org.multipaz.utopia.knowntypes.DelegateTransaction
 import org.multipaz.utopia.knowntypes.DigitalPaymentCredential
+import org.multipaz.utopia.knowntypes.DigitalPaymentCredentialSdJwt
 import org.multipaz.utopia.knowntypes.Loyalty
 import org.multipaz.utopia.knowntypes.TextAcceptanceTransaction
 import org.multipaz.utopia.knowntypes.UtopiaBoardingPass
@@ -266,11 +270,15 @@ class SwiftConsentGoldenEcosystem private constructor(
         dcqlObject: JsonObject,
         transactionDataMap: Map<String, List<TransactionData<*>>> = emptyMap(),
     ): PresentmentData {
+        // The real flow validates each type's items before the consent prompt renders them, and
+        // the prompt's renderers read the mandates that validation resolved — so run it here too,
+        // before drawing.
+        val validated = validateDelegateTransactions(transactionDataMap)
         val query = DcqlQuery.fromJson(dcql = dcqlObject)
         val source = buildPresentmentSource()
         return query.execute(
             presentmentSource = source,
-            transactionDataMap = transactionDataMap,
+            transactionDataMap = validated,
         )
     }
 
@@ -374,6 +382,51 @@ class SwiftConsentGoldenEcosystem private constructor(
                 "cred1" to listOf(goldenTextAcceptanceTransactionData())
             ),
         )
+    }
+
+    /**
+     * An AP2 `delegate` request, with the mandates as AP2 sends them: in `delegate_payload`, in
+     * the clear, for the key-bound SD-JWT payment card. Drawn by the SDK's default renderer for
+     * [DelegateTransaction].
+     */
+    suspend fun executeAp2DelegateDcql(): PresentmentData = executeDcql(
+        dcqlJson = """
+        {
+          "credentials": [
+            {
+              "id": "payment_card",
+              "format": "dc+sd-jwt",
+              "meta": { "vct_values": ["${DigitalPaymentCredentialSdJwt.CARD_VCT}"] },
+              "claims": [ { "path": ["last_four"] } ]
+            }
+          ]
+        }
+        """.trimIndent(),
+        transactionDataMap = mapOf(
+            "payment_card" to listOf(goldenDelegateTransactionData())
+        ),
+    )
+
+    /**
+     * An AP2 `delegate` item: the mandates in `delegate_payload`, for an agent to buy headphones
+     * from one merchant within a per-purchase and a total limit, for 30 days.
+     */
+    private fun goldenDelegateTransactionData(): TransactionData<*> {
+        val exp = (VALID_FROM + 30.days).epochSeconds
+        val agent = """{"jwk":{"kty":"EC","crv":"P-256","x":"r-WKiCQPFDhr5NXvy71dAgN73kF3rgqiXZUETu_16JU","y":"3Cb9VmU5GZIwXfm7IxzjNP2FJMjmW6pIkv4PM8uA_ps"}}"""
+        val merchant = """{"id":"market.utopia.example.com","name":"Utopia Market","website":"https://market.utopia.example.com"}"""
+        val json = """{"type":"delegate","credential_ids":["payment_card"],"format":"dc+sd-jwt",
+            "transaction_data_hashes_alg":["sha-256"],"delegate_payload":[
+              {"vct":"mandate.checkout.open.1","exp":$exp,"cnf":$agent,"constraints":[
+                {"type":"checkout.allowed_merchants","allowed":[$merchant]},
+                {"type":"checkout.line_items","items":[{"id":"r1","quantity":1,
+                  "acceptable_items":[{"id":"aurora","title":"Aurora headphones"}]}]}]},
+              {"vct":"mandate.payment.open.1","exp":$exp,"cnf":$agent,"constraints":[
+                {"type":"payment.amount_range","currency":"USD","max":25000},
+                {"type":"payment.budget","currency":"USD","max":400.00},
+                {"type":"payment.reference","conditional_transaction_id":"2OM1tHKyC3wyg3ukVtXfEbBsI711JT50IreFRIvzOyY"},
+                {"type":"payment.allowed_payees","allowed":[$merchant]}]}]}"""
+        return DelegateTransaction.parseJson(json.encodeToByteString().toBase64Url().encodeToByteString())
     }
 
     suspend fun executeBorderCrossingEncryptionRequest(
@@ -847,6 +900,8 @@ class SwiftConsentGoldenEcosystem private constructor(
                 addDocumentType(paymentDocType)
                 addDocumentType(boardingPassDocType)
                 addDocumentType(avDocType)
+                addDocumentType(DigitalPaymentCredentialSdJwt.getDocumentType())
+                addTransactionType(DelegateTransaction)
             }
 
             val storage = DeterministicStorage()
@@ -994,6 +1049,19 @@ class SwiftConsentGoldenEcosystem private constructor(
                 dsKey = dsKey,
                 maskedAccount = "**** 9012",
                 instrumentId = "pi-GOLD-9012",
+                randomProvider = rng,
+            )
+
+            val paymentSdJwtDoc = documentStore.createDocument(
+                displayName = "Utopia Bank Debit",
+                typeDisplayName = "Payment Card (**** 1234)",
+                cardArt = readResourceBytes("/cards/card_utopia_payment.png"),
+            )
+            createPaymentSdJwt(
+                document = paymentSdJwtDoc,
+                secureArea = secureArea,
+                createKeySettings = keySettings,
+                dsKey = dsKey,
                 randomProvider = rng,
             )
 
@@ -1278,6 +1346,42 @@ class SwiftConsentGoldenEcosystem private constructor(
             val privacyPolicyUrl: String?,
             val disclaimer: String?,
         )
+
+        private suspend fun createPaymentSdJwt(
+            document: Document,
+            secureArea: SecureArea,
+            createKeySettings: CreateKeySettings,
+            dsKey: AsymmetricKey.X509Certified,
+            randomProvider: Random,
+        ): KeyBoundSdJwtVcCredential {
+            val credential = KeyBoundSdJwtVcCredential.create(
+                document = document,
+                asReplacementForIdentifier = null,
+                domain = "sdjwt",
+                secureArea = secureArea,
+                vct = DigitalPaymentCredentialSdJwt.CARD_VCT,
+                createKeySettings = createKeySettings,
+            )
+            val sdJwt = SdJwt.create(
+                issuerKey = dsKey,
+                kbKey = secureArea.getKeyInfo(credential.alias).publicKey,
+                claims = buildJsonObject {
+                    put("credential_id", JsonPrimitive("UT-DPC-1234"))
+                    put("network", JsonPrimitive("multipaz"))
+                    put("last_four", JsonPrimitive("1234"))
+                },
+                nonSdClaims = buildJsonObject {
+                    put("iss", "https://bank.utopia.example.com")
+                    put("vct", DigitalPaymentCredentialSdJwt.CARD_VCT)
+                    put("iat", VALID_FROM.epochSeconds)
+                    put("nbf", VALID_FROM.epochSeconds)
+                    put("exp", VALID_UNTIL.epochSeconds)
+                },
+                random = randomProvider,
+            )
+            credential.certify(sdJwt.compactSerialization.encodeToByteString())
+            return credential
+        }
 
         private suspend fun createMovieTicketSdJwt(
             document: Document,

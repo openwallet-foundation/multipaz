@@ -25,12 +25,13 @@ using Robolectric Native Graphics) alongside the native iOS SwiftUI
   - [Movie Ticket Verification (SD-JWT VC)](#movie_ticket_sdjwt)
   - [Unverified Proximity Reader Requesting Non-PII (Signed Certificate Not in Trust List)](#unverified_proximity_reader_age_over_21)
   - [Anonymous Proximity Reader Requesting Non-PII (No Reader Certificate)](#anonymous_proximity_reader_age_over_21)
-- **[2. Transactions — SDK & Custom Transaction Renderers](#02_transactions)** (`02_transactions` — 5 scenarios)
+- **[2. Transactions — SDK & Custom Transaction Renderers](#02_transactions)** (`02_transactions` — 6 scenarios)
   - [Payment Transaction with Card Claims & Card Switcher](#payment_with_claims)
   - [Payment Confirmation Only (Zero Attribute Claims)](#payment_confirmation_only)
   - [Transit Fare Selection (Custom Interactive Transaction Renderer)](#transit_fare_custom_renderer)
   - [AP2 Payment Mandate Delegation (Summary + Signed Mandate Details)](#ap2_payment_delegate)
   - [Text Acceptance (WYSIWYS Statement Blocking Continue)](#text_acceptance)
+  - [AP2 Delegation (SDK Default Renderer for DelegateTransaction)](#ap2_delegate_default_renderer)
 - **[3. Multi-Credential & Optional Combinations](#03_multi_credential)** (`03_multi_credential` — 6 scenarios)
   - [Compound Solution: ID + Boarding Pass in a Single Use-Case](#mdl_and_boarding_pass_single_use_case)
   - [Alternative Credential Types: mDL OR Boarding Pass](#mdl_or_boarding_pass)
@@ -329,6 +330,21 @@ Accepting a fixed work-order statement alongside an EU PID presentation. The pro
 | :---: | :---: | :---: | :---: |
 | **Compose** | <img src="02_transactions/text_acceptance__main.png" alt="Compose: Text Acceptance (WYSIWYS Statement Blocking Continue) - Main prompt with statement summary and Continue blocked until the statement is accepted" width="260" /> | <img src="02_transactions/text_acceptance__tx_details.png" alt="Compose: Text Acceptance (WYSIWYS Statement Blocking Continue) - Full statement at the top of the details page, acceptance checkbox not yet reachable" width="260" /> | <img src="02_transactions/text_acceptance__tx_details_scrolled.png" alt="Compose: Text Acceptance (WYSIWYS Statement Blocking Continue) - End of the statement with the acceptance checkbox enabled" width="260" /> |
 | **SwiftUI** | <img src="../../multipaz-swiftui/golden-screenshots/02_transactions/text_acceptance__main.png" alt="SwiftUI: Text Acceptance (WYSIWYS Statement Blocking Continue) - Main prompt with statement summary and Continue blocked until the statement is accepted" width="260" /> | <img src="../../multipaz-swiftui/golden-screenshots/02_transactions/text_acceptance__tx_details.png" alt="SwiftUI: Text Acceptance (WYSIWYS Statement Blocking Continue) - Full statement at the top of the details page, acceptance checkbox not yet reachable" width="260" /> | <img src="../../multipaz-swiftui/golden-screenshots/02_transactions/text_acceptance__tx_details_scrolled.png" alt="SwiftUI: Text Acceptance (WYSIWYS Statement Blocking Continue) - End of the statement with the acceptance checkbox enabled" width="260" /> |
+
+<a id="ap2_delegate_default_renderer"></a>
+
+### `ap2_delegate_default_renderer` — AP2 Delegation (SDK Default Renderer for DelegateTransaction)
+
+- **Relying Party:** Utopia Marketplace — Over-the-Internet (OpenID4VP)
+- **Protocol / Credentials:** DigitalPaymentCredentialSdJwt + DelegateTransaction
+- **Risk Assessment:** `NORMAL`
+
+An AP2 `delegate` request drawn by the SDK's default renderer. The summary shows spending limits, merchant, item, expiry and agent, and indicates additional conditions in the details. The details page gives a readable view of both mandates and collects explicit authorization.
+
+| | `main` — Main spending permission prompt | `tx_details` — Spending permission details page | `tx_details_scrolled` — End of the mandates with the acceptance checkbox enabled |
+| :---: | :---: | :---: | :---: |
+| **Compose** | <img src="02_transactions/ap2_delegate_default_renderer__main.png" alt="Compose: AP2 Delegation (SDK Default Renderer for DelegateTransaction) - Main spending permission prompt" width="260" /> | <img src="02_transactions/ap2_delegate_default_renderer__tx_details.png" alt="Compose: AP2 Delegation (SDK Default Renderer for DelegateTransaction) - Spending permission details page" width="260" /> | <img src="02_transactions/ap2_delegate_default_renderer__tx_details_scrolled.png" alt="Compose: AP2 Delegation (SDK Default Renderer for DelegateTransaction) - End of the mandates with the acceptance checkbox enabled" width="260" /> |
+| **SwiftUI** | <img src="../../multipaz-swiftui/golden-screenshots/02_transactions/ap2_delegate_default_renderer__main.png" alt="SwiftUI: AP2 Delegation (SDK Default Renderer for DelegateTransaction) - Main spending permission prompt" width="260" /> | <img src="../../multipaz-swiftui/golden-screenshots/02_transactions/ap2_delegate_default_renderer__tx_details.png" alt="SwiftUI: AP2 Delegation (SDK Default Renderer for DelegateTransaction) - Spending permission details page" width="260" /> | <img src="../../multipaz-swiftui/golden-screenshots/02_transactions/ap2_delegate_default_renderer__tx_details_scrolled.png" alt="SwiftUI: AP2 Delegation (SDK Default Renderer for DelegateTransaction) - End of the mandates with the acceptance checkbox enabled" width="260" /> |
 
 ---
 

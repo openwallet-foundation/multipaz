@@ -70,6 +70,7 @@ func transactionDataBlocks(
 extension TransactionDataRendererRepository {
     /// Adds this toolkit's renderers for the SDK's own transaction types — currently
     /// ``PaymentTransactionRendererSwiftUi`` for `PaymentTransaction`,
+    /// ``DelegateTransactionRendererSwiftUi`` for `DelegateTransaction`,
     /// ``PingTransactionRendererSwiftUi`` for `PingTransaction` and
     /// ``TextAcceptanceTransactionRendererSwiftUi`` for `TextAcceptanceTransaction`.
     ///
@@ -78,6 +79,10 @@ extension TransactionDataRendererRepository {
     /// keep approving the SDK's own types; types the wallet defines itself still need the
     /// wallet's own renderers.
     public func addDefaultSwiftUiRenderers() {
+        addRenderer(
+            identifier: DelegateTransaction.shared.identifier,
+            renderer: DelegateTransactionRendererSwiftUi()
+        )
         addRenderer(
             identifier: PaymentTransaction.shared.identifier,
             renderer: PaymentTransactionRendererSwiftUi()
@@ -90,5 +95,47 @@ extension TransactionDataRendererRepository {
             identifier: TextAcceptanceTransaction.shared.identifier,
             renderer: TextAcceptanceTransactionRendererSwiftUi()
         )
+    }
+}
+
+
+/// Shared acceptance gate for transaction details, with transaction-specific localized wording.
+struct TransactionAcceptanceControl: View {
+    let context: TransactionDataContext
+    let accepted: Bool
+    let label: String
+    let scrollHint: String
+    var spacing: CGFloat = 12
+    let onAcceptedChanged: (Bool) -> Void
+    @State private var reachedBottomFor: [TransactionData<AnyObject>]?
+
+    var body: some View {
+        let canAccept = reachedBottomFor == context.transactionData || context.isScrolledToBottom || accepted
+        VStack(alignment: .leading, spacing: spacing) {
+            Divider()
+            Toggle(isOn: Binding(get: { accepted }, set: onAcceptedChanged)) {
+                Text(label)
+                    .font(.subheadline)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .disabled(!canAccept)
+            Text(scrollHint)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .textSelection(.disabled)
+                .opacity(canAccept ? 0 : 1)
+                .accessibilityHidden(canAccept)
+        }
+        .onAppear {
+            if context.isScrolledToBottom { reachedBottomFor = context.transactionData }
+        }
+        .onChange(of: context.transactionData) {
+            reachedBottomFor = context.isScrolledToBottom ? context.transactionData : nil
+        }
+        .onChange(of: context.isScrolledToBottom) {
+            if context.isScrolledToBottom { reachedBottomFor = context.transactionData }
+        }
     }
 }
