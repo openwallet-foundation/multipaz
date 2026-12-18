@@ -55,6 +55,7 @@ import org.multipaz.util.fromBase64Url
 import org.multipaz.verification.JsonVerifiedPresentation
 import org.multipaz.verification.MdocVerifiedPresentation
 import org.multipaz.testapp.ShowResponseMetadata
+import org.multipaz.testapp.ResponseDelegationPolicy
 import org.multipaz.verification.VerificationSession
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -236,11 +237,19 @@ private suspend fun parseResponse(
         throw IllegalStateException("Either deviceResponse or dcResponse must be non-null")
     }
 
+    val delegation = ResponseDelegationPolicy.fromRequest(presentationRecord, documentTypeRepository)
     val verifiedPresentations = presentationRecord.verify(
         now,
         documentTypeRepository = documentTypeRepository,
-        zkSystemRepository = zkSystemRepository
+        zkSystemRepository = zkSystemRepository,
+        delegation = delegation.policy,
     )
+    for (presentation in verifiedPresentations) {
+        delegation.checkResponse(
+            queryId = presentation.vpTokenIdentifier,
+            delegation = (presentation as? JsonVerifiedPresentation)?.delegation,
+        )
+    }
 
     if (metadata != null) {
         lines = mutableListOf()

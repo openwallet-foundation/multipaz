@@ -16,12 +16,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.multipaz.compose.presentment.PingTransactionRendererCompose
 import org.multipaz.compose.presentment.TextAcceptanceTransactionRendererCompose
+import org.multipaz.compose.presentment.DelegateTransactionRendererCompose
 import org.multipaz.compose.presentment.TransactionDataRendererCompose
 import org.multipaz.documenttype.knowntypes.PaymentTransaction
 import org.multipaz.presentment.TransactionDataContext
 import org.multipaz.prompt.TransactionDataRendererRepository
 import org.multipaz.utopia.knowntypes.PingTransaction
 import org.multipaz.utopia.knowntypes.TextAcceptanceTransaction
+import org.multipaz.utopia.knowntypes.DelegateTransaction
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.round
@@ -31,7 +33,8 @@ import kotlin.math.round
  *
  * A [PaymentTransaction], a [TransitFareTransaction] or a [PrescriptionPickupTransaction] is drawn by
  * the app: the essentials in the prompt, with every field on the details page. A [PingTransaction] is
- * drawn by the SDK's [PingTransactionRendererCompose].
+ * drawn by the SDK's [PingTransactionRendererCompose], and a [DelegateTransaction] by the SDK's
+ * [DelegateTransactionRendererCompose]. Other transaction types keep the built-in rendering.
  */
 val testAppTransactionDataRenderers = TransactionDataRendererRepository().apply {
     addRenderer(
@@ -45,6 +48,7 @@ val testAppTransactionDataRenderers = TransactionDataRendererRepository().apply 
     addRenderer(PrescriptionPickupTransaction.identifier, prescriptionPickupRenderer)
     addRenderer(PingTransaction.identifier, PingTransactionRendererCompose)
     addRenderer(TextAcceptanceTransaction.identifier, TextAcceptanceTransactionRendererCompose)
+    addRenderer(DelegateTransaction.identifier, DelegateTransactionRendererCompose)
 }
 
 private val tipOptions = listOf(0.0 to "No tip", 10.0 to "10%", 15.0 to "15%", 20.0 to "20%")

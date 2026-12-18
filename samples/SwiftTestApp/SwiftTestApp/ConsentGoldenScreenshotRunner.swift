@@ -431,6 +431,22 @@ enum ConsentGoldenScreenshotRunner {
                 }
             }
 
+            // 2.6 ap2_delegate_default_renderer
+            do {
+                let pair = eco.trustedWebRequester(
+                    rpId: SwiftConsentGoldenEcosystem.companion.RP_MARKETPLACE,
+                    origin: "https://agent.utopiamarket.example.com"
+                )
+                let pd = try await eco.executeAp2DelegateDcql()
+                try await runScenario(categoryDir: cat2, scenarioId: "ap2_delegate_default_renderer", pair: pair, presentmentData: pd) { s in
+                    try await s.capture("main")
+                    await s.showTransactionDetails()
+                    try await s.capture("tx_details")
+                    await s.scrollToBottom()
+                    try await s.capture("tx_details_scrolled")
+                }
+            }
+
             // =====================================================================================
             // Category 3: 03_multi_credential
             // =====================================================================================
@@ -1488,6 +1504,10 @@ private func buildGoldenTransactionDataRendererRepository() -> TransactionDataRe
 
     renderers.addRenderer(identifier: GoldenTransitFareTransaction.shared.identifier, renderer: transitRenderer)
     renderers.addRenderer(identifier: GoldenAp2MandateTransaction.shared.identifier, renderer: ap2Renderer)
+    renderers.addRenderer(
+        identifier: DelegateTransaction.shared.identifier,
+        renderer: DelegateTransactionRendererSwiftUi()
+    )
     renderers.addRenderer(
         identifier: PaymentTransaction.shared.identifier,
         renderer: PaymentTransactionRendererSwiftUi()

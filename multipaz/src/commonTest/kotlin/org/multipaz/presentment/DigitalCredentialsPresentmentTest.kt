@@ -2129,15 +2129,16 @@ class DigitalCredentialsPresentmentTest {
 
     @Test
     fun OID4VP_SDJWT_delegation_delegateRefusalDoesNotUseUpCredential() = runTestWithSetup {
-        // `SdJwt.delegate()` refuses this delegation when the response is generated. The use is
-        // counted after that, so a refusal leaves the credential untouched.
+        // The signing backstop refuses this delegation before the credential's use is counted.
         val type = EmptyPayloadDelegationType("delegate_empty")
         documentStoreTestHarness.documentTypeRepository.addTransactionType(type)
 
-        val error = assertFailsWith<IllegalArgumentException> {
+        val error = assertFailsWith<IllegalStateException> {
             presentWithTransactions(listOf(type))
         }
-        assertEquals("'delegatePayloads' must not be empty", error.message)
+        val validationError = generateSequence<Throwable>(error) { it.cause }
+            .filterIsInstance<IllegalArgumentException>().firstOrNull()
+        assertEquals("'delegatePayloads' must not be empty", validationError?.message)
         assertEquals(0, paymentCardSdJwtUsageCount())
     }
 

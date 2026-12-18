@@ -2,12 +2,14 @@ package org.multipaz.compose.presentment
 
 import org.multipaz.documenttype.knowntypes.PaymentTransaction
 import org.multipaz.prompt.TransactionDataRendererRepository
+import org.multipaz.utopia.knowntypes.DelegateTransaction
 import org.multipaz.utopia.knowntypes.PingTransaction
 import org.multipaz.utopia.knowntypes.TextAcceptanceTransaction
 
 /**
  * Adds this toolkit's renderers for the SDK's own transaction types to [repository] — currently
  * [PaymentTransactionRendererCompose] for [PaymentTransaction],
+ * [DelegateTransactionRendererCompose] for [DelegateTransaction],
  * [PingTransactionRendererCompose] for [PingTransaction] and
  * [TextAcceptanceTransactionRendererCompose] for [TextAcceptanceTransaction].
  *
@@ -17,6 +19,7 @@ import org.multipaz.utopia.knowntypes.TextAcceptanceTransaction
  * renderers.
  */
 fun TransactionDataRendererRepository.addDefaultComposeRenderers() {
+    addRenderer(DelegateTransaction.identifier, DelegateTransactionRendererCompose)
     addRenderer(PaymentTransaction.identifier, PaymentTransactionRendererCompose)
     addRenderer(PingTransaction.identifier, PingTransactionRendererCompose)
     addRenderer(TextAcceptanceTransaction.identifier, TextAcceptanceTransactionRendererCompose)

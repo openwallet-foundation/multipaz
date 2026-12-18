@@ -231,7 +231,7 @@ object TextAcceptanceTransaction : TransactionType<TextAcceptanceTransaction.Pay
      * @param allowNewlines whether LF and CRLF are permitted.
      * @throws IllegalArgumentException if the text contains a disallowed character.
      */
-    private fun validateCodePoints(value: String, name: String, allowNewlines: Boolean) {
+    internal fun validateCodePoints(value: String, name: String, allowNewlines: Boolean) {
         var index = 0
         while (index < value.length) {
             val codePoint = codePointAt(value, index)
@@ -241,7 +241,7 @@ object TextAcceptanceTransaction : TransactionType<TextAcceptanceTransaction.Pay
                 index + 1 < value.length && value[index + 1] == '\n'
             if (!allowedNewline && !allowedCrLf && isDisallowedCodePoint(codePoint)) {
                 throw IllegalArgumentException(
-                    "Text acceptance $name contains a disallowed character: " +
+                    "$name contains a disallowed character: " +
                         formatCodePoint(codePoint)
                 )
             }

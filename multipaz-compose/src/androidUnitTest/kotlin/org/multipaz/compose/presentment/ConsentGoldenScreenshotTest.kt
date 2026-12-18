@@ -61,11 +61,13 @@ import org.multipaz.documenttype.knowntypes.EUPersonalID
 import org.multipaz.documenttype.knowntypes.PhotoID
 import org.multipaz.presentment.PresentmentData
 import org.multipaz.presentment.RequesterHistory
+import org.multipaz.presentment.TransactionDataContext
 import org.multipaz.prompt.ConsentOptions
 import org.multipaz.request.MdocRequestedClaim
 import org.multipaz.request.Requester
 import org.multipaz.request.TrustedRequesterIdentity
 import org.multipaz.utopia.knowntypes.DigitalPaymentCredential
+import org.multipaz.utopia.knowntypes.DigitalPaymentCredentialSdJwt
 import org.multipaz.utopia.knowntypes.Loyalty
 import org.multipaz.utopia.knowntypes.UtopiaBoardingPass
 import org.multipaz.utopia.knowntypes.UtopiaMovieTicket
@@ -127,6 +129,47 @@ class ConsentGoldenScreenshotTest {
         clockForTesting = null
         Locale.setDefault(savedLocale)
         TimeZone.setDefault(savedTimeZone)
+    }
+
+    @Test
+    fun transactionAcceptanceResetsWhenTheDetailsChange() {
+        val first = listOf(goldenTextAcceptanceTransactionData())
+        val second = listOf(goldenTextAcceptanceTransactionData())
+        var items by mutableStateOf(first)
+        var atBottom by mutableStateOf(false)
+        composeTestRule.setContent {
+            MaterialTheme {
+                TransactionAcceptanceControl(
+                    context = TransactionDataContext(
+                        transactionData = items,
+                        requester = Requester(),
+                        trustedRequesterIdentity = null,
+                        hasClaims = false,
+                        userInput = null,
+                        onUserInputChanged = {},
+                        isScrolledToBottom = atBottom,
+                    ),
+                    accepted = false,
+                    label = "Accept",
+                    scrollHint = "Read the details",
+                    onAcceptedChanged = {},
+                )
+            }
+        }
+        val checkbox = composeTestRule.onNodeWithText("Accept")
+        val hint = composeTestRule.onNodeWithText("Read the details")
+        checkbox.assertIsNotEnabled()
+        hint.assertExists()
+        composeTestRule.runOnIdle { atBottom = true }
+        checkbox.assertIsEnabled()
+        hint.assertDoesNotExist()
+        composeTestRule.runOnIdle { atBottom = false }
+        checkbox.assertIsEnabled()
+        composeTestRule.runOnIdle { items = second }
+        checkbox.assertIsNotEnabled()
+        hint.assertExists()
+        composeTestRule.runOnIdle { atBottom = true }
+        checkbox.assertIsEnabled()
     }
 
     @Test
@@ -824,6 +867,55 @@ class ConsentGoldenScreenshotTest {
                 scrollToBottom()
                 assertAcceptanceCheckboxEnabled(enabled = true)
                 capture("tx_details_scrolled", "End of the statement with the acceptance checkbox enabled")
+            }
+        }
+
+        // 2.6 ap2_delegate_default_renderer
+        run {
+            val (req, trusted) = eco.trustedWebRequester(
+                rpId = ConsentGoldenEcosystem.RP_MARKETPLACE,
+                origin = "https://agent.utopiamarket.example.com",
+            )
+            val pd = eco.executeDcql(
+                dcqlJson = """
+                {
+                  "credentials": [
+                    {
+                      "id": "payment_card",
+                      "format": "dc+sd-jwt",
+                      "meta": { "vct_values": ["${DigitalPaymentCredentialSdJwt.CARD_VCT}"] },
+                      "claims": [ { "path": ["last_four"] } ]
+                    }
+                  ]
+                }
+                """.trimIndent(),
+                transactionDataMap = mapOf("payment_card" to listOf(goldenDelegateTransactionData())),
+            )
+            runScenario(
+                categoryDir = cat2Dir,
+                categoryTitle = cat2Title,
+                categoryDescription = cat2Desc,
+                scenarioId = "ap2_delegate_default_renderer",
+                title = "AP2 Delegation (SDK Default Renderer for DelegateTransaction)",
+                requesterSummary = "Utopia Marketplace — Over-the-Internet (OpenID4VP)",
+                protocolSummary = "DigitalPaymentCredentialSdJwt + DelegateTransaction",
+                riskBadge = "NORMAL",
+                description = "An AP2 `delegate` request drawn by the SDK's default renderer. The summary shows spending limits, merchant, item, expiry and agent, and indicates additional conditions in the details. The details page gives a readable view of both mandates and collects explicit authorization.",
+                requester = req,
+                trustedRequesterIdentity = trusted,
+                presentmentData = pd,
+            ) {
+                capture("main", "Main spending permission prompt")
+                composeTestRule.onNodeWithText("Additional conditions in the details: 1").assertExists()
+                // The first "View details" is the claims'; the second is the spending permission's.
+                clickViewDetails(index = 1)
+                capture("tx_details", "Spending permission details page")
+                scrollToBottom()
+                assertAcceptanceCheckboxEnabled(
+                    enabled = true,
+                    label = "I authorize this agent to act within these limits.",
+                )
+                capture("tx_details_scrolled", "End of the mandates with the acceptance checkbox enabled")
             }
         }
 
@@ -2644,9 +2736,12 @@ class ConsentGoldenScreenshotTest {
             }
         }
 
-        fun assertAcceptanceCheckboxEnabled(enabled: Boolean) {
+        fun assertAcceptanceCheckboxEnabled(
+            enabled: Boolean,
+            label: String = "I have read and agree to the terms above.",
+        ) {
             val node = composeTestRule.onNodeWithText(
-                "I have read and agree to the terms above.",
+                label,
                 substring = false,
             )
             if (enabled) {

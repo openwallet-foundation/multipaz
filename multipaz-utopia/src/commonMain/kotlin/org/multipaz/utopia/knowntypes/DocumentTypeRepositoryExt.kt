@@ -33,6 +33,8 @@ fun DocumentTypeRepository.addUtopiaTypes(locale: String = LocalizedStrings.getC
     addTransactionType(PingTransaction)
     addTransactionType(PaymentTransaction)
     addTransactionType(TextAcceptanceTransaction)
+    addTransactionType(DelegateTransaction)
+    addExtraSingleDocumentCannedRequest(ap2DelegateCannedRequest())
     addExtraSingleDocumentCannedRequest(
         createEUPersonalIDWithTransactionCannedRequest(
             getDocumentTypeForMdoc(EUPersonalID.EUPID_NAMESPACE)!!

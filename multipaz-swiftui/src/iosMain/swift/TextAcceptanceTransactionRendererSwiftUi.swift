@@ -66,16 +66,12 @@ private struct TextAcceptanceSummary: View {
 
 private struct TextAcceptanceDetails: View {
     let context: TransactionDataContext
-    // Latch reaching the end: scrolling up slightly after reading the statement must not disable
-    // the acceptance box again while it is still visible.
-    @State private var hasReachedBottom = false
 
     var body: some View {
         let payloads = context.transactionData.compactMap {
             $0.payload as? TextAcceptanceTransaction.Payload
         }
         let accepted = (context.userInput as? TextAcceptanceTransaction.UserInput)?.accepted == true
-        let canAccept = hasReachedBottom || accepted
         VStack(alignment: .leading, spacing: 12) {
             Text(textAcceptanceApprovedText())
                 .font(.headline)
@@ -93,44 +89,26 @@ private struct TextAcceptanceDetails: View {
                     .multilineTextAlignment(.leading)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Divider()
-            Toggle(isOn: Binding(
-                get: { accepted },
-                set: { checked in
-                    context.onUserInputChanged(TextAcceptanceTransaction.UserInput(accepted: checked))
-                }
-            )) {
-                Text(NSLocalizedString(
+            TransactionAcceptanceControl(
+                context: context,
+                accepted: accepted,
+                label: NSLocalizedString(
                     "credential_presentment_text_acceptance_tx_accept_checkbox",
                     value: "I have read and agree to the terms above.",
                     comment: "Label of the acceptance checkbox on the details page"
-                ))
-                .font(.subheadline)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .disabled(!canAccept)
-            if !canAccept {
-                Text(NSLocalizedString(
+                ),
+                scrollHint: NSLocalizedString(
                     "credential_presentment_text_acceptance_tx_scroll_hint",
                     value: "Scroll to the end of the agreement to accept it.",
                     comment: "Hint explaining why the acceptance checkbox is disabled"
-                ))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
+                ),
+                spacing: 12,
+                onAcceptedChanged: { checked in
+                    context.onUserInputChanged(TextAcceptanceTransaction.UserInput(accepted: checked))
+                }
+            )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onAppear {
-            if context.isScrolledToBottom {
-                hasReachedBottom = true
-            }
-        }
-        .onChange(of: context.isScrolledToBottom) {
-            if context.isScrolledToBottom {
-                hasReachedBottom = true
-            }
-        }
+
     }
 }

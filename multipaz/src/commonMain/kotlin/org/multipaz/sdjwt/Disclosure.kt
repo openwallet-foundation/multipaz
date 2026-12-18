@@ -99,7 +99,8 @@ data class Disclosure(
         )
 
         /**
-         * Parses a [Disclosure] from its base64url-encoded string.
+         * Parses a [Disclosure] from its base64url-encoded string. The salt and, for an
+         * object property disclosure, the claim name must be JSON strings.
          *
          * @param disclosureString the base64url-encoded JSON array.
          * @return the parsed [Disclosure].
@@ -110,6 +111,7 @@ data class Disclosure(
             val jsonArray = Json.decodeFromStringBounded(JsonArray.serializer(), jsonText).jsonArray
             return when (jsonArray.size) {
                 2 -> {
+                    require(jsonArray[0].jsonPrimitive.isString) { "Disclosure salt must be a string" }
                     val salt = jsonArray[0].jsonPrimitive.content
                     val value = jsonArray[1]
                     Disclosure(
@@ -120,6 +122,9 @@ data class Disclosure(
                     )
                 }
                 3 -> {
+                    require(jsonArray[0].jsonPrimitive.isString && jsonArray[1].jsonPrimitive.isString) {
+                        "Disclosure salt and claim name must be strings"
+                    }
                     val salt = jsonArray[0].jsonPrimitive.content
                     val claimName = jsonArray[1].jsonPrimitive.content
                     val value = jsonArray[2]

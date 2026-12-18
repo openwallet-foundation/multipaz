@@ -21,6 +21,7 @@ import org.multipaz.documenttype.checkTransactionsPresentable
 import org.multipaz.mdoc.request.DocRequest
 import org.multipaz.openid.OpenID4VP
 import org.multipaz.openid.dcql.DcqlQuery
+import org.multipaz.sdjwt.DelegatePayload
 import org.multipaz.sdjwt.credential.SdJwtVcCredential
 import kotlin.test.Test
 import kotlin.test.assertContains
@@ -286,6 +287,93 @@ class TransactionAcceptanceGateTest {
             )
         }
     }
+
+    @Test
+    fun multipleDelegatingItemsShareOneAcceptance() = runTestWithSetup {
+        val type = delegatingType(SdJwtDelegation(listOf(
+            DelegatePayload.fromJsonObject(JsonObject(mapOf("permission" to JsonPrimitive("buy"))))
+        )))
+        val transactions = listOf("checkout", "payment").map {
+            TransactionData(type, it, TransactionProtocol.OPENID4VP, ByteString(it.encodeToByteArray()))
+        }
+        assertEquals(transactions, validateTransactionRequests(mapOf("cred1" to transactions)).getValue("cred1"))
+        val accepted = mapOf(type.identifier to GateAcceptanceTransaction.UserInput(true))
+        checkTransactionsPresentable(transactions, accepted)
+        val delegation = requestedSdJwtDelegation(sdJwtCredential() as Credential, transactions, accepted)
+        assertEquals(2, delegation!!.delegatePayloads.size)
+        for (input in listOf(emptyMap(), mapOf(type.identifier to GateAcceptanceTransaction.UserInput(false)))) {
+            assertFailsWith<IllegalStateException> { checkTransactionsPresentable(transactions, input) }
+        }
+    }
+
+    @Test
+    fun preConsentRejectsMultipleNonDelegatingAcceptanceItems() = runTest {
+        val transactions = listOf("first", "second").map {
+            transactionData(GateAcceptanceTransaction.Payload(it))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            validateTransactionRequests(mapOf("cred1" to transactions))
+        }
+    }
+
+    @Test
+    fun requestedDelegationValidatesTypesThatSkipPreConsentValidation() = runTestWithSetup {
+        val credential = sdJwtCredential() as Credential
+        for (delegation in listOf(
+            SdJwtDelegation(emptyList()),
+            SdJwtDelegation(listOf(DelegatePayload.fromJsonObject(
+                JsonObject(mapOf("_sd_alg" to JsonPrimitive("sha-256")))
+            ))),
+        )) {
+            val type = delegatingType(delegation)
+            val transaction = TransactionData(
+                type, "payload", TransactionProtocol.OPENID4VP, ByteString("payload".encodeToByteArray())
+            )
+            val validated = validateTransactionRequests(mapOf("cred1" to listOf(transaction))).getValue("cred1")
+            val error = assertFailsWith<IllegalStateException> {
+                requestedSdJwtDelegation(
+                    credential, validated, mapOf(type.identifier to GateAcceptanceTransaction.UserInput(true))
+                )
+            }
+            assertTrue(error.cause is IllegalArgumentException)
+        }
+    }
+
+    @Test
+    fun duplicateTransactionResponseClaimsAreRefused() = runTestWithSetup {
+        val credential = sdJwtCredential()
+        val type = object : TransactionType<String>("Delegation", "test.response") {
+            override val delegates = true
+
+            override suspend fun generateSdJwtResponseClaims(
+                transactionData: TransactionData<String>,
+                credential: Credential,
+                userInput: TransactionUserInput?,
+                docRequestId: Int?,
+            ): Map<String, JsonElement> = mapOf("answer" to JsonPrimitive(transactionData.payload))
+        }
+        val first = TransactionData(type, "first", TransactionProtocol.OPENID4VP, ByteString(1))
+        val second = TransactionData(type, "second", TransactionProtocol.OPENID4VP, ByteString(2))
+        val singleResponse = OpenID4VP.processTransactions(credential, listOf(first), emptyMap())
+        assertEquals(JsonPrimitive("first"), singleResponse.getValue(type.identifier).jsonObject["answer"])
+        assertFailsWith<IllegalStateException> {
+            OpenID4VP.processTransactions(credential, listOf(first, second), emptyMap())
+        }
+    }
+
+    private fun delegatingType(delegation: SdJwtDelegation) =
+        object : TransactionType<String>("Delegation", "test.delegation") {
+            override val delegates = true
+            override val requiresUserAcceptance = true
+            override fun isUserInputAccepted(userInput: TransactionUserInput?) =
+                userInput is GateAcceptanceTransaction.UserInput && userInput.accepted
+
+            override suspend fun generateSdJwtDelegation(
+                transactionData: TransactionData<String>,
+                credential: Credential,
+                userInput: TransactionUserInput?,
+            ) = delegation
+        }
 
     @Test
     fun transactionsWithoutAcceptanceRequirementStillPresent() = runTestWithSetup {

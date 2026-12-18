@@ -6,10 +6,14 @@ import Multipaz
 /// A `PaymentTransaction` is drawn by the app: the amount, payee and tip in the prompt, with every
 /// field on the details page. A `PingTransaction` is drawn by the SDK's
 /// `PingTransactionRendererSwiftUi`. A `TextAcceptanceTransaction` uses the renderer shipped in
-/// `multipaz-swiftui`. Other transaction types need the app's own renderer, or the prompt refuses
-/// the request.
+/// `multipaz-swiftui`. A `DelegateTransaction` is drawn by the SDK's
+/// `DelegateTransactionRendererSwiftUi`. The prompt refuses a type without a registered renderer.
 func makeSwiftTestAppTransactionDataRenderers() -> TransactionDataRendererRepository {
     let renderers = TransactionDataRendererRepository()
+    renderers.addRenderer(
+        identifier: DelegateTransaction.shared.identifier,
+        renderer: DelegateTransactionRendererSwiftUi()
+    )
     renderers.addRenderer(
         identifier: PaymentTransaction.shared.identifier,
         renderer: TransactionDataRendererSwiftUi(
