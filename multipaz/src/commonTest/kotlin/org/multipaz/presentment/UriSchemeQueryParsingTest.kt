@@ -10,20 +10,15 @@ import io.ktor.client.request.HttpRequestData
 import io.ktor.client.request.HttpResponseData
 import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.ContentType
-import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.utils.io.ByteChannel
-import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.yield
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.Json
@@ -77,6 +72,8 @@ import org.multipaz.request.TrustedRequesterIdentity
 import org.multipaz.sdjwt.SdJwtKb
 import org.multipaz.trustmanagement.TrustMetadata
 import org.multipaz.util.Constants
+import org.multipaz.util.StreamingByteReadChannel
+import org.multipaz.util.respondStreamingBytes
 import org.multipaz.util.toBase64Url
 import org.multipaz.verification.VerifierIdentity
 import org.multipaz.webtoken.buildJwt
@@ -1400,40 +1397,6 @@ class UriSchemeQueryParsingTest {
         assertNotNull(mdocEarlyFailureTelemetry)
     }
 
-    private fun MockRequestHandleScope.respondStreamingBytes(
-        scope: CoroutineScope,
-        totalBytes: Long,
-        chunkSize: Int = 64 * 1024,
-        fillByte: Byte = 0x41,
-        status: HttpStatusCode = HttpStatusCode.OK,
-        headers: Headers = headersOf(),
-        onServedUpdate: (Long) -> Unit,
-    ): HttpResponseData {
-        val channel = ByteChannel(autoFlush = true)
-        scope.launch {
-            val chunk = ByteArray(chunkSize) { fillByte }
-            var written = 0L
-            try {
-                yield()
-                while (written < totalBytes) {
-                    val n = minOf(chunk.size.toLong(), totalBytes - written).toInt()
-                    channel.writeFully(chunk, 0, n)
-                    written += n
-                    onServedUpdate(written)
-                    yield()
-                }
-                channel.close()
-            } catch (_: Throwable) {
-                // Expected when bounded reader cancels the channel early.
-            }
-        }
-        return respond(
-            content = channel,
-            status = status,
-            headers = headers,
-        )
-    }
-
     @Test
     fun openId4VpRequestUriRejectsOversizedGetAndPostAndBadStatusWithoutReadingFullBody() = runTest {
         val harness = DocumentStoreTestHarness()
@@ -1444,7 +1407,7 @@ class UriSchemeQueryParsingTest {
         val requestLimit = 1 * 1024 * 1024L
 
         // 1. Headerless oversized stream on GET
-        var getHeaderlessServed = 0L
+        var getHeaderlessStream: StreamingByteReadChannel? = null
         var getHeaderlessTelemetry: PresentmentTelemetry? = null
         val getHeaderlessErr = assertFailsWith<IllegalStateException> {
             uriSchemePresentment(
@@ -1454,24 +1417,20 @@ class UriSchemeQueryParsingTest {
                 origin = null,
                 httpClientEngineFactory = mockEngineFactory {
                     respondStreamingBytes(
-                        scope = backgroundScope,
                         totalBytes = streamTotal,
                         chunkSize = chunkBytes,
                         headers = headersOf(HttpHeaders.ContentType, requestObjectMediaType),
-                    ) { getHeaderlessServed = it }
+                    ) { getHeaderlessStream = it }
                 },
                 onTelemetry = { getHeaderlessTelemetry = it },
             )
         }
         assertTrue(getHeaderlessErr.message.orEmpty().contains("maximum size"))
         assertNull(getHeaderlessTelemetry?.requestSizeBytes)
-        assertTrue(
-            getHeaderlessServed <= requestLimit + 3 * 1024 * 1024L,
-            "GET headerless should abort early near 1 MiB, served $getHeaderlessServed bytes",
-        )
+        assertNotNull(getHeaderlessStream).assertAbortedEarly(requestLimit, "GET headerless")
 
         // 2. Spoofed small Content-Length with oversized stream on GET
-        var getSpoofedServed = 0L
+        var getSpoofedStream: StreamingByteReadChannel? = null
         val getSpoofedErr = assertFailsWith<IllegalStateException> {
             uriSchemePresentment(
                 source = harness.presentmentSource,
@@ -1480,22 +1439,18 @@ class UriSchemeQueryParsingTest {
                 origin = null,
                 httpClientEngineFactory = mockEngineFactory {
                     respondStreamingBytes(
-                        scope = backgroundScope,
                         totalBytes = streamTotal,
                         chunkSize = chunkBytes,
                         headers = headersOf(
                             HttpHeaders.ContentType to listOf(requestObjectMediaType),
                             HttpHeaders.ContentLength to listOf("128"),
                         ),
-                    ) { getSpoofedServed = it }
+                    ) { getSpoofedStream = it }
                 },
             )
         }
         assertTrue(getSpoofedErr.message.orEmpty().contains("maximum size"))
-        assertTrue(
-            getSpoofedServed <= requestLimit + 3 * 1024 * 1024L,
-            "GET spoofed CL served $getSpoofedServed bytes",
-        )
+        assertNotNull(getSpoofedStream).assertAbortedEarly(requestLimit, "GET spoofed CL")
 
         // 3. Truthful oversized Content-Length fast-fails before streaming
         val getTruthfulChannel = ByteChannel(autoFlush = true)
@@ -1521,7 +1476,7 @@ class UriSchemeQueryParsingTest {
         assertTrue(getTruthfulChannel.isClosedForWrite)
 
         // 4. Oversized stream on request_uri_method=post
-        var postServed = 0L
+        var postStream: StreamingByteReadChannel? = null
         val postErr = assertFailsWith<IllegalStateException> {
             uriSchemePresentment(
                 source = harness.presentmentSource,
@@ -1530,16 +1485,15 @@ class UriSchemeQueryParsingTest {
                 origin = null,
                 httpClientEngineFactory = mockEngineFactory {
                     respondStreamingBytes(
-                        scope = backgroundScope,
                         totalBytes = streamTotal,
                         chunkSize = chunkBytes,
                         headers = headersOf(HttpHeaders.ContentType, requestObjectMediaType),
-                    ) { postServed = it }
+                    ) { postStream = it }
                 },
             )
         }
         assertTrue(postErr.message.orEmpty().contains("maximum size"))
-        assertTrue(postServed <= requestLimit + 3 * 1024 * 1024L, "POST served $postServed bytes")
+        assertNotNull(postStream).assertAbortedEarly(requestLimit, "POST request_uri")
 
         // 5. Non-200 status and wrong Content-Type fail before reading body stream
         val badStatusChannel = ByteChannel(autoFlush = true)
@@ -1598,7 +1552,7 @@ class UriSchemeQueryParsingTest {
         )
 
         // 1. HTTP 200 oversized JSON reply on response_uri
-        var okOversizedServed = 0L
+        var okOversizedStream: StreamingByteReadChannel? = null
         val okOversizedErr = assertFailsWith<IllegalStateException> {
             uriSchemePresentment(
                 source = approveSource,
@@ -1613,21 +1567,21 @@ class UriSchemeQueryParsingTest {
                             headers = headersOf(HttpHeaders.ContentType, "application/oauth-authz-req+jwt"),
                         )
                         responseUri -> respondStreamingBytes(
-                            scope = backgroundScope,
                             totalBytes = streamTotal,
                             chunkSize = chunkBytes,
                             headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
-                        ) { okOversizedServed = it }
+                        ) { okOversizedStream = it }
                         else -> error("Unexpected URL: ${request.url}")
                     }
                 },
             )
         }
         assertTrue(okOversizedErr.message.orEmpty().contains("maximum size"))
-        assertTrue(okOversizedServed <= responseLimit + 3 * 1024 * 1024L, "Served $okOversizedServed bytes")
+        assertNotNull(okOversizedStream).assertAbortedEarly(responseLimit, "HTTP 200 response_uri")
 
         // 2. HTTP 500 oversized error body on response_uri is truncated safely without full stream read
-        var errOversizedServed = 0L
+        val errorSnippetLimit = 4 * 1024L
+        var errOversizedStream: StreamingByteReadChannel? = null
         val errOversizedEx = assertFailsWith<IllegalStateException> {
             uriSchemePresentment(
                 source = approveSource,
@@ -1642,13 +1596,12 @@ class UriSchemeQueryParsingTest {
                             headers = headersOf(HttpHeaders.ContentType, "application/oauth-authz-req+jwt"),
                         )
                         responseUri -> respondStreamingBytes(
-                            scope = backgroundScope,
                             totalBytes = streamTotal,
                             chunkSize = chunkBytes,
                             fillByte = 'X'.code.toByte(),
                             status = HttpStatusCode.InternalServerError,
                             headers = headersOf(HttpHeaders.ContentType, "text/plain"),
-                        ) { errOversizedServed = it }
+                        ) { errOversizedStream = it }
                         else -> error("Unexpected URL: ${request.url}")
                     }
                 },
@@ -1657,7 +1610,7 @@ class UriSchemeQueryParsingTest {
         val msg = errOversizedEx.message.orEmpty()
         assertTrue(msg.contains("500"))
         assertTrue(msg.length <= 1200, "Error snippet should be truncated, length=${msg.length}")
-        assertTrue(errOversizedServed <= 3 * 1024 * 1024L, "Served $errOversizedServed bytes")
+        assertNotNull(errOversizedStream).assertAbortedEarly(errorSnippetLimit, "HTTP 500 response_uri")
 
         // 3. Best-effort Section 8.5 error POST also bounds oversized 200 and non-200 responses
         val cancelSource = SimplePresentmentSource(
@@ -1667,8 +1620,7 @@ class UriSchemeQueryParsingTest {
             domainsMdocSignature = listOf("mdoc"),
         )
         for (errorPostStatus in listOf(HttpStatusCode.OK, HttpStatusCode.BadGateway)) {
-            var errorPostRequested = false
-            var errorPostServed = 0L
+            var errorPostStream: StreamingByteReadChannel? = null
             assertFailsWith<PresentmentCanceledException> {
                 uriSchemePresentment(
                     source = cancelSource,
@@ -1684,28 +1636,25 @@ class UriSchemeQueryParsingTest {
                                 status = HttpStatusCode.OK,
                                 headers = headersOf(HttpHeaders.ContentType, "application/oauth-authz-req+jwt"),
                             )
-                            responseUri -> {
-                                errorPostRequested = true
-                                respondStreamingBytes(
-                                    scope = backgroundScope,
-                                    totalBytes = streamTotal,
-                                    chunkSize = chunkBytes,
-                                    status = errorPostStatus,
-                                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
-                                ) { errorPostServed = it }
-                            }
+                            responseUri -> respondStreamingBytes(
+                                totalBytes = streamTotal,
+                                chunkSize = chunkBytes,
+                                status = errorPostStatus,
+                                headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                            ) { errorPostStream = it }
                             else -> error("Unexpected URL: ${request.url}")
                         }
                     },
                 )
             }
-            assertTrue(
-                errorPostRequested,
+            val expectedLimit = if (errorPostStatus == HttpStatusCode.OK) responseLimit else errorSnippetLimit
+            assertNotNull(
+                errorPostStream,
                 "Expected Section 8.5 error POST to response_uri for status $errorPostStatus",
-            )
-            assertTrue(
-                errorPostServed in 1L..(responseLimit + 3 * 1024 * 1024L),
-                "Best-effort error POST ($errorPostStatus) served $errorPostServed bytes",
+            ).assertAbortedEarly(
+                limitBytes = expectedLimit,
+                label = "Best-effort error POST ($errorPostStatus)",
+                requireBytesServed = true,
             )
         }
     }
@@ -1733,7 +1682,7 @@ class UriSchemeQueryParsingTest {
         val annexALimit = 1 * 1024 * 1024L
 
         // 1. Initial POST oversized streaming response
-        var initialOversizedServed = 0L
+        var initialOversizedStream: StreamingByteReadChannel? = null
         val initialErr = assertFailsWith<IllegalStateException> {
             uriSchemePresentment(
                 source = source,
@@ -1742,16 +1691,15 @@ class UriSchemeQueryParsingTest {
                 origin = null,
                 httpClientEngineFactory = mockEngineFactory {
                     respondStreamingBytes(
-                        scope = backgroundScope,
                         totalBytes = streamTotal,
                         chunkSize = chunkBytes,
                         headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Cbor.toString()),
-                    ) { initialOversizedServed = it }
+                    ) { initialOversizedStream = it }
                 },
             )
         }
         assertTrue(initialErr.message.orEmpty().contains("maximum size"))
-        assertTrue(initialOversizedServed <= annexALimit + 3 * 1024 * 1024L, "Served $initialOversizedServed bytes")
+        assertNotNull(initialOversizedStream).assertAbortedEarly(annexALimit, "Annex A initial POST")
 
         // 2. Initial POST non-200 skips body
         val initialBadStatusChannel = ByteChannel(autoFlush = true)
@@ -1774,7 +1722,7 @@ class UriSchemeQueryParsingTest {
 
         // 3. Subsequent loop POST oversized streaming response after serving one valid DeviceRequest
         var loopCallCount = 0
-        var loopOversizedServed = 0L
+        var loopOversizedStream: StreamingByteReadChannel? = null
         val loopErr = assertFailsWith<IllegalStateException> {
             uriSchemePresentment(
                 source = source,
@@ -1832,18 +1780,17 @@ class UriSchemeQueryParsingTest {
                         )
                     } else {
                         respondStreamingBytes(
-                            scope = backgroundScope,
                             totalBytes = streamTotal,
                             chunkSize = chunkBytes,
                             headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Cbor.toString()),
-                        ) { loopOversizedServed = it }
+                        ) { loopOversizedStream = it }
                     }
                 },
             )
         }
         assertEquals(2, loopCallCount)
         assertTrue(loopErr.message.orEmpty().contains("maximum size"))
-        assertTrue(loopOversizedServed <= annexALimit + 3 * 1024 * 1024L, "Served $loopOversizedServed bytes")
+        assertNotNull(loopOversizedStream).assertAbortedEarly(annexALimit, "Annex A loop POST")
     }
 
     @Test

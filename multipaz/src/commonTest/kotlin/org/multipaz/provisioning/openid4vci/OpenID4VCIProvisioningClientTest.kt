@@ -2,29 +2,21 @@ package org.multipaz.provisioning.openid4vci
 
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
-import io.ktor.client.engine.mock.MockRequestHandleScope
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
-import io.ktor.client.request.HttpResponseData
 import io.ktor.http.ContentType
-import io.ktor.http.Headers
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.encodeURLParameter
 import io.ktor.http.headersOf
 import io.ktor.http.parseUrlEncodedParameters
-import io.ktor.utils.io.ByteChannel
-import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -53,6 +45,8 @@ import org.multipaz.securearea.SecureArea
 import org.multipaz.securearea.SecureAreaProvider
 import org.multipaz.securearea.software.SoftwareSecureArea
 import org.multipaz.storage.ephemeral.EphemeralStorage
+import org.multipaz.util.StreamingByteReadChannel
+import org.multipaz.util.respondStreamingBytes
 import kotlin.reflect.KClass
 import kotlin.reflect.cast
 import kotlin.test.BeforeTest
@@ -2269,59 +2263,26 @@ class OpenID4VCIProvisioningClientTest {
         assertFalse(originMatchesUrl("not-a-url", "https://issuer.example"))
     }
 
-    private fun MockRequestHandleScope.respondStreamingBytes(
-        scope: CoroutineScope,
-        totalBytes: Long,
-        chunkSize: Int = 64 * 1024,
-        fillByte: Byte = 0x41,
-        status: HttpStatusCode = HttpStatusCode.OK,
-        headers: Headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
-        onServedUpdate: (Long) -> Unit,
-    ): HttpResponseData {
-        val channel = ByteChannel(autoFlush = true)
-        scope.launch {
-            val chunk = ByteArray(chunkSize) { fillByte }
-            var written = 0L
-            try {
-                yield()
-                while (written < totalBytes) {
-                    val n = minOf(chunk.size.toLong(), totalBytes - written).toInt()
-                    channel.writeFully(chunk, 0, n)
-                    written += n
-                    onServedUpdate(written)
-                    yield()
-                }
-                channel.close()
-            } catch (_: Throwable) {
-                // Expected when bounded reader cancels the channel early.
-            }
-        }
-        return respond(
-            content = channel,
-            status = status,
-            headers = headers,
-        )
-    }
-
     @Test
     fun oversizedResponsesAreRejectedEarlyAcrossAllOpenId4VciEndpoints() = runTest {
         val chunkBytes = 64 * 1024
+        val jsonHeaders = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
 
         // 1. IssuerConfiguration & AuthorizationConfiguration well-known metadata (> 2 MiB)
-        var issuerMetaServed = 0L
-        var asMetaServed = 0L
+        var issuerMetaStream: StreamingByteReadChannel? = null
+        var asMetaStream: StreamingByteReadChannel? = null
         val metaClient = HttpClient(MockEngine { request ->
             when (request.url.toString()) {
                 "https://oversized-issuer.example/.well-known/openid-credential-issuer" -> respondStreamingBytes(
-                    scope = backgroundScope,
                     totalBytes = 12 * 1024 * 1024L,
                     chunkSize = chunkBytes,
-                ) { issuerMetaServed = it }
+                    headers = jsonHeaders,
+                ) { issuerMetaStream = it }
                 "https://oversized-as.example/.well-known/oauth-authorization-server" -> respondStreamingBytes(
-                    scope = backgroundScope,
                     totalBytes = 12 * 1024 * 1024L,
                     chunkSize = chunkBytes,
-                ) { asMetaServed = it }
+                    headers = jsonHeaders,
+                ) { asMetaStream = it }
                 else -> error("Unexpected URL: ${request.url}")
             }
         })
@@ -2334,9 +2295,9 @@ class OpenID4VCIProvisioningClientTest {
                 )
             }
             assertTrue(issuerErr.message.orEmpty().contains("maximum size"))
-            assertTrue(
-                issuerMetaServed <= MAX_OPENID4VCI_METADATA_BYTES + 3 * 1024 * 1024L,
-                "Issuer metadata served $issuerMetaServed bytes",
+            assertNotNull(issuerMetaStream).assertAbortedEarly(
+                MAX_OPENID4VCI_METADATA_BYTES.toLong(),
+                "Issuer metadata",
             )
 
             withContext(testEnvironment(metaClient)) {
@@ -2347,9 +2308,9 @@ class OpenID4VCIProvisioningClientTest {
                     )
                 }
                 assertTrue(asErr.message.orEmpty().contains("maximum size"))
-                assertTrue(
-                    asMetaServed <= MAX_OPENID4VCI_METADATA_BYTES + 3 * 1024 * 1024L,
-                    "AS metadata served $asMetaServed bytes",
+                assertNotNull(asMetaStream).assertAbortedEarly(
+                    MAX_OPENID4VCI_METADATA_BYTES.toLong(),
+                    "AS metadata",
                 )
             }
         } finally {
@@ -2415,22 +2376,22 @@ class OpenID4VCIProvisioningClientTest {
         )
 
         // 2. Nonce endpoint (> 256 KiB)
-        var nonceServed = 0L
+        var nonceStream: StreamingByteReadChannel? = null
         val nonceClient = HttpClient(MockEngine {
-            respondStreamingBytes(backgroundScope, 8 * 1024 * 1024L, chunkBytes) { nonceServed = it }
+            respondStreamingBytes(8 * 1024 * 1024L, chunkBytes, headers = jsonHeaders) { nonceStream = it }
         })
         withContext(testEnvironment(nonceClient)) {
             val client = newClient(nonceClient)
             val err = assertFailsWith<IllegalStateException> { client.getKeyBindingChallenge() }
             assertTrue(err.message.orEmpty().contains("maximum size"))
-            assertTrue(nonceServed <= MAX_OPENID4VCI_RESPONSE_BYTES + 3 * 1024 * 1024L)
+            assertNotNull(nonceStream).assertAbortedEarly(MAX_OPENID4VCI_RESPONSE_BYTES.toLong(), "Nonce")
         }
         nonceClient.close()
 
         // 3. Challenge endpoint (> 256 KiB)
-        var challengeServed = 0L
+        var challengeStream: StreamingByteReadChannel? = null
         val challengeClient = HttpClient(MockEngine {
-            respondStreamingBytes(backgroundScope, 8 * 1024 * 1024L, chunkBytes) { challengeServed = it }
+            respondStreamingBytes(8 * 1024 * 1024L, chunkBytes, headers = jsonHeaders) { challengeStream = it }
         })
         withContext(testEnvironment(challengeClient)) {
             val client = newClient(
@@ -2439,21 +2400,21 @@ class OpenID4VCIProvisioningClientTest {
             )
             val err = assertFailsWith<IllegalStateException> { client.getAuthorizationChallenges() }
             assertTrue(err.message.orEmpty().contains("maximum size"))
-            assertTrue(challengeServed <= MAX_OPENID4VCI_RESPONSE_BYTES + 3 * 1024 * 1024L)
+            assertNotNull(challengeStream).assertAbortedEarly(MAX_OPENID4VCI_RESPONSE_BYTES.toLong(), "Challenge")
         }
         challengeClient.close()
 
         // 4. PAR endpoint: HTTP 201 > 256 KiB, and HTTP 400 oversized error snippet bounded
-        var par201Served = 0L
+        var par201Stream: StreamingByteReadChannel? = null
         val par201Client = HttpClient(MockEngine { request ->
             when (request.url.encodedPath) {
                 "/challenge" -> respond("""{"attestation_challenge":"c"}""", HttpStatusCode.OK)
                 "/par" -> respondStreamingBytes(
-                    backgroundScope,
                     8 * 1024 * 1024L,
                     chunkBytes,
                     status = HttpStatusCode.Created,
-                ) { par201Served = it }
+                    headers = jsonHeaders,
+                ) { par201Stream = it }
                 else -> error("Unexpected URL: ${request.url}")
             }
         })
@@ -2464,20 +2425,20 @@ class OpenID4VCIProvisioningClientTest {
             )
             val err = assertFailsWith<IllegalStateException> { client.getAuthorizationChallenges() }
             assertTrue(err.message.orEmpty().contains("maximum size"))
-            assertTrue(par201Served <= MAX_OPENID4VCI_RESPONSE_BYTES + 3 * 1024 * 1024L)
+            assertNotNull(par201Stream).assertAbortedEarly(MAX_OPENID4VCI_RESPONSE_BYTES.toLong(), "PAR 201")
         }
         par201Client.close()
 
-        var par400Served = 0L
+        var par400Stream: StreamingByteReadChannel? = null
         val par400Client = HttpClient(MockEngine { request ->
             when (request.url.encodedPath) {
                 "/challenge" -> respond("""{"attestation_challenge":"c"}""", HttpStatusCode.OK)
                 "/par" -> respondStreamingBytes(
-                    backgroundScope,
                     8 * 1024 * 1024L,
                     chunkBytes,
                     status = HttpStatusCode.BadRequest,
-                ) { par400Served = it }
+                    headers = jsonHeaders,
+                ) { par400Stream = it }
                 else -> error("Unexpected URL: ${request.url}")
             }
         })
@@ -2487,21 +2448,21 @@ class OpenID4VCIProvisioningClientTest {
                 CredentialOffer.AuthorizationCode("https://issuer.example", "mDL", null, null),
             )
             assertFailsWith<IllegalStateException> { client.getAuthorizationChallenges() }
-            assertTrue(par400Served <= 3 * 1024 * 1024L, "PAR error served $par400Served bytes")
+            assertNotNull(par400Stream).assertAbortedEarly(MAX_OPENID4VCI_ERROR_SNIPPET_BYTES.toLong(), "PAR error")
         }
         par400Client.close()
 
         // 5. Token endpoint: 200 > 1 MiB, tx_code non-200 > 64 KiB, non-tx non-200 snippet bounded
-        var token200Served = 0L
+        var token200Stream: StreamingByteReadChannel? = null
         val token200Client = HttpClient(MockEngine { request ->
             when (request.url.encodedPath) {
                 "/challenge" -> respond("""{"attestation_challenge":"c"}""", HttpStatusCode.OK)
                 "/token" -> respondStreamingBytes(
-                    backgroundScope,
                     10 * 1024 * 1024L,
                     chunkBytes,
                     status = HttpStatusCode.OK,
-                ) { token200Served = it }
+                    headers = jsonHeaders,
+                ) { token200Stream = it }
                 else -> error("Unexpected URL: ${request.url}")
             }
         })
@@ -2512,20 +2473,23 @@ class OpenID4VCIProvisioningClientTest {
             )
             val err = assertFailsWith<IllegalStateException> { client.getAuthorizationChallenges() }
             assertTrue(err.message.orEmpty().contains("maximum size"))
-            assertTrue(token200Served <= MAX_OPENID4VCI_TOKEN_RESPONSE_BYTES + 3 * 1024 * 1024L)
+            assertNotNull(token200Stream).assertAbortedEarly(
+                MAX_OPENID4VCI_TOKEN_RESPONSE_BYTES.toLong(),
+                "Token 200",
+            )
         }
         token200Client.close()
 
-        var tokenTxErrServed = 0L
+        var tokenTxErrStream: StreamingByteReadChannel? = null
         val tokenTxErrClient = HttpClient(MockEngine { request ->
             when (request.url.encodedPath) {
                 "/challenge" -> respond("""{"attestation_challenge":"c"}""", HttpStatusCode.OK)
                 "/token" -> respondStreamingBytes(
-                    backgroundScope,
                     8 * 1024 * 1024L,
                     chunkBytes,
                     status = HttpStatusCode.BadRequest,
-                ) { tokenTxErrServed = it }
+                    headers = jsonHeaders,
+                ) { tokenTxErrStream = it }
                 else -> error("Unexpected URL: ${request.url}")
             }
         })
@@ -2546,20 +2510,23 @@ class OpenID4VCIProvisioningClientTest {
                 client.authorize(AuthorizationResponse.SecretText("tx", "1234"))
             }
             assertTrue(err.message.orEmpty().contains("maximum size"))
-            assertTrue(tokenTxErrServed <= MAX_OPENID4VCI_ERROR_RESPONSE_BYTES + 3 * 1024 * 1024L)
+            assertNotNull(tokenTxErrStream).assertAbortedEarly(
+                MAX_OPENID4VCI_ERROR_RESPONSE_BYTES.toLong(),
+                "Token tx_code error",
+            )
         }
         tokenTxErrClient.close()
 
-        var tokenPlainErrServed = 0L
+        var tokenPlainErrStream: StreamingByteReadChannel? = null
         val tokenPlainErrClient = HttpClient(MockEngine { request ->
             when (request.url.encodedPath) {
                 "/challenge" -> respond("""{"attestation_challenge":"c"}""", HttpStatusCode.OK)
                 "/token" -> respondStreamingBytes(
-                    backgroundScope,
                     8 * 1024 * 1024L,
                     chunkBytes,
                     status = HttpStatusCode.BadRequest,
-                ) { tokenPlainErrServed = it }
+                    headers = jsonHeaders,
+                ) { tokenPlainErrStream = it }
                 else -> error("Unexpected URL: ${request.url}")
             }
         })
@@ -2569,19 +2536,22 @@ class OpenID4VCIProvisioningClientTest {
                 CredentialOffer.PreauthorizedCode("https://issuer.example", "mDL", null, "pre", null),
             )
             assertFailsWith<IllegalStateException> { client.getAuthorizationChallenges() }
-            assertTrue(tokenPlainErrServed <= 3 * 1024 * 1024L, "Token error served $tokenPlainErrServed bytes")
+            assertNotNull(tokenPlainErrStream).assertAbortedEarly(
+                MAX_OPENID4VCI_ERROR_SNIPPET_BYTES.toLong(),
+                "Token error",
+            )
         }
         tokenPlainErrClient.close()
 
         // 6. Credential endpoint: 200 > 16 MiB and 400 error snippet bounded
-        var cred200Served = 0L
+        var cred200Stream: StreamingByteReadChannel? = null
         val cred200Client = HttpClient(MockEngine {
             respondStreamingBytes(
-                backgroundScope,
                 28 * 1024 * 1024L,
                 chunkBytes,
                 status = HttpStatusCode.OK,
-            ) { cred200Served = it }
+                headers = jsonHeaders,
+            ) { cred200Stream = it }
         })
         withContext(testEnvironment(cred200Client)) {
             val client = newClient(cred200Client).apply {
@@ -2592,19 +2562,22 @@ class OpenID4VCIProvisioningClientTest {
                 client.obtainCredentials(KeyBindingInfo.Keyless)
             }
             assertTrue(err.message.orEmpty().contains("maximum size"))
-            assertTrue(cred200Served <= MAX_OPENID4VCI_CREDENTIAL_RESPONSE_BYTES + 3 * 1024 * 1024L)
+            assertNotNull(cred200Stream).assertAbortedEarly(
+                MAX_OPENID4VCI_CREDENTIAL_RESPONSE_BYTES.toLong(),
+                "Credential 200",
+            )
         }
         cred200Client.close()
 
-        var cred400Served = 0L
+        var cred400Stream: StreamingByteReadChannel? = null
         val cred400Client = HttpClient(MockEngine {
             respondStreamingBytes(
-                backgroundScope,
                 8 * 1024 * 1024L,
                 chunkBytes,
                 fillByte = 'E'.code.toByte(),
                 status = HttpStatusCode.BadRequest,
-            ) { cred400Served = it }
+                headers = jsonHeaders,
+            ) { cred400Stream = it }
         })
         withContext(testEnvironment(cred400Client)) {
             val client = newClient(cred400Client).apply {
@@ -2615,12 +2588,15 @@ class OpenID4VCIProvisioningClientTest {
                 client.obtainCredentials(KeyBindingInfo.Keyless)
             }
             assertTrue(err.message.orEmpty().length <= MAX_OPENID4VCI_ERROR_SNIPPET_BYTES + 128)
-            assertTrue(cred400Served <= 3 * 1024 * 1024L, "Credential error served $cred400Served bytes")
+            assertNotNull(cred400Stream).assertAbortedEarly(
+                MAX_OPENID4VCI_ERROR_SNIPPET_BYTES.toLong(),
+                "Credential error",
+            )
         }
         cred400Client.close()
 
         // 7. Notification endpoint: non-2xx oversized error snippet bounded without throwing
-        var notifErrServed = 0L
+        var notifErrStream: StreamingByteReadChannel? = null
         val notifClient = HttpClient(MockEngine { request ->
             when (request.url.encodedPath) {
                 "/credential" -> respond(
@@ -2628,11 +2604,11 @@ class OpenID4VCIProvisioningClientTest {
                     HttpStatusCode.OK,
                 )
                 "/notification" -> respondStreamingBytes(
-                    backgroundScope,
                     8 * 1024 * 1024L,
                     chunkBytes,
                     status = HttpStatusCode.InternalServerError,
-                ) { notifErrServed = it }
+                    headers = jsonHeaders,
+                ) { notifErrStream = it }
                 else -> error("Unexpected URL: ${request.url}")
             }
         })
@@ -2643,7 +2619,11 @@ class OpenID4VCIProvisioningClientTest {
             }
             client.obtainCredentials(KeyBindingInfo.Keyless)
             client.notifyCredentialResult(CredentialNotificationEvent.ACCEPTED)
-            assertTrue(notifErrServed <= 3 * 1024 * 1024L, "Notification error served $notifErrServed bytes")
+            assertNotNull(notifErrStream).assertAbortedEarly(
+                MAX_OPENID4VCI_ERROR_SNIPPET_BYTES.toLong(),
+                "Notification error",
+                requireBytesServed = true,
+            )
         }
         notifClient.close()
     }

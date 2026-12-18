@@ -12,14 +12,14 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.utils.io.ByteChannel
-import io.ktor.utils.io.writeFully
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.yield
 import kotlinx.io.bytestring.encodeToByteString
+import org.multipaz.util.StreamingByteReadChannel
+import org.multipaz.util.respondStreamingBytes
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
@@ -62,8 +62,8 @@ class KtorHttpTransportTest {
 
     @Test
     fun postRejectsOversizedStreamingResponsesEarlyAndSkipsBodyOnErrors() = runTest {
-        var headerlessServed = 0L
-        var defaultLimitServed = 0L
+        var headerlessStream: StreamingByteReadChannel? = null
+        var defaultLimitStream: StreamingByteReadChannel? = null
         val errorOpenChannels = mutableListOf<ByteChannel>()
         val chunkBytes = 64 * 1024
 
@@ -75,41 +75,17 @@ class KtorHttpTransportTest {
                         status = HttpStatusCode.OK,
                         headers = headersOf(HttpHeaders.ContentLength, (32 * 1024 * 1024).toString()),
                     )
-                    "/oversized-small-limit" -> {
-                        val ch = ByteChannel(autoFlush = true)
-                        backgroundScope.launch {
-                            val chunk = ByteArray(chunkBytes) { 0x41 }
-                            try {
-                                repeat(128) {
-                                    ch.writeFully(chunk)
-                                    headerlessServed += chunk.size
-                                    yield()
-                                }
-                                ch.close()
-                            } catch (_: Throwable) {
-                                // Expected when bounded reader cancels the channel.
-                            }
-                        }
-                        respond(content = ch, status = HttpStatusCode.OK)
-                    }
-                    "/oversized-default-limit" -> {
-                        val ch = ByteChannel(autoFlush = true)
-                        backgroundScope.launch {
-                            val chunk = ByteArray(chunkBytes) { 0x42 }
-                            try {
-                                // Stream up to 28 MiB (> 16 MiB default limit) without allocating 28 MiB upfront.
-                                repeat(448) {
-                                    ch.writeFully(chunk)
-                                    defaultLimitServed += chunk.size
-                                    yield()
-                                }
-                                ch.close()
-                            } catch (_: Throwable) {
-                                // Expected when bounded reader cancels the channel.
-                            }
-                        }
-                        respond(content = ch, status = HttpStatusCode.OK)
-                    }
+                    "/oversized-small-limit" -> respondStreamingBytes(
+                        totalBytes = 8 * 1024 * 1024L,
+                        chunkSize = chunkBytes,
+                        fillByte = 0x41,
+                    ) { headerlessStream = it }
+                    // Stream up to 28 MiB (> 16 MiB default limit) without allocating 28 MiB upfront.
+                    "/oversized-default-limit" -> respondStreamingBytes(
+                        totalBytes = 28 * 1024 * 1024L,
+                        chunkSize = chunkBytes,
+                        fillByte = 0x42,
+                    ) { defaultLimitStream = it }
                     "/not-found", "/method-not-allowed", "/server-error" -> {
                         val ch = ByteChannel(autoFlush = true)
                         errorOpenChannels.add(ch)
@@ -139,7 +115,7 @@ class KtorHttpTransportTest {
             smallLimitTransport.post("oversized-small-limit", "req".encodeToByteString())
         }
         assertTrue(streamErr.message.orEmpty().contains("maximum size"))
-        assertTrue(headerlessServed <= 3 * 1024 * 1024L, "Served $headerlessServed bytes")
+        assertNotNull(headerlessStream).assertAbortedEarly(4096L, "RPC small-limit")
 
         val defaultLimitTransport = KtorHttpTransport(
             engine = engine,
@@ -149,9 +125,9 @@ class KtorHttpTransportTest {
             defaultLimitTransport.post("oversized-default-limit", "req".encodeToByteString())
         }
         assertTrue(defaultErr.message.orEmpty().contains("maximum size"))
-        assertTrue(
-            defaultLimitServed <= KtorHttpTransport.DEFAULT_MAX_RESPONSE_BYTES + 3 * 1024 * 1024L,
-            "Served $defaultLimitServed bytes",
+        assertNotNull(defaultLimitStream).assertAbortedEarly(
+            KtorHttpTransport.DEFAULT_MAX_RESPONSE_BYTES.toLong(),
+            "RPC default-limit",
         )
 
         assertFailsWith<UnsupportedOperationException> {
@@ -170,29 +146,17 @@ class KtorHttpTransportTest {
     @Test
     fun secondaryConstructorWithHttpClientEnforcesBounds() = runTest {
         val expected = "rpc-client-ok".encodeToByteString()
-        var oversizedServed = 0L
+        var oversizedStream: StreamingByteReadChannel? = null
         val chunkBytes = 64 * 1024
         val client = HttpClient(
             MockEngine { request ->
                 when (request.url.encodedPath) {
                     "/ok" -> respond(content = expected.toByteArray(), status = HttpStatusCode.OK)
-                    "/oversized" -> {
-                        val ch = ByteChannel(autoFlush = true)
-                        backgroundScope.launch {
-                            val chunk = ByteArray(chunkBytes) { 0x44 }
-                            try {
-                                repeat(128) {
-                                    ch.writeFully(chunk)
-                                    oversizedServed += chunk.size
-                                    yield()
-                                }
-                                ch.close()
-                            } catch (_: Throwable) {
-                                // Expected when bounded reader cancels the channel.
-                            }
-                        }
-                        respond(content = ch, status = HttpStatusCode.OK)
-                    }
+                    "/oversized" -> respondStreamingBytes(
+                        totalBytes = 8 * 1024 * 1024L,
+                        chunkSize = chunkBytes,
+                        fillByte = 0x44,
+                    ) { oversizedStream = it }
                     else -> respond("", HttpStatusCode.NotFound)
                 }
             }
@@ -216,7 +180,7 @@ class KtorHttpTransportTest {
                 transport.post("oversized", "req".encodeToByteString())
             }
             assertTrue(err.message.orEmpty().contains("maximum size"))
-            assertTrue(oversizedServed <= 3 * 1024 * 1024L, "Served $oversizedServed bytes")
+            assertNotNull(oversizedStream).assertAbortedEarly(4096L, "RPC client-constructor")
         } finally {
             client.close()
         }
