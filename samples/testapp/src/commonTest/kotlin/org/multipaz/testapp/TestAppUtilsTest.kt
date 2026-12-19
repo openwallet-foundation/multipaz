@@ -19,8 +19,10 @@ import org.multipaz.crypto.X509CertChain
 import org.multipaz.crypto.X509KeyUsage
 import org.multipaz.document.DocumentStore
 import org.multipaz.document.buildDocumentStore
+import org.multipaz.documenttype.DocumentAttributeType
 import org.multipaz.documenttype.DocumentTypeRepository
 import org.multipaz.documenttype.ISO_18013_TRANSACTION_DATA_NAMESPACE
+import org.multipaz.documenttype.StringOption
 import org.multipaz.documenttype.TransactionType
 import org.multipaz.documenttype.knowntypes.DrivingLicense
 import org.multipaz.documenttype.knowntypes.PaymentTransaction
@@ -1301,5 +1303,94 @@ class TestAppUtilsTest {
             ecIaca.privateKey.close()
             dsKey.privateKey.close()
         }
+    }
+
+    @Test
+    fun testAddMdocCredentialsKeepsGivenNameTruncationCode() = runTest {
+        val now = Clock.System.now().truncateToWholeSeconds()
+        val softwareSecureArea = SoftwareSecureArea.create(EphemeralStorage())
+        val documentStore = createTestStore(softwareSecureArea)
+        val document = documentStore.createDocument(displayName = "Test mDL", typeDisplayName = "Driving License")
+        val ecIaca = createBundledEcIaca()
+        val dsKey = generateDsKey(Algorithm.ESP256, ecIaca, now)
+
+        try {
+            TestAppUtils.addMdocCredentials(
+                document = document,
+                documentType = DrivingLicense.getDocumentType(),
+                secureArea = softwareSecureArea,
+                secureAreaCreateKeySettingsFunc = { _, alg, _, validFrom, validUntil ->
+                    SoftwareCreateKeySettings.Builder()
+                        .setAlgorithm(alg)
+                        .setValidityPeriod(validFrom, validUntil)
+                        .build()
+                },
+                deviceKeyAlgorithm = Algorithm.ESP256,
+                deviceKeyMacAlgorithm = Algorithm.ECDH_P256,
+                signedAt = now - 1.hours,
+                validFrom = now - 1.hours,
+                validUntil = now + 10.days,
+                dsKey = dsKey,
+                numCredentialsPerDomain = 1,
+                givenNameOverride = "Max",
+                displayName = "Test mDL",
+            )
+
+            val creds = document.getCertifiedCredentials().filterIsInstance<KeyBoundMdocCredential>()
+            assertTrue(creds.isNotEmpty())
+            for (cred in creds) {
+                val mdl = cred.issuerNamespaces.data[DrivingLicense.MDL_NAMESPACE]!!
+                val aamva = cred.issuerNamespaces.data[DrivingLicense.AAMVA_NAMESPACE]!!
+                assertEquals("Max", mdl["given_name"]!!.dataElementValue.asTstr)
+                assertEquals("Max", mdl["given_name_national_character"]!!.dataElementValue.asTstr)
+                assertEquals("N", aamva["given_name_truncation"]!!.dataElementValue.asTstr)
+                assertEquals("N", aamva["family_name_truncation"]!!.dataElementValue.asTstr)
+            }
+        } finally {
+            ecIaca.privateKey.close()
+            dsKey.privateKey.close()
+        }
+    }
+
+    @Test
+    fun testIsGivenNameElement() {
+        val string = DocumentAttributeType.String
+        val options = DocumentAttributeType.StringOptions(listOf(StringOption("N", "Not truncated")))
+        assertTrue(TestAppUtils.isGivenNameElement("given_name", string))
+        assertTrue(TestAppUtils.isGivenNameElement("given_name_birth", string))
+        assertFalse(TestAppUtils.isGivenNameElement("given_name_truncation", options))
+        assertFalse(TestAppUtils.isGivenNameElement("given_name", options))
+        assertFalse(TestAppUtils.isGivenNameElement("given_name", DocumentAttributeType.Number))
+        assertFalse(TestAppUtils.isGivenNameElement("family_name", string))
+        assertFalse(TestAppUtils.isGivenNameElement("aka_given_name", string))
+        assertFalse(TestAppUtils.isGivenNameElement("", string))
+    }
+
+    @Test
+    fun testIsGivenNameElementForKnownTypes() {
+        val documentTypeRepository = DocumentTypeRepository().apply { addKnownTypes() }
+        val matched = mutableSetOf<String>()
+        val skipped = mutableSetOf<String>()
+        for (documentType in documentTypeRepository.documentTypes) {
+            val attributes = documentType.mdocDocumentType?.namespaces?.values
+                ?.flatMap { ns -> ns.dataElements.map { (name, de) -> name to de.attribute } }
+                .orEmpty() + documentType.jsonDocumentType?.claims?.toList().orEmpty()
+            for ((name, attribute) in attributes) {
+                if (!name.startsWith("given_name")) continue
+                if (TestAppUtils.isGivenNameElement(name, attribute.type)) matched.add(name) else skipped.add(name)
+            }
+        }
+        assertEquals(setOf("given_name_truncation"), skipped)
+        assertTrue(
+            matched.containsAll(
+                setOf(
+                    "given_name",
+                    "given_name_birth",
+                    "given_name_latin1",
+                    "given_name_national_character",
+                    "given_name_viz",
+                )
+            )
+        )
     }
 }

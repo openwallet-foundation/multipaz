@@ -41,6 +41,7 @@ import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.EcPrivateKey
 import org.multipaz.document.Document
 import org.multipaz.document.DocumentStore
+import org.multipaz.documenttype.DocumentAttributeType
 import org.multipaz.documenttype.DocumentCannedRequest
 import org.multipaz.documenttype.DocumentType
 import org.multipaz.documenttype.MultiDocumentCannedRequest
@@ -226,6 +227,9 @@ object TestAppUtils {
         Loyalty.getDocumentType(),
         DigitalPaymentCredential.getDocumentType(),
     )
+
+    internal fun isGivenNameElement(name: String, type: DocumentAttributeType): Boolean =
+        name.startsWith("given_name") && type == DocumentAttributeType.String
 
     internal fun hybridPqComponent(algorithm: Algorithm): Algorithm? = when (algorithm) {
         Algorithm.ML_DSA_44_ES256, Algorithm.ML_DSA_44_ED25519 -> Algorithm.ML_DSA_44
@@ -986,7 +990,7 @@ object TestAppUtils {
                         }
                         val sampleValue = de.attribute.sampleValueMdoc
                         if (sampleValue != null) {
-                            val value = if (deName.startsWith("given_name")) {
+                            val value = if (isGivenNameElement(deName, de.attribute.type)) {
                                 Tstr(givenNameOverride)
                             } else if (isMovieTicket && deName == "movie") {
                                 Tstr(displayName)
@@ -1228,7 +1232,7 @@ object TestAppUtils {
                     for ((deName, de) in ns.dataElements) {
                         val sampleValue = de.attribute.sampleValueMdoc
                         if (sampleValue != null) {
-                            val value = if (deName.startsWith("given_name")) {
+                            val value = if (isGivenNameElement(deName, de.attribute.type)) {
                                 Tstr(givenNameOverride)
                             } else {
                                 sampleValue
@@ -1389,7 +1393,7 @@ object TestAppUtils {
                 }
                 val sampleValue = attribute.sampleValueJson
                 if (sampleValue != null) {
-                    val value = if (claimName.startsWith("given_name")) {
+                    val value = if (isGivenNameElement(claimName, attribute.type)) {
                         JsonPrimitive(givenNameOverride)
                     } else if (isMovieTicket && claimName == "movie") {
                         JsonPrimitive(displayName)
