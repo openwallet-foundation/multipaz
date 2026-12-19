@@ -22,6 +22,9 @@ import react.useEffectWithCleanup
 import react.useState
 import web.cssom.*
 import web.dom.Element
+import org.multipaz.tools.frontend.admin.ServerAdminComponent
+import org.multipaz.tools.frontend.issuer.IssuerAuthorizeComponent
+import org.multipaz.tools.frontend.issuer.IssuerComponent
 import org.multipaz.tools.frontend.verifier.Iso180135VerifierComponent
 import org.multipaz.tools.frontend.verifier.openid4vp.OpenId4VpVerifierComponent
 import org.multipaz.tools.frontend.wallet.WebWalletComponent
@@ -37,9 +40,11 @@ private val SENSITIVE_SHORTLINK_ROUTES = setOf(
     "/keydecoder",
     "/wallet",
     "/web-wallet",
+    "/admin",
+    "/issuer/authorize",
 )
 
-private fun isSensitiveShortLinkRoute(pathname: String): Boolean {
+internal fun isSensitiveShortLinkRoute(pathname: String): Boolean {
     val normalized = pathname.trimEnd('/').lowercase()
     return normalized in SENSITIVE_SHORTLINK_ROUTES ||
         SENSITIVE_SHORTLINK_ROUTES.any { prefix -> normalized.startsWith("$prefix/") }
@@ -50,12 +55,17 @@ fun main() {
     window.onload = {
         val rootElement = document.getElementById("root") ?: error("No root element found")
         val root = createRoot(rootElement.unsafeCast<Element>())
-        root.render(App.create())
+        if (window.location.pathname.trimEnd('/') == "/issuer/authorize") {
+            root.render(IssuerAuthorizeComponent.create())
+        } else {
+            root.render(App.create())
+        }
     }
 }
 
 fun pathToTab(path: String): String {
-    return when (path) {
+    val normalized = path.trimEnd('/').ifEmpty { "/" }
+    return when (normalized) {
         "/cbor" -> "cbor-decode"
         "/cdn" -> "cdn-decode"
         "/mdocDeviceResponse" -> "mdoc-view"
@@ -65,6 +75,8 @@ fun pathToTab(path: String): String {
         "/annexC" -> "annex-c-parse"
         "/verifier" -> "iso18013-5-verifier"
         "/verifier-openid4vp", "/openid4vp-verifier" -> "openid4vp-verifier"
+        "/issuer" -> "openid4vci-issuer"
+        "/admin" -> "server-admin"
         "/wallet", "/web-wallet" -> "web-wallet"
         "/msoNamespaces" -> "mso-namespaces-view"
         "/sdjwt" -> "sd-jwt-inspect"
@@ -103,6 +115,8 @@ fun tabToPath(tab: String): String {
         "annex-c-parse" -> "/iso18013-7-annex-c"
         "iso18013-5-verifier" -> "/verifier"
         "openid4vp-verifier" -> "/verifier-openid4vp"
+        "openid4vci-issuer" -> "/issuer"
+        "server-admin" -> "/admin"
         "web-wallet" -> "/wallet"
         "mso-namespaces-view" -> "/msoNamespaces"
         "sd-jwt-inspect" -> "/sdjwt"
@@ -137,6 +151,7 @@ private val TOOL_CATEGORIES = listOf(
         "ndef-parse" to "NDEF Decoder"
     )),
     ToolCategory("identity", "ISO mdoc & SD-JWT", listOf(
+        "openid4vci-issuer" to "Test Issuer",
         "iso18013-5-verifier" to "ISO 18013-5 Verifier",
         "openid4vp-verifier" to "OpenID4VP Verifier",
         "web-wallet" to "Web Wallet",
@@ -172,8 +187,14 @@ val App = FC {
 
     fun navigateToTab(tabId: String) {
         val targetPath = tabToPath(tabId)
-        if (window.location.pathname != targetPath || window.location.hash.isNotEmpty()) {
+        val urlChanged = window.location.pathname != targetPath ||
+            window.location.search.isNotEmpty() ||
+            window.location.hash.isNotEmpty()
+        if (urlChanged) {
             window.history.pushState(null, "", targetPath)
+            if (activeTab == tabId) {
+                window.dispatchEvent(org.w3c.dom.events.Event("popstate"))
+            }
         }
         activeTab = tabId
         activeDropdown = null
@@ -184,7 +205,12 @@ val App = FC {
     useEffect(activeTab) {
         val currentPath = tabToPath(activeTab)
         if (window.location.pathname != currentPath) {
-            window.history.pushState(null, "", currentPath)
+            val suffix = if (pathToTab(window.location.pathname) == activeTab) {
+                window.location.search + window.location.hash
+            } else {
+                ""
+            }
+            window.history.replaceState(null, "", currentPath + suffix)
             setTick { it + 1 }
         }
     }
@@ -216,7 +242,11 @@ val App = FC {
     val isSensitiveRoute = isSensitiveShortLinkRoute(window.location.pathname) ||
         isSensitiveShortLinkRoute(tabToPath(activeTab))
     val activeToolTitle = TOOL_CATEGORIES.flatMap { it.tabs }.find { it.first == activeTab }?.second
-        ?: if (activeTab == "about") "How It Works & Server Usage" else "Multipaz Tools"
+        ?: when (activeTab) {
+            "about" -> "How It Works & Server Usage"
+            "server-admin" -> "Server Admin"
+            else -> "Multipaz Tools"
+        }
 
     div {
         onClick = {
@@ -389,6 +419,7 @@ val App = FC {
                             flexWrap = FlexWrap.wrap
                         }
                         listOf(
+                            "openid4vci-issuer" to "Issuer",
                             "iso18013-5-verifier" to "ISO 18013-5 Verifier",
                             "openid4vp-verifier" to "OpenID4VP Verifier",
                         ).forEach { (tabId, label) ->
@@ -596,7 +627,11 @@ val App = FC {
             css {
                 flexGrow = number(1.0)
                 padding = Padding(40.px, 24.px)
-                maxWidth = if (activeTab == "iso18013-5-verifier" || activeTab == "openid4vp-verifier") 1360.px else 1200.px
+                maxWidth = if (
+                    activeTab == "iso18013-5-verifier" ||
+                    activeTab == "openid4vp-verifier" ||
+                    activeTab == "openid4vci-issuer"
+                ) 1360.px else 1200.px
                 width = 100.pct
                 minWidth = 0.px
                 margin = "0px auto".unsafeCast<Margin>()
@@ -606,6 +641,8 @@ val App = FC {
             }
 
             when (activeTab) {
+                "openid4vci-issuer" -> IssuerComponent { key = "openid4vci-issuer" }
+                "server-admin" -> ServerAdminComponent { key = "server-admin" }
                 "iso18013-5-verifier" -> Iso180135VerifierComponent { key = "iso18013-5-verifier" }
                 "openid4vp-verifier" -> OpenId4VpVerifierComponent { key = "openid4vp-verifier" }
                 "web-wallet" -> WebWalletComponent { key = "web-wallet" }
@@ -658,6 +695,11 @@ val App = FC {
             div {
                 css {
                     marginTop = 6.px
+                    display = Display.flex
+                    justifyContent = JustifyContent.center
+                    alignItems = AlignItems.center
+                    gap = 16.px
+                    flexWrap = FlexWrap.wrap
                 }
                 a {
                     href = "/about"
@@ -674,6 +716,23 @@ val App = FC {
                         navigateToTab("about")
                     }
                     +"How it works & what uses the server →"
+                }
+                a {
+                    href = "/admin"
+                    css {
+                        color = Color("#94a3b8")
+                        textDecoration = None.none
+                        fontWeight = FontWeight.bold
+                        hover {
+                            color = Color("#cbd5e1")
+                            textDecoration = TextDecoration.underline
+                        }
+                    }
+                    onClick = { event ->
+                        event.preventDefault()
+                        navigateToTab("server-admin")
+                    }
+                    +"Server Admin"
                 }
             }
         }

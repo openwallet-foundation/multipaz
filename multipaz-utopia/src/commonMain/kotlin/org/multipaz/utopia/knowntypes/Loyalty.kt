@@ -42,6 +42,17 @@ object Loyalty {
         return DocumentType.Builder(getLocalizedString(GeneratedStringKeys.DOCUMENT_DISPLAY_NAME_LOYALTY_CARD))
             .addMdocDocumentType(LOYALTY_DOCTYPE)
             .setSupportsPortraitImageEquivalence(LOYALTY_NAMESPACE, "portrait")
+            .addMdocAttribute(
+                type = DocumentAttributeType.String,
+                identifier = "merchant_name",
+                displayName = getLocalizedString(GeneratedStringKeys.LOYALTY_ATTRIBUTE_MERCHANT_NAME),
+                description = getLocalizedString(GeneratedStringKeys.LOYALTY_DESCRIPTION_MERCHANT_NAME),
+                mandatory = true,
+                mdocNamespace = LOYALTY_NAMESPACE,
+                sensitivity = DocumentAttributeSensitivity.ISSUER,
+                icon = Icon.ACCOUNT_BALANCE,
+                sampleValue = "Utopia Wholesale".toDataItem()
+            )
             // Core holder data relevant for a loyalty card
             //
             .addMdocAttribute(
@@ -128,6 +139,7 @@ object Loyalty {
                 displayName = getLocalizedString(GeneratedStringKeys.LOYALTY_REQUEST_MANDATORY_DATA_ELEMENTS),
                 mdocDataElements = mapOf(
                     LOYALTY_NAMESPACE to mapOf(
+                        "merchant_name" to false,
                         "family_name" to false,
                         "given_name" to false,
                         "portrait" to false,

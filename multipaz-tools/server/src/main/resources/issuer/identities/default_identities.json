@@ -1,0 +1,233 @@
+[
+  {
+    "id": "erika_mustermann",
+    "built_in": true,
+    "portrait_resource": "erika_mustermann.jpg",
+    "portrait_media_type": "image/jpeg",
+    "signature_resource": "signature_erika_mustermann.jpg",
+    "signature_media_type": "image/jpeg",
+    "profile": {
+      "given_name": "Erika",
+      "family_name": "Mustermann",
+      "birth_date": "1986-03-14",
+      "sex": 2,
+      "birth_place": "Sample City, ZZ",
+      "nationality": ["US"],
+      "person_identifier": "4821-9034",
+      "portrait_capture_date": "2024-03-01",
+      "given_name_unicode": "Ерика",
+      "family_name_unicode": "Мустерманн",
+      "address": {
+        "formatted": "123 Sample Street, Sample City, CA 90210, US",
+        "street": "Sample Street",
+        "house_number": "123",
+        "locality": "Sample City",
+        "region": "CA",
+        "postal_code": "90210",
+        "country": "US",
+        "us_county_code": "037"
+      },
+      "height": 170,
+      "weight": 62,
+      "eye_colour": "hazel",
+      "hair_colour": "brown",
+      "organ_donor": 1
+    }
+  },
+  {
+    "id": "max_mustermann",
+    "built_in": true,
+    "portrait_resource": "male_sample.jpg",
+    "portrait_media_type": "image/jpeg",
+    "signature_resource": "signature_max_mustermann.jpg",
+    "signature_media_type": "image/jpeg",
+    "profile": {
+      "given_name": "Max",
+      "family_name": "Mustermann",
+      "birth_date": "1984-07-22",
+      "sex": 1,
+      "birth_place": "Berlin, DE",
+      "nationality": ["DE", "US"],
+      "person_identifier": "5930-1128",
+      "portrait_capture_date": "2024-05-10",
+      "address": {
+        "formatted": "123 Sample Street, Sample City, CA 90210, US",
+        "street": "Sample Street",
+        "house_number": "123",
+        "locality": "Sample City",
+        "region": "CA",
+        "postal_code": "90210",
+        "country": "US",
+        "us_county_code": "037"
+      },
+      "height": 182,
+      "weight": 78,
+      "eye_colour": "blue",
+      "hair_colour": "blond",
+      "organ_donor": 1
+    }
+  },
+  {
+    "id": "phileas_foggbottom",
+    "built_in": true,
+    "portrait_resource": "phileas_foggbottom.jpg",
+    "portrait_media_type": "image/jpeg",
+    "signature_resource": "signature_phileas_foggbottom.jpg",
+    "signature_media_type": "image/jpeg",
+    "profile": {
+      "given_name": "Phileas",
+      "family_name": "Foggbottom",
+      "birth_date": "1980-03-01",
+      "sex": 1,
+      "birth_place": "London, GB",
+      "nationality": ["AD", "GB"],
+      "person_identifier": "8434-7599",
+      "portrait_capture_date": "2025-01-15",
+      "address": {
+        "formatted": "7 Savile Row, Andorra la Vella, AD500, AD",
+        "street": "Savile Row",
+        "house_number": "7",
+        "locality": "Andorra la Vella",
+        "region": "AD-07",
+        "postal_code": "AD500",
+        "country": "AD"
+      },
+      "height": 178,
+      "weight": 76,
+      "eye_colour": "blue",
+      "hair_colour": "brown",
+      "organ_donor": 1
+    }
+  },
+  {
+    "id": "jay_peg_y2k",
+    "built_in": true,
+    "portrait_resource": "jay_peg_y2k.jp2",
+    "portrait_media_type": "image/jp2",
+    "signature_resource": "signature_jay_peg_y2k.jpg",
+    "signature_media_type": "image/jpeg",
+    "profile": {
+      "given_name": "Jay Peg",
+      "family_name": "Y2K",
+      "birth_date": "2006-09-01",
+      "sex": 1,
+      "birth_place": "JPEG, JP",
+      "nationality": ["JP"],
+      "person_identifier": "1833-0703",
+      "portrait_capture_date": "2026-07-30",
+      "address": {
+        "formatted": "2000 JPEG Street, JPEG, Tokyo 2000, JP",
+        "street": "JPEG Street",
+        "house_number": "2000",
+        "unit": "2000",
+        "locality": "JPEG",
+        "region": "Tokyo",
+        "postal_code": "2000",
+        "country": "JP"
+      },
+      "height": 180,
+      "weight": 70,
+      "eye_colour": "brown",
+      "hair_colour": "black",
+      "organ_donor": 1
+    }
+  },
+  {
+    "id": "maya_chen",
+    "built_in": true,
+    "portrait_resource": "maya_chen.jpg",
+    "portrait_media_type": "image/jpeg",
+    "signature_resource": "signature_maya_chen.jpg",
+    "signature_media_type": "image/jpeg",
+    "profile": {
+      "given_name": "Maya",
+      "family_name": "Chen",
+      "birth_date": "2011-05-15",
+      "sex": 2,
+      "birth_place": "Utopia Bay, ZZ",
+      "nationality": ["ZZ"],
+      "person_identifier": "7104-2011",
+      "portrait_capture_date": "2026-02-10",
+      "address": {
+        "formatted": "42 Harbor View Rd, Utopia Bay, ZZ 10014",
+        "street": "Harbor View Rd",
+        "house_number": "42",
+        "locality": "Utopia Bay",
+        "region": "UB",
+        "postal_code": "10014",
+        "country": "ZZ"
+      },
+      "height": 160,
+      "weight": 50,
+      "eye_colour": "brown",
+      "hair_colour": "black",
+      "organ_donor": 0
+    }
+  },
+  {
+    "id": "liam_oconnor",
+    "built_in": true,
+    "portrait_resource": "liam_oconnor.jpg",
+    "portrait_media_type": "image/jpeg",
+    "signature_resource": "signature_liam_oconnor.jpg",
+    "signature_media_type": "image/jpeg",
+    "profile": {
+      "given_name": "Liam",
+      "family_name": "O'Connor",
+      "birth_date": "2007-06-15",
+      "sex": 1,
+      "birth_place": "Dublin, IE",
+      "nationality": ["IE", "US"],
+      "person_identifier": "6028-2007",
+      "portrait_capture_date": "2026-01-12",
+      "address": {
+        "formatted": "18 Elmwood Ave, Northside, WA 98109, US",
+        "street": "Elmwood Ave",
+        "house_number": "18",
+        "locality": "Northside",
+        "region": "WA",
+        "postal_code": "98109",
+        "country": "US",
+        "us_county_code": "033"
+      },
+      "height": 178,
+      "weight": 72,
+      "eye_colour": "green",
+      "hair_colour": "red",
+      "organ_donor": 1
+    }
+  },
+  {
+    "id": "dorothy_vance",
+    "built_in": true,
+    "portrait_resource": "dorothy_vance.jpg",
+    "portrait_media_type": "image/jpeg",
+    "signature_resource": "signature_dorothy_vance.jpg",
+    "signature_media_type": "image/jpeg",
+    "profile": {
+      "given_name": "Dorothy",
+      "family_name": "Vance",
+      "birth_date": "1954-11-03",
+      "sex": 2,
+      "birth_place": "Oldtown, ZZ",
+      "nationality": ["US"],
+      "person_identifier": "1954-1103",
+      "portrait_capture_date": "2025-04-02",
+      "address": {
+        "formatted": "705 Maple Terrace, Oldtown, OR 97205, US",
+        "street": "Maple Terrace",
+        "house_number": "705",
+        "locality": "Oldtown",
+        "region": "OR",
+        "postal_code": "97205",
+        "country": "US",
+        "us_county_code": "051"
+      },
+      "height": 163,
+      "weight": 60,
+      "eye_colour": "blue",
+      "hair_colour": "grey",
+      "organ_donor": 1
+    }
+  }
+]

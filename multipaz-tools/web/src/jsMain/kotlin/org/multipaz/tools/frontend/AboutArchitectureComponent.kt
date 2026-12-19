@@ -337,7 +337,8 @@ val AboutArchitectureComponent: FC<AboutArchitectureProps> = FC { props ->
                     "Core parsing, encoding, key generation, X.509 issuance, credential verification, and the " +
                         "opt-in Web Wallet execute locally on your device. Only narrow, explicitly scoped server " +
                         "capabilities touch multipaz-tools/server (opt-in short links, /verifier & /verifier-openid4vp " +
-                        "trust roots & test-key certification, opt-in revocation proxy, opt-in Annex A relay, " +
+                        "trust roots & test-key certification, the /issuer OpenID4VCI test issuer & /admin wallet " +
+                        "registry, opt-in revocation proxy, opt-in Annex A relay, " +
                         "opt-in OpenID4VP URI Scheme relay, opt-in Web Wallet external CORS relay, App Links " +
                         "verification metadata, and static assets / health checks), and every endpoint is " +
                         "documented below."
@@ -606,11 +607,115 @@ val AboutArchitectureComponent: FC<AboutArchitectureProps> = FC { props ->
                         "access logs, and never store, inspect, or echo query parameters such as OAuth codes.",
                 )
                 renderServerCard(
-                    title = "8. Static Assets, Health Check, Typography & Local Browser Storage",
+                    title = "8. Test Issuer / Mint (/issuer & /issuer/authorize)",
+                    badge = "Issuer Tools",
+                    triggers = "Used when wallets or developers discover OpenID4VCI metadata, run Authorization " +
+                        "Code or Pre-authorized Offer issuance flows, mint portable Multipaz Pass (.mpzpass) " +
+                        "files, preview JPEG2000 portraits, customize " +
+                        "credential data elements, or fetch IETF Token Status Lists and aggregation manifests.",
+                    endpoints = listOf(
+                        "GET /.well-known/openid-credential-issuer/issuer",
+                        "GET /.well-known/openid-credential-issuer/issuer/p/{profile}",
+                        "GET /.well-known/oauth-authorization-server/issuer",
+                        "GET /.well-known/oauth-authorization-server/issuer/p/{profile}",
+                        "POST /issuer/challenge",
+                        "POST /issuer/par",
+                        "POST /issuer/p/{profile}/par",
+                        "POST /issuer/token",
+                        "POST /issuer/p/{profile}/token",
+                        "POST /issuer/nonce",
+                        "POST /issuer/credential",
+                        "POST /issuer/p/{profile}/credential",
+                        "GET /issuer/iaca.{pem|der}",
+                        "GET /issuer/iaca/{root}.{pem|der}",
+                        "GET /issuer/signing_certificate",
+                        "GET /issuer/status-list/{listId}",
+                        "GET /issuer/status-list/aggregation/{root}",
+                        "GET /issuer/assets/{name}",
+                        "GET /api/issuer/info",
+                        "GET /api/issuer/identities",
+                        "GET /api/issuer/identities/{id}/portrait",
+                        "GET /api/issuer/identities/{id}/signature",
+                        "GET /api/issuer/draft",
+                        "GET /api/issuer/randomize",
+                        "POST /api/issuer/preview-image",
+                        "POST /api/issuer/card-art-preview",
+                        "POST /api/issuer/preauthorized-offer",
+                        "POST /api/issuer/mpzpass",
+                        "GET /issuer/mpzpass/{token}.mpzpass",
+                        "GET /api/issuer/authorize-session",
+                        "POST /api/issuer/authorize-decision",
+                    ),
+                    dataAndRetention = "Stores 3 persistent IACA roots (P-384, ML-DSA-65, and hybrid PQ/T " +
+                        "ML-DSA-65 + ES384 — all auto-injected into /api/verifier/trusted-issuers with " +
+                        "test_only=false), lazily cached rotating Document Signer keys per (root, algorithm), " +
+                        "built-in synthetic identities (including Jay Peg Y2K's raw JPEG2000 portrait, decoded " +
+                        "on demand to PNG for browser preview, plus handwritten-style signatures), configurable " +
+                        "per-issuance proof and key-attestation policies served under scoped /issuer/p/{profile} " +
+                        "issuer URLs when customized, customizable " +
+                        "MSO keyAuthorizations (defaulting to ISO 18013-5 & OpenID4VP transactions plus CHV_1 " +
+                        "for portrait-equivalence credentials), trusted wallet " +
+                        "X.509 certificates, active issuance sessions, issued wallet instances, per-credential " +
+                        "metadata (including wallet IP addresses resolved behind TRUSTED_PROXIES), and permanent " +
+                        "IETF Token Status List (CWT/JWT) revocation state in server SQLite (ISSUER_DB_PATH, " +
+                        "owner-only 0600 permissions). Status lists and aggregation manifests are served with " +
+                        "strong ETags and Cache-Control: no-cache. Personalized credential card artwork is " +
+                        "rendered server-side on demand (rate-limited at /api/issuer/card-art-preview with " +
+                        "Cache-Control: no-store) and returned inline as JPEG data URIs in /issuer/credential " +
+                        "display metadata. PAR sessions expire after 5 minutes, pre-authorized offers after " +
+                        "20 hours, and refresh sessions after 365 days. Generated .mpzpass archives (which " +
+                        "embed deviceKeyPrivate when key-bound) live strictly in bounded RAM for 15 minutes " +
+                        "with Cache-Control: no-store, bearer token log redaction, zeroing on expiry/eviction/" +
+                        "admin revocation, and status-list revocation tracking under flow_type=mpzpass. " +
+                        "/issuer/authorize strips query " +
+                        "parameters from access logs and responds with Cache-Control: no-store. Nonces and " +
+                        "JWT jti replay caches live in bounded RAM.",
+                    note = "Only wallets whose X.509 wallet attestation and key attestation certificates are " +
+                        "registered in /admin are accepted; /credential enforces same-wallet binding.",
+                )
+                renderServerCard(
+                    title = "9. Server Admin — Wallets, System of Record & Issued Credentials (/admin)",
+                    badge = "Admin Only",
+                    triggers = "Disabled (fails closed) unless ADMIN_PASSWORD is configured on the server. " +
+                        "Used by operators to sign in and manage trusted OpenID4VCI wallet certificates, " +
+                        "System of Record identities, and issued credential inspection or revocation.",
+                    endpoints = listOf(
+                        "GET /api/admin/status",
+                        "POST /api/admin/login",
+                        "POST /api/admin/logout",
+                        "GET /api/admin/wallets",
+                        "POST /api/admin/wallets",
+                        "PUT /api/admin/wallets/{name}",
+                        "DELETE /api/admin/wallets/{name}",
+                        "GET /api/admin/identities",
+                        "POST /api/admin/identities",
+                        "PUT /api/admin/identities/{id}",
+                        "DELETE /api/admin/identities/{id}",
+                        "GET /api/admin/issued-credentials/types",
+                        "GET /api/admin/issued-credentials/types/{configurationId}/instances",
+                        "GET /api/admin/issued-credentials/instances/{instanceId}",
+                        "POST /api/admin/issued-credentials/{credentialId}/revoke",
+                        "POST /api/admin/issued-credentials/instances/{instanceId}/revoke-all",
+                        "DELETE /api/admin/issued-credentials/instances/{instanceId}",
+                    ),
+                    dataAndRetention = "Uses an encrypted HttpOnly; SameSite=Strict session cookie scoped to " +
+                        "/api/admin (12-hour TTL, revocable on logout), constant-time SHA-256 password check, " +
+                        "per-IP rate limiting (5 failed attempts / 5 minutes), and X-Requested-With CSRF check. " +
+                        "Uploaded public X.509 certificates and custom System of Record identities (including " +
+                        "portraits and signatures) are persisted in server SQLite (ISSUER_DB_PATH) " +
+                        "and immediately reflected on /issuer and enforced across OpenID4VCI endpoints. " +
+                        "Operators can inspect issued wallet instances and per-credential wallet IP addresses " +
+                        "(resolved via TRUSTED_PROXIES), and trigger permanent one-way revocation of individual " +
+                        "credentials, revoke all credentials for an instance, or revoke and delete an instance " +
+                        "(which revokes all active credentials, invalidates its refresh session, and removes the " +
+                        "admin record while retaining revoked status-list bits).",
+                )
+                renderServerCard(
+                    title = "10. Static Assets, Health Check, Typography & Local Browser Storage",
                     badge = "Host & Browser",
                     triggers = "Page load serves the compiled static bundle (/multipaz-tools.js) from this origin " +
-                        "with a strict Content-Security-Policy (connect-src 'self'), while /healthz supports " +
-                        "deployment liveness probes.",
+                        "with a strict Content-Security-Policy (connect-src 'self'; media-src 'self' blob:), " +
+                        "while /healthz supports deployment liveness probes.",
                     endpoints = listOf("GET /multipaz-tools.js", "GET /healthz"),
                     dataAndRetention = "Fonts and icons load from fonts.googleapis.com / fonts.gstatic.com. " +
                         "Verifier keys and custom trusted issuer CAs/VICALs live in browser IndexedDB; the opt-in " +

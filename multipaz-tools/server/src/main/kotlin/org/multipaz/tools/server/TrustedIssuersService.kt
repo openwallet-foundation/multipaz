@@ -63,6 +63,17 @@ class TrustedIssuersService private constructor(
 
     fun getResponse(): TrustedIssuersResponse = response
 
+    /**
+     * Returns a new [TrustedIssuersService] with [additional] entries prepended (deduplicating by
+     * `displayName` so server-injected issuer roots do not duplicate bundled config entries).
+     */
+    fun withAdditionalEntries(additional: List<TrustedIssuerEntryDto>): TrustedIssuersService {
+        if (additional.isEmpty()) return this
+        val existingNames = additional.map { it.displayName.lowercase() }.toSet()
+        val merged = additional + entries.filterNot { it.displayName.lowercase() in existingNames }
+        return TrustedIssuersService(merged)
+    }
+
     companion object {
         internal const val ENV_VAR_NAME = "VERIFIER_TRUSTED_ISSUERS_FILE"
         internal const val DEFAULT_FILE_PATH = "data/trusted_issuers.json"
