@@ -8,15 +8,13 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import io.ktor.utils.io.ByteChannel
-import io.ktor.utils.io.writeFully
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.yield
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.decodeToString
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class HttpResponseUtilTest {
@@ -123,37 +121,28 @@ class HttpResponseUtilTest {
         val maxBytes = 128 * 1024
         val totalStreamBytes = 12 * 1024 * 1024L
         val chunkBytes = 32 * 1024
-        var headerlessServed = 0L
-        var spoofedServed = 0L
+        var headerlessStream: StreamingByteReadChannel? = null
+        var spoofedStream: StreamingByteReadChannel? = null
 
         val client = HttpClient(MockEngine { request ->
             val isSpoofed = request.url.encodedPath == "/spoofed"
-            val ch = ByteChannel(autoFlush = true)
-            backgroundScope.launch {
-                val chunk = ByteArray(chunkBytes) { 0x42 }
-                var written = 0L
-                try {
-                    while (written < totalStreamBytes) {
-                        ch.writeFully(chunk)
-                        written += chunk.size
-                        if (isSpoofed) {
-                            spoofedServed = written
-                        } else {
-                            headerlessServed = written
-                        }
-                        yield()
-                    }
-                    ch.close()
-                } catch (_: Throwable) {
-                    // Expected when bounded reader cancels the channel.
-                }
-            }
             val headers = if (isSpoofed) {
                 headersOf(HttpHeaders.ContentLength, "64")
             } else {
                 headersOf()
             }
-            respond(content = ch, status = HttpStatusCode.OK, headers = headers)
+            respondStreamingBytes(
+                totalBytes = totalStreamBytes,
+                chunkSize = chunkBytes,
+                fillByte = 0x42,
+                headers = headers,
+            ) { stream ->
+                if (isSpoofed) {
+                    spoofedStream = stream
+                } else {
+                    headerlessStream = stream
+                }
+            }
         })
 
         try {
@@ -163,10 +152,7 @@ class HttpResponseUtilTest {
                 }
             }
             assertTrue(headerlessErr.message.orEmpty().contains("maximum size"))
-            assertTrue(
-                headerlessServed <= maxBytes + 3 * 1024 * 1024L,
-                "Expected early abort near $maxBytes, served $headerlessServed bytes",
-            )
+            assertNotNull(headerlessStream).assertAbortedEarly(maxBytes.toLong(), "Headerless")
 
             val spoofedErr = assertFailsWith<IllegalStateException> {
                 client.prepareGet("https://example.test/spoofed").execute { response ->
@@ -174,10 +160,7 @@ class HttpResponseUtilTest {
                 }
             }
             assertTrue(spoofedErr.message.orEmpty().contains("maximum size"))
-            assertTrue(
-                spoofedServed <= maxBytes + 3 * 1024 * 1024L,
-                "Expected early abort near $maxBytes, served $spoofedServed bytes",
-            )
+            assertNotNull(spoofedStream).assertAbortedEarly(maxBytes.toLong(), "Spoofed")
         } finally {
             client.close()
         }
@@ -201,31 +184,18 @@ class HttpResponseUtilTest {
     fun readBodyPrefixBoundedReturnsPrefixAndCancelsStreamEarly() = runTest {
         val chunkBytes = 16 * 1024
         val totalStreamBytes = 8 * 1024 * 1024L
-        var largeServed = 0L
+        var largeStream: StreamingByteReadChannel? = null
         val zeroOpenChannel = ByteChannel(autoFlush = true)
 
         val client = HttpClient(MockEngine { request ->
             when (request.url.encodedPath) {
                 "/short" -> respond("hello", HttpStatusCode.InternalServerError)
-                "/large" -> {
-                    val ch = ByteChannel(autoFlush = true)
-                    backgroundScope.launch {
-                        val chunk = ByteArray(chunkBytes) { 'E'.code.toByte() }
-                        var written = 0L
-                        try {
-                            while (written < totalStreamBytes) {
-                                ch.writeFully(chunk)
-                                written += chunk.size
-                                largeServed = written
-                                yield()
-                            }
-                            ch.close()
-                        } catch (_: Throwable) {
-                            // Expected when prefix reader cancels the channel.
-                        }
-                    }
-                    respond(content = ch, status = HttpStatusCode.BadRequest)
-                }
+                "/large" -> respondStreamingBytes(
+                    totalBytes = totalStreamBytes,
+                    chunkSize = chunkBytes,
+                    fillByte = 'E'.code.toByte(),
+                    status = HttpStatusCode.BadRequest,
+                ) { largeStream = it }
                 "/zero" -> respond(content = zeroOpenChannel, status = HttpStatusCode.BadGateway)
                 else -> respond("", HttpStatusCode.NotFound)
             }
@@ -238,14 +208,13 @@ class HttpResponseUtilTest {
             assertEquals("hello", shortPrefix.decodeToString())
 
             val largePrefix = client.prepareGet("https://example.test/large").execute { response ->
-                response.readBodyPrefixBounded(maxBytes = 4096)
+                response.readBodyPrefixBounded(maxBytes = 4096).also {
+                    assertTrue(assertNotNull(largeStream).isCancelled)
+                }
             }
             assertEquals(4096, largePrefix.size)
             assertTrue(largePrefix.decodeToString().all { it == 'E' })
-            assertTrue(
-                largeServed <= 3 * 1024 * 1024L,
-                "Expected prefix reader to abort stream early, served $largeServed bytes",
-            )
+            assertNotNull(largeStream).assertAbortedEarly(4096L, "Prefix reader")
 
             val zeroPrefix = client.prepareGet("https://example.test/zero").execute { response ->
                 response.readBodyPrefixBounded(maxBytes = 0)
