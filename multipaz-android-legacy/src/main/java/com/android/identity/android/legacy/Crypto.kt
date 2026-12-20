@@ -23,8 +23,6 @@ import org.multipaz.crypto.javaPublicKey
 import org.multipaz.crypto.javaX509Certificates
 import org.multipaz.crypto.toEcPrivateKey
 import org.multipaz.crypto.toEcPublicKey
-import org.multipaz.util.UUID
-import org.multipaz.util.fromJavaUuid
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
 import java.security.MessageDigest
@@ -41,6 +39,8 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
+import kotlin.uuid.Uuid
+import kotlin.uuid.toKotlinUuid
 
 /**
  * Cryptographic support routines.
@@ -536,8 +536,8 @@ object Crypto {
         return privateKeyJava.toEcPrivateKey(publicKey.javaPublicKey, publicKey.curve)
     }
 
-    internal fun uuidGetRandom(): UUID {
-        return UUID.fromJavaUuid(java.util.UUID.randomUUID())
+    internal fun uuidGetRandom(): Uuid {
+        return java.util.UUID.randomUUID().toKotlinUuid()
     }
 
     internal fun validateCertChain(certChain: X509CertChain): Boolean {

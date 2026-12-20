@@ -52,7 +52,6 @@ import org.multipaz.prompt.ShowConsentPromptFn
 import org.multipaz.prompt.promptModelSilentConsent
 import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.Constants
-import org.multipaz.util.UUID
 import org.multipaz.util.toBase64Url
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -65,6 +64,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 
 class Iso18013ReaderQrPresentmentTest {
 
@@ -115,7 +115,7 @@ class Iso18013ReaderQrPresentmentTest {
         curve: EcCurve,
     ): DeviceResponse {
         val factory = InMemoryReaderQrTransportFactory()
-        val bleUuid = UUID.randomUUID()
+        val bleUuid = Uuid.random()
         val eReaderKey = Crypto.createEcPrivateKey(curve)
         val advertised = listOf(
             MdocConnectionMethod.Ble.DirectL2capCentral(uuid = bleUuid)
@@ -435,7 +435,7 @@ class Iso18013ReaderQrPresentmentTest {
             val eventLogger = RecordingEventLogger()
             val source = createTestPresentmentSource(eventLogger = eventLogger)
             val factory = InMemoryReaderQrTransportFactory()
-            val bleUuid = UUID.randomUUID()
+            val bleUuid = Uuid.random()
             val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P256)
 
             val readerMethods = listOf(
@@ -573,7 +573,7 @@ class Iso18013ReaderQrPresentmentTest {
         for (curve in candidateCurves) {
             val source = createTestPresentmentSource()
             val factory = InMemoryReaderQrTransportFactory()
-            val bleUuid = UUID.randomUUID()
+            val bleUuid = Uuid.random()
             val eReaderKey = Crypto.createEcPrivateKey(curve)
 
             val advertised = listOf(
@@ -645,7 +645,7 @@ class Iso18013ReaderQrPresentmentTest {
             val eventLogger = RecordingEventLogger()
             val source = createTestPresentmentSource(eventLogger = eventLogger)
             val factory = InMemoryReaderQrTransportFactory()
-            val bleUuid = UUID.randomUUID()
+            val bleUuid = Uuid.random()
             val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P256)
 
             val advertised = listOf(
@@ -732,7 +732,7 @@ class Iso18013ReaderQrPresentmentTest {
     fun nonCanonicalReaderEngagementAndEReaderKeyBytesPreservedInTranscript() = runTest {
         val source = createTestPresentmentSource()
         val factory = InMemoryReaderQrTransportFactory()
-        val bleUuid = UUID.randomUUID()
+        val bleUuid = Uuid.random()
         val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P256)
 
         val advertised = listOf(
@@ -835,7 +835,7 @@ class Iso18013ReaderQrPresentmentTest {
         val eventLogger = RecordingEventLogger()
         val source = createTestPresentmentSource(eventLogger = eventLogger)
         val factory = InMemoryReaderQrTransportFactory()
-        val bleUuid = UUID.randomUUID()
+        val bleUuid = Uuid.random()
         val p256Key = Crypto.createEcPrivateKey(EcCurve.P256).use { it.publicKey }
 
         assertEquals("mdoc:", DeviceEngagement.QR_URI_PREFIX)
@@ -967,7 +967,7 @@ class Iso18013ReaderQrPresentmentTest {
         try {
             // DeviceEngagement containing key 2 (DeviceRetrievalMethods) is rejected in READER_QR context
             val deWithMethods = buildDeviceEngagement(eDeviceKey = eDevicePriv.publicKey) {
-                addConnectionMethod(MdocConnectionMethod.Ble.GattPeripheral(uuid = UUID.randomUUID()))
+                addConnectionMethod(MdocConnectionMethod.Ble.GattPeripheral(uuid = Uuid.random()))
             }.toDataItem(MdocEngagementType.DEVICE_QR)
             assertFailsWith<IllegalArgumentException> {
                 DeviceEngagement.fromDataItem(deWithMethods, MdocEngagementType.READER_QR)
@@ -1032,7 +1032,7 @@ class Iso18013ReaderQrPresentmentTest {
         val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P256).use { it.publicKey }
         val uri = ReaderEngagement.QR_URI_PREFIX + Cbor.encode(
             buildReaderEngagement(eReaderKey = eReaderKey, version = "1.1") {
-                addConnectionMethod(MdocConnectionMethod.Ble.GattCentral(uuid = UUID.randomUUID()))
+                addConnectionMethod(MdocConnectionMethod.Ble.GattCentral(uuid = Uuid.random()))
             }.toDataItem(MdocEngagementType.READER_QR)
         ).toBase64Url()
 

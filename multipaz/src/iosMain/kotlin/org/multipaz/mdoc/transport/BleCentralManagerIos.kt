@@ -15,7 +15,6 @@ import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.toByteString
 import kotlinx.io.bytestring.toNSData
 import org.multipaz.util.Logger
-import org.multipaz.util.UUID
 import org.multipaz.util.toKotlinError
 import platform.CoreBluetooth.CBCentralManager
 import platform.CoreBluetooth.CBCentralManagerDelegateProtocol
@@ -41,6 +40,7 @@ import kotlin.concurrent.Volatile
 import kotlin.math.min
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 
 internal val iosL2capDeferredCloseCoordinator = DeferredCloseCoordinator(
     tag = "BleHalIos",
@@ -106,8 +106,8 @@ internal class BleCentralHalIos : BleCentralHal {
     private lateinit var callback: BleCentralHal.Callback
     private val centralManager: CBCentralManager
     private var peripheral: CBPeripheral? = null
-    private val characteristicsByUuid = mutableMapOf<UUID, CBCharacteristic>()
-    private var pendingWriteCharacteristicUuid: UUID? = null
+    private val characteristicsByUuid = mutableMapOf<Uuid, CBCharacteristic>()
+    private var pendingWriteCharacteristicUuid: Uuid? = null
     private var pendingDiscoverCharacteristicsSetup: (() -> Unit)? = null
     private var activeL2capChannel: CoreBluetoothL2capChannel? = null
     @Volatile
@@ -154,7 +154,7 @@ internal class BleCentralHalIos : BleCentralHal {
             error: NSError?
         ) {
             val characteristic = didUpdateValueForCharacteristic
-            val uuid = UUID.fromString(characteristic.UUID.UUIDString)
+            val uuid = Uuid.parseHexDash(characteristic.UUID.UUIDString)
             if (error != null) {
                 callback.onCharacteristicRead(uuid, null, error.toKotlinError())
                 return
@@ -168,7 +168,7 @@ internal class BleCentralHalIos : BleCentralHal {
 
         override fun peripheralIsReadyToSendWriteWithoutResponse(peripheral: CBPeripheral) {
             Logger.d(TAG, "peripheralIsReadyToSendWriteWithoutResponse peripheral=$peripheral")
-            val uuid = pendingWriteCharacteristicUuid ?: UUID(0UL, 0UL)
+            val uuid = pendingWriteCharacteristicUuid ?: Uuid.fromULongs(0UL, 0UL)
             pendingWriteCharacteristicUuid = null
             callback.onCharacteristicWrite(uuid, null)
         }
@@ -305,7 +305,7 @@ internal class BleCentralHalIos : BleCentralHal {
         reportCurrentPowerState()
     }
 
-    override fun startScan(serviceUuid: UUID) {
+    override fun startScan(serviceUuid: Uuid) {
         centralManager.scanForPeripheralsWithServices(
             serviceUUIDs = listOf(CBUUID.UUIDWithString(serviceUuid.toString())),
             options = null
@@ -329,7 +329,7 @@ internal class BleCentralHalIos : BleCentralHal {
         callback.onMtuChanged(515, null)
     }
 
-    override fun discoverServices(serviceUuid: UUID) {
+    override fun discoverServices(serviceUuid: Uuid) {
         val p = checkNotNull(peripheral) { "peripheral is null" }
         p.discoverServices(
             serviceUUIDs = listOf(CBUUID.UUIDWithString(serviceUuid.toString()))
@@ -338,7 +338,7 @@ internal class BleCentralHalIos : BleCentralHal {
 
     private fun findCharacteristic(
         availableCharacteristics: List<CBCharacteristic>,
-        uuid: UUID
+        uuid: Uuid
     ): CBCharacteristic? {
         val uuidLowercase = uuid.toString().lowercase()
         return availableCharacteristics.find {
@@ -347,11 +347,11 @@ internal class BleCentralHalIos : BleCentralHal {
     }
 
     override fun discoverCharacteristics(
-        stateCharacteristicUuid: UUID,
-        client2ServerCharacteristicUuid: UUID,
-        server2ClientCharacteristicUuid: UUID,
-        identCharacteristicUuid: UUID?,
-        l2capCharacteristicUuid: UUID?
+        stateCharacteristicUuid: Uuid,
+        client2ServerCharacteristicUuid: Uuid,
+        server2ClientCharacteristicUuid: Uuid,
+        identCharacteristicUuid: Uuid?,
+        l2capCharacteristicUuid: Uuid?
     ) {
         val p = checkNotNull(peripheral) { "peripheral is null" }
         val services = p.services
@@ -412,13 +412,13 @@ internal class BleCentralHalIos : BleCentralHal {
         p.discoverCharacteristics(characteristicUUIDs = null, forService = cbService)
     }
 
-    override fun readCharacteristic(uuid: UUID) {
+    override fun readCharacteristic(uuid: Uuid) {
         val p = checkNotNull(peripheral) { "peripheral is null" }
         val char = checkNotNull(characteristicsByUuid[uuid]) { "Characteristic $uuid not found" }
         p.readValueForCharacteristic(char)
     }
 
-    override fun enableNotifications(characteristicUuid: UUID) {
+    override fun enableNotifications(characteristicUuid: Uuid) {
         val p = checkNotNull(peripheral) { "peripheral is null" }
         val char = checkNotNull(characteristicsByUuid[characteristicUuid]) {
             "Characteristic $characteristicUuid not found"
@@ -427,7 +427,7 @@ internal class BleCentralHalIos : BleCentralHal {
         callback.onDescriptorWrite(characteristicUuid, null)
     }
 
-    override fun writeCharacteristic(uuid: UUID, value: ByteString) {
+    override fun writeCharacteristic(uuid: Uuid, value: ByteString) {
         val p = checkNotNull(peripheral) { "peripheral is null" }
         val char = checkNotNull(characteristicsByUuid[uuid]) { "Characteristic $uuid not found" }
         pendingWriteCharacteristicUuid = uuid

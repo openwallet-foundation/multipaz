@@ -1,6 +1,5 @@
 package org.multipaz.compose.notifications
 
-import org.multipaz.util.UUID
 import org.multipaz.util.toKotlinError
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.Dispatchers
@@ -28,6 +27,7 @@ import platform.Foundation.writeToURL
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.random.Random
+import kotlin.uuid.Uuid
 
 private object NotificationManagerIos  {
 
@@ -65,7 +65,7 @@ private object NotificationManagerIos  {
         notification: Notification,
         notificationId: NotificationId?,
     ): NotificationId {
-        val effectiveNotificationId = notificationId ?: "notification_${UUID.randomUUID()}"
+        val effectiveNotificationId = notificationId ?: "notification_${Uuid.random()}"
 
         val notificationContent = UNMutableNotificationContent().apply {
             setTitle(notification.title)

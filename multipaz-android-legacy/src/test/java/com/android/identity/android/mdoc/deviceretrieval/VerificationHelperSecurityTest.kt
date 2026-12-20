@@ -21,11 +21,11 @@ import org.multipaz.cbor.Tstr
 import org.multipaz.cbor.Uint
 import org.multipaz.cbor.buildCborMap
 import org.multipaz.crypto.EcCurve
-import org.multipaz.util.UUID
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.util.concurrent.Executor
+import kotlin.uuid.Uuid
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [34])
@@ -44,7 +44,7 @@ class VerificationHelperSecurityTest {
             get() = MdocConnectionMethodBle(
                 supportsPeripheralServerMode = true,
                 supportsCentralClientMode = false,
-                peripheralServerModeUuid = UUID.fromString("0000fff0-0000-1000-8000-00805f9b34fb"),
+                peripheralServerModeUuid = Uuid.parseHexDash("0000fff0-0000-1000-8000-00805f9b34fb"),
                 centralClientModeUuid = null,
             )
 
@@ -120,7 +120,7 @@ class VerificationHelperSecurityTest {
         val bleCm = MdocConnectionMethodBle(
             supportsPeripheralServerMode = true,
             supportsCentralClientMode = false,
-            peripheralServerModeUuid = UUID.fromString("0000fff0-0000-1000-8000-00805f9b34fb"),
+            peripheralServerModeUuid = Uuid.parseHexDash("0000fff0-0000-1000-8000-00805f9b34fb"),
             centralClientModeUuid = null,
         )
         val validEngagement = EngagementGenerator(

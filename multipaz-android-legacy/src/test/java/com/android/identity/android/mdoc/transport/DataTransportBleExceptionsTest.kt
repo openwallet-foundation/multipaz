@@ -21,12 +21,12 @@ import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.EcPublicKeyDoubleCoordinate
 import org.multipaz.mdoc.transport.BluetoothNotEnabledException
 import org.multipaz.mdoc.transport.BluetoothPermissionException
-import org.multipaz.util.UUID
 import org.multipaz.util.fromHex
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import kotlin.uuid.Uuid
 import java.util.UUID as JavaUuid
 import java.util.concurrent.Executor
 
@@ -68,7 +68,7 @@ class DataTransportBleExceptionsTest {
     }
 
     private fun createBleTransports(macAddress: ByteString? = null): List<DataTransportBle> {
-        val uuid = UUID.randomUUID()
+        val uuid = Uuid.random()
         val options = DataTransportOptions.Builder().build()
         val ccm = MdocConnectionMethodBle(
             supportsPeripheralServerMode = false,
@@ -160,7 +160,7 @@ class DataTransportBleExceptionsTest {
     @Test
     fun connectSucceedsWithoutErrorWhenBluetoothEnabledForCentralClientMode() {
         setBluetoothOn()
-        val uuid = UUID.randomUUID()
+        val uuid = Uuid.random()
         val cm = MdocConnectionMethodBle(
             supportsPeripheralServerMode = false,
             supportsCentralClientMode = true,
@@ -230,7 +230,7 @@ class DataTransportBleExceptionsTest {
                 supportsPeripheralServerMode = false,
                 supportsCentralClientMode = true,
                 peripheralServerModeUuid = null,
-                centralClientModeUuid = UUID.randomUUID(),
+                centralClientModeUuid = Uuid.random(),
             )
         )
         val helper = QrEngagementHelper.Builder(
@@ -262,7 +262,7 @@ class DataTransportBleExceptionsTest {
                 supportsPeripheralServerMode = false,
                 supportsCentralClientMode = true,
                 peripheralServerModeUuid = null,
-                centralClientModeUuid = UUID.randomUUID(),
+                centralClientModeUuid = Uuid.random(),
             )
         )
         val helper = QrEngagementHelper.Builder(
@@ -327,7 +327,7 @@ class DataTransportBleExceptionsTest {
             supportsPeripheralServerMode = false,
             supportsCentralClientMode = true,
             peripheralServerModeUuid = null,
-            centralClientModeUuid = UUID.randomUUID(),
+            centralClientModeUuid = Uuid.random(),
         )
         val handoverRequest = NfcUtil.createNdefMessageHandoverRequest(listOf(bleCm), null, null)
         val response = helper.nfcProcessCommandApdu(wrapSingleUpdateBinary(handoverRequest))
@@ -348,7 +348,7 @@ class DataTransportBleExceptionsTest {
             supportsPeripheralServerMode = false,
             supportsCentralClientMode = true,
             peripheralServerModeUuid = null,
-            centralClientModeUuid = UUID.randomUUID(),
+            centralClientModeUuid = Uuid.random(),
         )
         var helper: NfcEngagementHelper? = null
         helper = NfcEngagementHelper.Builder(
@@ -394,7 +394,7 @@ class DataTransportBleExceptionsTest {
             supportsPeripheralServerMode = false,
             supportsCentralClientMode = true,
             peripheralServerModeUuid = null,
-            centralClientModeUuid = UUID.randomUUID(),
+            centralClientModeUuid = Uuid.random(),
         )
         val transport = DataTransportBle.fromConnectionMethod(
             noBluetoothContext,
@@ -416,7 +416,7 @@ class DataTransportBleExceptionsTest {
         val cm = MdocConnectionMethodBle(
             supportsPeripheralServerMode = true,
             supportsCentralClientMode = false,
-            peripheralServerModeUuid = UUID.randomUUID(),
+            peripheralServerModeUuid = Uuid.random(),
             centralClientModeUuid = null,
         )
         val transport = DataTransportBle.fromConnectionMethod(

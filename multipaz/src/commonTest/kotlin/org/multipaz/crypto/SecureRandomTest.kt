@@ -3,7 +3,6 @@ package org.multipaz.crypto
 import kotlinx.io.bytestring.isNotEmpty
 import org.multipaz.asn1.ASN1Integer
 import org.multipaz.testUtilSetupCryptoProvider
-import org.multipaz.util.UUID
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -11,6 +10,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import kotlin.uuid.Uuid
 
 class SecureRandomTest {
 
@@ -142,8 +142,8 @@ class SecureRandomTest {
 
     @Test
     fun testIntegrationWithUuidAndAsn1() {
-        val uuid1 = UUID.randomUUID()
-        val uuid2 = UUID.randomUUID(Crypto.secureRandom)
+        val uuid1 = Uuid.random()
+        val uuid2 = Uuid.random()
         assertNotEquals(uuid1, uuid2)
 
         val asn1 = ASN1Integer.fromRandom(128)

@@ -31,7 +31,6 @@ import org.multipaz.nfc.NfcDeactivationReason
 import org.multipaz.nfc.NfcIsoTag
 import org.multipaz.nfc.NfcTagLostException
 import org.multipaz.nfc.ResponseApdu
-import org.multipaz.util.UUID
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -42,6 +41,7 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 
 /**
  * Unit tests for [NfcCceTransportMdoc] and [NfcCceTransportMdocReader], which implement the
@@ -527,7 +527,7 @@ class NfcCceTransportTest {
         override val state: StateFlow<State> = _state.asStateFlow()
 
         override val connectionMethod: MdocConnectionMethod = MdocConnectionMethod.Ble.GattPeripheral(
-            uuid = UUID.fromString("12345678-1234-5678-1234-567812345678")
+            uuid = Uuid.parseHexDash("12345678-1234-5678-1234-567812345678")
         )
 
         override val scanningTime: Duration? = null

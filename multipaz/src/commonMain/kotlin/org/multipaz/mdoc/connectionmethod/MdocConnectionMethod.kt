@@ -8,9 +8,9 @@ import org.multipaz.cbor.DataItem
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.nfc.HandoverCarrierRecords
 import org.multipaz.nfc.NdefRecord
+import kotlin.uuid.Uuid
 import org.multipaz.nfc.Nfc as NfcConst
 import org.multipaz.util.Logger
-import org.multipaz.util.UUID
 
 /**
  * Engagement context in which a `DeviceRetrievalMethod` CBOR structure is encoded or decoded.
@@ -205,7 +205,7 @@ sealed class MdocConnectionMethod {
         /**
          * The 128-bit BLE service UUID for this mode, if known.
          */
-        abstract val uuid: UUID?
+        abstract val uuid: Uuid?
 
         /**
          * The 7-byte BLE peripheral device address of whichever peer acts as BLE Peripheral in this mode, if known.
@@ -252,7 +252,7 @@ sealed class MdocConnectionMethod {
          * @param uuid the new service UUID, or `null`.
          * @return a copy of this [Ble] instance with the updated [uuid].
          */
-        abstract fun withUuid(uuid: UUID?): Ble
+        abstract fun withUuid(uuid: Uuid?): Ble
 
         /**
          * mdoc GATT peripheral server mode (`BleOptions` key `0: GattPeripheral`).
@@ -261,10 +261,10 @@ sealed class MdocConnectionMethod {
          * @property peripheralAddress the mdoc's BLE peripheral device address, if known.
          */
         data class GattPeripheral(
-            override val uuid: UUID? = null,
+            override val uuid: Uuid? = null,
             override val peripheralAddress: BlePeripheralAddress? = null,
         ) : Ble() {
-            override fun withUuid(uuid: UUID?): GattPeripheral = copy(uuid = uuid)
+            override fun withUuid(uuid: Uuid?): GattPeripheral = copy(uuid = uuid)
 
             override fun toString(): String = buildString {
                 append("ble:gatt_peripheral:uuid=$uuid")
@@ -281,10 +281,10 @@ sealed class MdocConnectionMethod {
          * @property peripheralAddress the mdoc reader's BLE peripheral device address, if known.
          */
         data class GattCentral(
-            override val uuid: UUID? = null,
+            override val uuid: Uuid? = null,
             override val peripheralAddress: BlePeripheralAddress? = null,
         ) : Ble() {
-            override fun withUuid(uuid: UUID?): GattCentral = copy(uuid = uuid)
+            override fun withUuid(uuid: Uuid?): GattCentral = copy(uuid = uuid)
 
             override fun toString(): String = buildString {
                 append("ble:gatt_central:uuid=$uuid")
@@ -302,11 +302,11 @@ sealed class MdocConnectionMethod {
          * @property peripheralAddress the mdoc's BLE peripheral device address, if known.
          */
         data class DirectL2capPeripheral(
-            override val uuid: UUID? = null,
+            override val uuid: Uuid? = null,
             val psm: Int? = null,
             override val peripheralAddress: BlePeripheralAddress? = null,
         ) : Ble() {
-            override fun withUuid(uuid: UUID?): DirectL2capPeripheral = copy(uuid = uuid)
+            override fun withUuid(uuid: Uuid?): DirectL2capPeripheral = copy(uuid = uuid)
 
             override fun toString(): String = buildString {
                 append("ble:direct_l2cap_peripheral:uuid=$uuid")
@@ -327,11 +327,11 @@ sealed class MdocConnectionMethod {
          * @property peripheralAddress the mdoc reader's BLE peripheral device address, if known.
          */
         data class DirectL2capCentral(
-            override val uuid: UUID? = null,
+            override val uuid: Uuid? = null,
             val psm: Int? = null,
             override val peripheralAddress: BlePeripheralAddress? = null,
         ) : Ble() {
-            override fun withUuid(uuid: UUID?): DirectL2capCentral = copy(uuid = uuid)
+            override fun withUuid(uuid: Uuid?): DirectL2capCentral = copy(uuid = uuid)
 
             override fun toString(): String = buildString {
                 append("ble:direct_l2cap_central:uuid=$uuid")
@@ -650,7 +650,7 @@ sealed class MdocConnectionMethod {
         fun decodeNdefHandoverCarrier(
             record: NdefRecord,
             senderRole: MdocRole,
-            fallbackUuid: UUID?,
+            fallbackUuid: Uuid?,
             auxiliaryRecords: List<NdefRecord> = emptyList(),
         ): List<MdocConnectionMethod> {
             if (record.tnf == NdefRecord.Tnf.MIME_MEDIA &&

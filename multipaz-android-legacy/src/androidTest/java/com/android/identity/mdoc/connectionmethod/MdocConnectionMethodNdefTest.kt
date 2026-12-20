@@ -26,11 +26,11 @@ import com.android.identity.mdoc.connectionmethod.MdocConnectionMethod.Companion
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DiagnosticOption
-import org.multipaz.util.UUID
 import org.multipaz.util.fromHex
 import org.multipaz.util.toHex
 import org.junit.Assert
 import org.junit.Test
+import kotlin.uuid.Uuid
 
 // This is quite similar to ConnectionMethodTest but tests all the NDEF results
 //
@@ -63,8 +63,8 @@ class MdocConnectionMethodNdefTest {
     @Test
     @SmallTest
     fun testConnectionMethodBle() {
-        val uuidPeripheral = UUID(0UL, 1UL)
-        val uuidCentral = UUID(123456789UL, 987654321UL)
+        val uuidPeripheral = Uuid.fromULongs(0UL, 1UL)
+        val uuidCentral = Uuid.fromULongs(123456789UL, 987654321UL)
         var cm = MdocConnectionMethodBle(
             true,
             true,
@@ -91,7 +91,7 @@ class MdocConnectionMethodNdefTest {
         )
 
         // For use in NFC, the UUIDs have to be the same
-        val uuidBoth = UUID(0UL, 2UL)
+        val uuidBoth = Uuid.fromULongs(0UL, 2UL)
         cm = MdocConnectionMethodBle(
             true,
             true,
@@ -123,7 +123,7 @@ class MdocConnectionMethodNdefTest {
     @Test
     @SmallTest
     fun testConnectionMethodBleOnlyCentralClient() {
-        val uuid = UUID(123456789UL, 987654321UL)
+        val uuid = Uuid.fromULongs(123456789UL, 987654321UL)
         val cm = MdocConnectionMethodBle(
             false,
             true,
@@ -185,7 +185,7 @@ class MdocConnectionMethodNdefTest {
     @Test
     @SmallTest
     fun testConnectionMethodBleOnlyPeripheralServer() {
-        val uuid = UUID(0UL, 1UL)
+        val uuid = Uuid.fromULongs(0UL, 1UL)
         val cm = MdocConnectionMethodBle(
             true,
             false,

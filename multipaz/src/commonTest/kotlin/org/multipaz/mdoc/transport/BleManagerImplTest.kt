@@ -25,7 +25,6 @@ import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.mdoc.engagement.buildDeviceEngagement
 import org.multipaz.mdoc.role.MdocRole
-import org.multipaz.util.UUID
 import org.multipaz.util.appendUInt32
 import kotlin.math.min
 import kotlin.test.BeforeTest
@@ -39,6 +38,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 
 /**
  * Unit and integration tests for [BleCentralManagerImpl] and [BlePeripheralManagerImpl].
@@ -67,7 +67,7 @@ import kotlin.time.Duration.Companion.seconds
 class BleManagerImplTest {
     private lateinit var eDeviceKey: ByteString
     private lateinit var eReaderKey: ByteString
-    private val serviceUuid = UUID.fromString("11111111-2222-3333-4444-555555555555")
+    private val serviceUuid = Uuid.parseHexDash("11111111-2222-3333-4444-555555555555")
 
     @BeforeTest
     fun setup() = runTest {
@@ -420,7 +420,7 @@ class BleManagerImplTest {
                 cb.onPowerOn(null)
             }
 
-            override fun startScan(serviceUuid: UUID) {
+            override fun startScan(serviceUuid: Uuid) {
                 scanStarts++
                 // Only discover on the 2nd scan attempt (1st scan times out)
                 if (scanStarts >= 2) {
@@ -454,7 +454,7 @@ class BleManagerImplTest {
                 cb.onMtuChanged(250, null)
             }
 
-            override fun discoverServices(serviceUuid: UUID) {
+            override fun discoverServices(serviceUuid: Uuid) {
                 discoverServicesAttempts++
                 if (discoverServicesAttempts == 1) {
                     cb.onServicesDiscovered(hasTargetService = false, error = IllegalStateException("GATT busy"))
@@ -466,18 +466,18 @@ class BleManagerImplTest {
             }
 
             override fun discoverCharacteristics(
-                stateCharacteristicUuid: UUID,
-                client2ServerCharacteristicUuid: UUID,
-                server2ClientCharacteristicUuid: UUID,
-                identCharacteristicUuid: UUID?,
-                l2capCharacteristicUuid: UUID?
+                stateCharacteristicUuid: Uuid,
+                client2ServerCharacteristicUuid: Uuid,
+                server2ClientCharacteristicUuid: Uuid,
+                identCharacteristicUuid: Uuid?,
+                l2capCharacteristicUuid: Uuid?
             ) {
                 cb.onCharacteristicsDiscovered(maxWriteSize = null, hasL2capCharacteristic = false, error = null)
             }
 
-            override fun readCharacteristic(uuid: UUID) {}
-            override fun enableNotifications(characteristicUuid: UUID) {}
-            override fun writeCharacteristic(uuid: UUID, value: ByteString) {}
+            override fun readCharacteristic(uuid: Uuid) {}
+            override fun enableNotifications(characteristicUuid: Uuid) {}
+            override fun writeCharacteristic(uuid: Uuid, value: ByteString) {}
 
             override fun connectL2cap(psm: Int) {
                 l2capAttempts++
@@ -510,9 +510,9 @@ class BleManagerImplTest {
         var unexpectedError: Throwable? = null
         manager.setCallbacks(onError = { unexpectedError = it }, onClosed = {})
         manager.setUuids(
-            stateCharacteristicUuid = UUID(1UL, 1UL),
-            client2ServerCharacteristicUuid = UUID(1UL, 2UL),
-            server2ClientCharacteristicUuid = UUID(1UL, 3UL),
+            stateCharacteristicUuid = Uuid.fromULongs(1UL, 1UL),
+            client2ServerCharacteristicUuid = Uuid.fromULongs(1UL, 2UL),
+            server2ClientCharacteristicUuid = Uuid.fromULongs(1UL, 3UL),
             identCharacteristicUuid = null,
             l2capUuid = null
         )
@@ -546,10 +546,10 @@ class BleManagerImplTest {
      */
     @Test
     fun errorConditionsOnMtuInvalidChunksAndUnsetIdent() = runTest {
-        val stateUuid = UUID(1UL, 1UL)
-        val c2sUuid = UUID(1UL, 2UL)
-        val s2cUuid = UUID(1UL, 3UL)
-        val identUuid = UUID(1UL, 4UL)
+        val stateUuid = Uuid.fromULongs(1UL, 1UL)
+        val c2sUuid = Uuid.fromULongs(1UL, 2UL)
+        val s2cUuid = Uuid.fromULongs(1UL, 3UL)
+        val identUuid = Uuid.fromULongs(1UL, 4UL)
 
         val bridge = PairedBleHalBridge(negotiatedMtu = 15) // MTU < 22 is invalid!
         val centralManager = BleCentralManagerImpl(hal = bridge.centralHal, postScanDelay = Duration.ZERO)
@@ -632,7 +632,7 @@ class BleManagerImplTest {
                 cb.onPowerOn(null)
             }
 
-            override fun startScan(serviceUuid: UUID) {
+            override fun startScan(serviceUuid: Uuid) {
                 cb.onPeripheralDiscovered()
             }
 
@@ -648,24 +648,24 @@ class BleManagerImplTest {
                 cb.onMtuChanged(250, null)
             }
 
-            override fun discoverServices(serviceUuid: UUID) {
+            override fun discoverServices(serviceUuid: Uuid) {
                 discoverServicesAttempts++
                 cb.onServicesDiscovered(hasTargetService = false, error = null)
             }
 
             override fun discoverCharacteristics(
-                stateCharacteristicUuid: UUID,
-                client2ServerCharacteristicUuid: UUID,
-                server2ClientCharacteristicUuid: UUID,
-                identCharacteristicUuid: UUID?,
-                l2capCharacteristicUuid: UUID?
+                stateCharacteristicUuid: Uuid,
+                client2ServerCharacteristicUuid: Uuid,
+                server2ClientCharacteristicUuid: Uuid,
+                identCharacteristicUuid: Uuid?,
+                l2capCharacteristicUuid: Uuid?
             ) {
                 cb.onCharacteristicsDiscovered(maxWriteSize = null, hasL2capCharacteristic = false, error = null)
             }
 
-            override fun readCharacteristic(uuid: UUID) {}
-            override fun enableNotifications(characteristicUuid: UUID) {}
-            override fun writeCharacteristic(uuid: UUID, value: ByteString) {}
+            override fun readCharacteristic(uuid: Uuid) {}
+            override fun enableNotifications(characteristicUuid: Uuid) {}
+            override fun writeCharacteristic(uuid: Uuid, value: ByteString) {}
 
             override fun connectL2cap(psm: Int) {
                 l2capAttempts++
@@ -693,9 +693,9 @@ class BleManagerImplTest {
         )
         manager.setCallbacks(onError = {}, onClosed = {})
         manager.setUuids(
-            stateCharacteristicUuid = UUID(1UL, 1UL),
-            client2ServerCharacteristicUuid = UUID(1UL, 2UL),
-            server2ClientCharacteristicUuid = UUID(1UL, 3UL),
+            stateCharacteristicUuid = Uuid.fromULongs(1UL, 1UL),
+            client2ServerCharacteristicUuid = Uuid.fromULongs(1UL, 2UL),
+            server2ClientCharacteristicUuid = Uuid.fromULongs(1UL, 3UL),
             identCharacteristicUuid = null,
             l2capUuid = null
         )
@@ -792,10 +792,10 @@ class BleManagerImplTest {
      */
     @Test
     fun malformedL2capPsmAndMaxWriteSizeOverrides() = runTest {
-        val stateUuid = UUID(1UL, 1UL)
-        val c2sUuid = UUID(1UL, 2UL)
-        val s2cUuid = UUID(1UL, 3UL)
-        val l2capUuid = UUID(1UL, 5UL)
+        val stateUuid = Uuid.fromULongs(1UL, 1UL)
+        val c2sUuid = Uuid.fromULongs(1UL, 2UL)
+        val s2cUuid = Uuid.fromULongs(1UL, 3UL)
+        val l2capUuid = Uuid.fromULongs(1UL, 5UL)
 
         var reportedMaxWriteSize: Int? = 180
         var l2capReadPayload: ByteString = ByteString(0x01, 0x02) // Invalid 2-byte PSM (must be 4 bytes)
@@ -809,19 +809,19 @@ class BleManagerImplTest {
             }
 
             override fun waitForPowerOn() {}
-            override fun startScan(serviceUuid: UUID) {}
+            override fun startScan(serviceUuid: Uuid) {}
             override fun stopScan() {}
             override fun onScanStoppedAfterDiscovery() {}
             override fun connectToPeripheral() {}
             override fun requestMtu(mtu: Int) {}
-            override fun discoverServices(serviceUuid: UUID) {}
+            override fun discoverServices(serviceUuid: Uuid) {}
 
             override fun discoverCharacteristics(
-                stateCharacteristicUuid: UUID,
-                client2ServerCharacteristicUuid: UUID,
-                server2ClientCharacteristicUuid: UUID,
-                identCharacteristicUuid: UUID?,
-                l2capCharacteristicUuid: UUID?
+                stateCharacteristicUuid: Uuid,
+                client2ServerCharacteristicUuid: Uuid,
+                server2ClientCharacteristicUuid: Uuid,
+                identCharacteristicUuid: Uuid?,
+                l2capCharacteristicUuid: Uuid?
             ) {
                 cb.onCharacteristicsDiscovered(
                     maxWriteSize = reportedMaxWriteSize,
@@ -830,12 +830,12 @@ class BleManagerImplTest {
                 )
             }
 
-            override fun readCharacteristic(uuid: UUID) {
+            override fun readCharacteristic(uuid: Uuid) {
                 cb.onCharacteristicRead(uuid, l2capReadPayload, null)
             }
 
-            override fun enableNotifications(characteristicUuid: UUID) {}
-            override fun writeCharacteristic(uuid: UUID, value: ByteString) {}
+            override fun enableNotifications(characteristicUuid: Uuid) {}
+            override fun writeCharacteristic(uuid: Uuid, value: ByteString) {}
             override fun connectL2cap(psm: Int) {}
             override fun closeConnectedL2capAttempt() {}
             override fun close() {}
@@ -898,9 +898,9 @@ class BleManagerImplTest {
      */
     @Test
     fun peripheralInfersMtuFromClient2ServerWriteWhenMtuCallbackMissed() = runTest {
-        val stateUuid = UUID(1UL, 1UL)
-        val c2sUuid = UUID(1UL, 2UL)
-        val s2cUuid = UUID(1UL, 3UL)
+        val stateUuid = Uuid.fromULongs(1UL, 1UL)
+        val c2sUuid = Uuid.fromULongs(1UL, 2UL)
+        val s2cUuid = Uuid.fromULongs(1UL, 3UL)
 
         val bridge = PairedBleHalBridge()
         val peripheralManager = BlePeripheralManagerImpl(hal = bridge.peripheralHal)
@@ -951,13 +951,13 @@ class BleManagerImplTest {
         var failAllMtuAttempts = false
         var discoverCharsAttempts = 0
         var readL2capAttempts = 0
-        val descriptorWriteAttemptsByUuid = mutableMapOf<UUID, Int>()
+        val descriptorWriteAttemptsByUuid = mutableMapOf<Uuid, Int>()
         var writeStateStartAttempts = 0
 
-        val stateUuid = UUID(1UL, 1UL)
-        val c2sUuid = UUID(1UL, 2UL)
-        val s2cUuid = UUID(1UL, 3UL)
-        val l2capUuid = UUID(1UL, 5UL)
+        val stateUuid = Uuid.fromULongs(1UL, 1UL)
+        val c2sUuid = Uuid.fromULongs(1UL, 2UL)
+        val s2cUuid = Uuid.fromULongs(1UL, 3UL)
+        val l2capUuid = Uuid.fromULongs(1UL, 5UL)
 
         val hal = object : BleCentralHal {
             lateinit var cb: BleCentralHal.Callback
@@ -969,7 +969,7 @@ class BleManagerImplTest {
 
             override fun waitForPowerOn() = cb.onPowerOn(null)
 
-            override fun startScan(serviceUuid: UUID) {
+            override fun startScan(serviceUuid: Uuid) {
                 scanAttempts++
                 if (scanAttempts <= 2) {
                     cb.onScanFailed(IllegalStateException("SCAN_FAILED_APPLICATION_REGISTRATION_FAILED ($scanAttempts)"))
@@ -995,16 +995,16 @@ class BleManagerImplTest {
                 }
             }
 
-            override fun discoverServices(serviceUuid: UUID) {
+            override fun discoverServices(serviceUuid: Uuid) {
                 cb.onServicesDiscovered(hasTargetService = true, error = null)
             }
 
             override fun discoverCharacteristics(
-                stateCharacteristicUuid: UUID,
-                client2ServerCharacteristicUuid: UUID,
-                server2ClientCharacteristicUuid: UUID,
-                identCharacteristicUuid: UUID?,
-                l2capCharacteristicUuid: UUID?
+                stateCharacteristicUuid: Uuid,
+                client2ServerCharacteristicUuid: Uuid,
+                server2ClientCharacteristicUuid: Uuid,
+                identCharacteristicUuid: Uuid?,
+                l2capCharacteristicUuid: Uuid?
             ) {
                 discoverCharsAttempts++
                 if (discoverCharsAttempts <= 2) {
@@ -1014,7 +1014,7 @@ class BleManagerImplTest {
                 }
             }
 
-            override fun readCharacteristic(uuid: UUID) {
+            override fun readCharacteristic(uuid: Uuid) {
                 if (uuid == l2capUuid) {
                     readL2capAttempts++
                     if (readL2capAttempts <= 2) {
@@ -1025,7 +1025,7 @@ class BleManagerImplTest {
                 }
             }
 
-            override fun enableNotifications(characteristicUuid: UUID) {
+            override fun enableNotifications(characteristicUuid: Uuid) {
                 val attempt = (descriptorWriteAttemptsByUuid[characteristicUuid] ?: 0) + 1
                 descriptorWriteAttemptsByUuid[characteristicUuid] = attempt
                 if (attempt <= 2) {
@@ -1035,7 +1035,7 @@ class BleManagerImplTest {
                 }
             }
 
-            override fun writeCharacteristic(uuid: UUID, value: ByteString) {
+            override fun writeCharacteristic(uuid: Uuid, value: ByteString) {
                 if (uuid == stateUuid && value == ByteString(BleTransportConstants.STATE_CHARACTERISTIC_START.toByte())) {
                     writeStateStartAttempts++
                     if (writeStateStartAttempts <= 2) {
@@ -1114,10 +1114,10 @@ class BleManagerImplTest {
      */
     @Test
     fun midHandshakeDisconnectResetsPerConnectionStateOnCentralAndPeripheral() = runTest {
-        val stateUuid = UUID(1UL, 1UL)
-        val c2sUuid = UUID(1UL, 2UL)
-        val s2cUuid = UUID(1UL, 3UL)
-        val l2capUuid = UUID(1UL, 5UL)
+        val stateUuid = Uuid.fromULongs(1UL, 1UL)
+        val c2sUuid = Uuid.fromULongs(1UL, 2UL)
+        val s2cUuid = Uuid.fromULongs(1UL, 3UL)
+        val l2capUuid = Uuid.fromULongs(1UL, 5UL)
 
         val bridge = PairedBleHalBridge()
         var peripheralError: Throwable? = null
@@ -1241,7 +1241,7 @@ class BleManagerImplTest {
                 }
             }
 
-            override fun discoverServices(serviceUuid: UUID) {
+            override fun discoverServices(serviceUuid: Uuid) {
                 if (disconnectOnFirstDiscoverServices) {
                     disconnectOnFirstDiscoverServices = false
                     bridge.centralHal.isConnected = false
@@ -1303,9 +1303,9 @@ class BleManagerImplTest {
 
     @Test
     fun gattIncomingMessageExceedingMaxBytesFailsCentralAndPeripheral() = runTest {
-        val stateUuid = UUID(1UL, 1UL)
-        val c2sUuid = UUID(1UL, 2UL)
-        val s2cUuid = UUID(1UL, 3UL)
+        val stateUuid = Uuid.fromULongs(1UL, 1UL)
+        val c2sUuid = Uuid.fromULongs(1UL, 2UL)
+        val s2cUuid = Uuid.fromULongs(1UL, 3UL)
 
         val centralBridge = PairedBleHalBridge()
         var centralError: Throwable? = null
@@ -1351,9 +1351,9 @@ class BleManagerImplTest {
 
     @Test
     fun gattIncomingQueueOverflowTriggersErrorOnCentralAndPeripheral() = runTest {
-        val stateUuid = UUID(1UL, 1UL)
-        val c2sUuid = UUID(1UL, 2UL)
-        val s2cUuid = UUID(1UL, 3UL)
+        val stateUuid = Uuid.fromULongs(1UL, 1UL)
+        val c2sUuid = Uuid.fromULongs(1UL, 2UL)
+        val s2cUuid = Uuid.fromULongs(1UL, 3UL)
 
         val centralBridge = PairedBleHalBridge()
         var centralError: Throwable? = null
@@ -1399,9 +1399,9 @@ class BleManagerImplTest {
 
     @Test
     fun gattIncomingQueueByteBudgetOverflowTriggersErrorOnCentralAndPeripheral() = runTest {
-        val stateUuid = UUID(1UL, 1UL)
-        val c2sUuid = UUID(1UL, 2UL)
-        val s2cUuid = UUID(1UL, 3UL)
+        val stateUuid = Uuid.fromULongs(1UL, 1UL)
+        val c2sUuid = Uuid.fromULongs(1UL, 2UL)
+        val s2cUuid = Uuid.fromULongs(1UL, 3UL)
         val nineMibFinalChunk = ByteString(
             ByteArray(1 + 9 * 1024 * 1024).apply {
                 this[0] = 0x00
@@ -1538,9 +1538,9 @@ class BleManagerImplTest {
     @Test
     fun gattPartialMessageIdleTimeoutTriggersErrorOnCentralAndPeripheral() = runTest {
         withContext(Dispatchers.Default) {
-            val stateUuid = UUID(1UL, 1UL)
-            val c2sUuid = UUID(1UL, 2UL)
-            val s2cUuid = UUID(1UL, 3UL)
+            val stateUuid = Uuid.fromULongs(1UL, 1UL)
+            val c2sUuid = Uuid.fromULongs(1UL, 2UL)
+            val s2cUuid = Uuid.fromULongs(1UL, 3UL)
 
             // Central positive control: final chunk arrives before timeout -> message succeeds.
             val centralPosBridge = PairedBleHalBridge()
@@ -1696,8 +1696,8 @@ class BleManagerImplTest {
         private val omitIdentCharacteristic: Boolean = false,
         private val overrideIdentValue: ByteString? = null,
     ) {
-        var advertisedServiceUuid: UUID? = null
-        val registeredCharacteristics = mutableSetOf<UUID>()
+        var advertisedServiceUuid: Uuid? = null
+        val registeredCharacteristics = mutableSetOf<Uuid>()
         /** Raw GATT chunks written by the central to the `Client2Server` data characteristic. */
         val centralToPeripheralCharacteristicWrites = mutableListOf<ByteString>()
         /** Raw GATT chunks notified by the peripheral on the `Server2Client` data characteristic. */
@@ -1762,7 +1762,7 @@ class BleManagerImplTest {
                 halCallback.onPowerOn(null)
             }
 
-            override fun startScan(serviceUuid: UUID) {
+            override fun startScan(serviceUuid: Uuid) {
                 if (advertisedServiceUuid == serviceUuid) {
                     halCallback.onPeripheralDiscovered()
                 }
@@ -1784,16 +1784,16 @@ class BleManagerImplTest {
                 halCallback.onMtuChanged(effectiveMtu, null)
             }
 
-            override fun discoverServices(serviceUuid: UUID) {
+            override fun discoverServices(serviceUuid: Uuid) {
                 halCallback.onServicesDiscovered(hasTargetService = (advertisedServiceUuid == serviceUuid), error = null)
             }
 
             override fun discoverCharacteristics(
-                stateCharacteristicUuid: UUID,
-                client2ServerCharacteristicUuid: UUID,
-                server2ClientCharacteristicUuid: UUID,
-                identCharacteristicUuid: UUID?,
-                l2capCharacteristicUuid: UUID?
+                stateCharacteristicUuid: Uuid,
+                client2ServerCharacteristicUuid: Uuid,
+                server2ClientCharacteristicUuid: Uuid,
+                identCharacteristicUuid: Uuid?,
+                l2capCharacteristicUuid: Uuid?
             ) {
                 val hasL2cap = l2capCharacteristicUuid != null && registeredCharacteristics.contains(l2capCharacteristicUuid)
                 val hasIdent = identCharacteristicUuid == null || registeredCharacteristics.contains(identCharacteristicUuid)
@@ -1805,19 +1805,19 @@ class BleManagerImplTest {
                 )
             }
 
-            override fun readCharacteristic(uuid: UUID) {
+            override fun readCharacteristic(uuid: Uuid) {
                 val reqId = nextReadRequestId++
                 peripheralHal.pendingReadUuidByRequestId[reqId] = uuid
                 peripheralHal.halCallback.onCharacteristicReadRequest(reqId, uuid)
             }
 
-            override fun enableNotifications(characteristicUuid: UUID) {
+            override fun enableNotifications(characteristicUuid: Uuid) {
                 halCallback.onDescriptorWrite(characteristicUuid, null)
             }
 
-            override fun writeCharacteristic(uuid: UUID, value: ByteString) {
-                if (uuid != UUID.fromString("00000001-a123-48ce-896b-4c76973373e6") &&
-                    uuid != UUID.fromString("00000005-a123-48ce-896b-4c76973373e6")
+            override fun writeCharacteristic(uuid: Uuid, value: ByteString) {
+                if (uuid != Uuid.parseHexDash("00000001-a123-48ce-896b-4c76973373e6") &&
+                    uuid != Uuid.parseHexDash("00000005-a123-48ce-896b-4c76973373e6")
                 ) {
                     centralToPeripheralCharacteristicWrites.add(value)
                 }
@@ -1883,7 +1883,7 @@ class BleManagerImplTest {
         /** [BlePeripheralHal] endpoint of the [PairedBleHalBridge]. */
         inner class PeripheralSideHal : BlePeripheralHal {
             lateinit var halCallback: BlePeripheralHal.Callback
-            val pendingReadUuidByRequestId = mutableMapOf<Int, UUID>()
+            val pendingReadUuidByRequestId = mutableMapOf<Int, Uuid>()
             var lastReadResponseStatusSuccess: Boolean? = null
 
             override fun setCallback(callback: BlePeripheralHal.Callback) {
@@ -1901,12 +1901,12 @@ class BleManagerImplTest {
             override fun closeL2capServer() {}
 
             override fun setupGattServerAndAddService(
-                serviceUuid: UUID,
-                stateCharacteristicUuid: UUID,
-                client2ServerCharacteristicUuid: UUID,
-                server2ClientCharacteristicUuid: UUID,
-                identCharacteristicUuid: UUID?,
-                l2capCharacteristicUuid: UUID?,
+                serviceUuid: Uuid,
+                stateCharacteristicUuid: Uuid,
+                client2ServerCharacteristicUuid: Uuid,
+                server2ClientCharacteristicUuid: Uuid,
+                identCharacteristicUuid: Uuid?,
+                l2capCharacteristicUuid: Uuid?,
                 encodedL2capPsm: ByteString?
             ) {
                 registeredCharacteristics.clear()
@@ -1922,7 +1922,7 @@ class BleManagerImplTest {
                 halCallback.onServiceAdded(null)
             }
 
-            override fun startAdvertising(serviceUuid: UUID) {
+            override fun startAdvertising(serviceUuid: Uuid) {
                 advertisedServiceUuid = serviceUuid
                 halCallback.onAdvertisingStarted(null)
             }
@@ -1937,7 +1937,7 @@ class BleManagerImplTest {
                 if (statusSuccess) {
                     val effectiveValue = if (
                         overrideIdentValue != null &&
-                        uuid == UUID.fromString("00000008-a123-48ce-896b-4c76973373e6")
+                        uuid == Uuid.parseHexDash("00000008-a123-48ce-896b-4c76973373e6")
                     ) {
                         overrideIdentValue
                     } else {
@@ -1949,9 +1949,9 @@ class BleManagerImplTest {
                 }
             }
 
-            override fun notifyCharacteristicChanged(uuid: UUID, value: ByteString) {
-                if (uuid != UUID.fromString("00000001-a123-48ce-896b-4c76973373e6") &&
-                    uuid != UUID.fromString("00000005-a123-48ce-896b-4c76973373e6")
+            override fun notifyCharacteristicChanged(uuid: Uuid, value: ByteString) {
+                if (uuid != Uuid.parseHexDash("00000001-a123-48ce-896b-4c76973373e6") &&
+                    uuid != Uuid.parseHexDash("00000005-a123-48ce-896b-4c76973373e6")
                 ) {
                     peripheralToCentralNotifications.add(value)
                 }
@@ -2220,10 +2220,10 @@ class BleManagerImplTest {
     @Test
     fun peripheralIgnoresPreStartAndPostL2capGattWrites() = runTest {
         withContext(Dispatchers.Default) {
-            val stateUuid = UUID(1UL, 1UL)
-            val c2sUuid = UUID(1UL, 2UL)
-            val s2cUuid = UUID(1UL, 3UL)
-            val identUuid = UUID(1UL, 4UL)
+            val stateUuid = Uuid.fromULongs(1UL, 1UL)
+            val c2sUuid = Uuid.fromULongs(1UL, 2UL)
+            val s2cUuid = Uuid.fromULongs(1UL, 3UL)
+            val identUuid = Uuid.fromULongs(1UL, 4UL)
 
             // Case 1: Pre-Start writes (State=0x02, State=0x7F, valid and malformed Client2Server) are ignored.
             val bridge1 = PairedBleHalBridge()

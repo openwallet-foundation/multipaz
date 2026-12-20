@@ -4,8 +4,8 @@ import android.bluetooth.BluetoothGatt
 import android.bluetooth.BluetoothGattCharacteristic
 import android.bluetooth.BluetoothGattDescriptor
 import kotlinx.io.bytestring.ByteString
-import org.multipaz.util.UUID
-import org.multipaz.util.fromJavaUuid
+import kotlin.uuid.Uuid
+import kotlin.uuid.toKotlinUuid
 import java.util.UUID as JavaUuid
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -35,10 +35,10 @@ class BleCentralAndroidGattCallbackTest {
     }
 
     private class RecordingCallback : BleCentralHal.Callback {
-        val readEvents = mutableListOf<Triple<UUID, ByteString?, Throwable?>>()
-        val changedEvents = mutableListOf<Pair<UUID, ByteString>>()
-        val writeEvents = mutableListOf<Pair<UUID, Throwable?>>()
-        val descriptorWriteEvents = mutableListOf<Pair<UUID, Throwable?>>()
+        val readEvents = mutableListOf<Triple<Uuid, ByteString?, Throwable?>>()
+        val changedEvents = mutableListOf<Pair<Uuid, ByteString>>()
+        val writeEvents = mutableListOf<Pair<Uuid, Throwable?>>()
+        val descriptorWriteEvents = mutableListOf<Pair<Uuid, Throwable?>>()
         val errors = mutableListOf<Throwable>()
 
         override fun onPowerOn(error: Throwable?) {}
@@ -56,19 +56,19 @@ class BleCentralAndroidGattCallbackTest {
             hasIdentCharacteristic: Boolean,
         ) {}
 
-        override fun onCharacteristicRead(uuid: UUID, value: ByteString?, error: Throwable?) {
+        override fun onCharacteristicRead(uuid: Uuid, value: ByteString?, error: Throwable?) {
             readEvents.add(Triple(uuid, value, error))
         }
 
-        override fun onCharacteristicWrite(uuid: UUID, error: Throwable?) {
+        override fun onCharacteristicWrite(uuid: Uuid, error: Throwable?) {
             writeEvents.add(uuid to error)
         }
 
-        override fun onDescriptorWrite(characteristicUuid: UUID, error: Throwable?) {
+        override fun onDescriptorWrite(characteristicUuid: Uuid, error: Throwable?) {
             descriptorWriteEvents.add(characteristicUuid to error)
         }
 
-        override fun onCharacteristicChanged(uuid: UUID, value: ByteString) {
+        override fun onCharacteristicChanged(uuid: Uuid, value: ByteString) {
             changedEvents.add(uuid to value)
         }
 
@@ -93,7 +93,7 @@ class BleCentralAndroidGattCallbackTest {
     @Test
     fun deprecatedOnCharacteristicReadGuardsNullsAndPreservesNullValue() {
         val javaUuid = JavaUuid.fromString("00000008-a123-48ce-896b-4c76973373e6")
-        val multipazUuid = UUID.fromJavaUuid(javaUuid)
+        val multipazUuid = javaUuid.toKotlinUuid()
         val recording = RecordingCallback()
         val gattCallback = newGattCallback(recording)
 
@@ -141,7 +141,7 @@ class BleCentralAndroidGattCallbackTest {
     fun deprecatedOnCharacteristicChangedAndWriteCallbacksGuardNulls() {
         val javaUuid = JavaUuid.fromString("00000003-a123-48ce-896b-4c76973373e6")
         val descUuid = JavaUuid.fromString("00002902-0000-1000-8000-00805f9b34fb")
-        val multipazUuid = UUID.fromJavaUuid(javaUuid)
+        val multipazUuid = javaUuid.toKotlinUuid()
         val recording = RecordingCallback()
         val gattCallback = newGattCallback(recording)
 

@@ -30,11 +30,11 @@ import org.multipaz.context.applicationContext
 import org.multipaz.mdoc.connectionmethod.BleAddressType
 import org.multipaz.mdoc.connectionmethod.BlePeripheralAddress
 import org.multipaz.util.Logger
-import org.multipaz.util.UUID
-import org.multipaz.util.fromJavaUuid
-import org.multipaz.util.toJavaUuid
 import org.multipaz.util.withUnsafeByteArray
 import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
+import kotlin.uuid.toJavaUuid
+import kotlin.uuid.toKotlinUuid
 
 internal val androidL2capDeferredCloseCoordinator = DeferredCloseCoordinator(
     tag = "BleHalAndroid",
@@ -75,7 +75,7 @@ internal class AndroidBleCentralGattCallback(
     private val getCallback: () -> BleCentralHal.Callback,
     private val getGatt: () -> BluetoothGatt?,
     private val clearGatt: () -> Unit,
-    private val getTargetServiceUuid: () -> UUID?,
+    private val getTargetServiceUuid: () -> Uuid?,
     private val onServiceFound: (BluetoothGattService?) -> Unit,
     private val setNeedsGattCacheRefresh: (Boolean) -> Unit,
 ) : BluetoothGattCallback() {
@@ -151,7 +151,7 @@ internal class AndroidBleCentralGattCallback(
         value: ByteArray?,
         status: Int,
     ) {
-        val uuid = characteristic?.uuid?.let { UUID.fromJavaUuid(it) } ?: run {
+        val uuid = characteristic?.uuid?.toKotlinUuid() ?: run {
             Logger.w(TAG, "onCharacteristicRead: ignoring callback with null characteristic or UUID")
             return
         }
@@ -189,7 +189,7 @@ internal class AndroidBleCentralGattCallback(
         characteristic: BluetoothGattCharacteristic?,
         status: Int
     ) {
-        val uuid = characteristic?.uuid?.let { UUID.fromJavaUuid(it) } ?: run {
+        val uuid = characteristic?.uuid?.toKotlinUuid() ?: run {
             Logger.w(TAG, "onCharacteristicWrite: ignoring callback with null characteristic or UUID")
             return
         }
@@ -208,7 +208,7 @@ internal class AndroidBleCentralGattCallback(
         descriptor: BluetoothGattDescriptor?,
         status: Int
     ) {
-        val charUuid = descriptor?.characteristic?.uuid?.let { UUID.fromJavaUuid(it) } ?: run {
+        val charUuid = descriptor?.characteristic?.uuid?.toKotlinUuid() ?: run {
             Logger.w(TAG, "onDescriptorWrite: ignoring callback with null descriptor or characteristic UUID")
             return
         }
@@ -226,7 +226,7 @@ internal class AndroidBleCentralGattCallback(
         characteristic: BluetoothGattCharacteristic?,
         value: ByteArray?,
     ) {
-        val uuid = characteristic?.uuid?.let { UUID.fromJavaUuid(it) } ?: run {
+        val uuid = characteristic?.uuid?.toKotlinUuid() ?: run {
             Logger.w(TAG, "onCharacteristicChanged: ignoring callback with null characteristic or UUID")
             return
         }
@@ -260,7 +260,7 @@ internal class BleCentralHalAndroid(
     companion object {
         private const val TAG = "BleCentralHalAndroid"
         private val CLIENT_CHARACTERISTIC_CONFIG_UUID =
-            UUID.fromString("00002902-0000-1000-8000-00805f9b34fb").toJavaUuid()
+            Uuid.parseHexDash("00002902-0000-1000-8000-00805f9b34fb").toJavaUuid()
     }
 
     private lateinit var callback: BleCentralHal.Callback
@@ -268,9 +268,9 @@ internal class BleCentralHalAndroid(
     private var configuredViaPeripheralAddress = false
     private var gatt: BluetoothGatt? = null
     private var service: BluetoothGattService? = null
-    private var targetServiceUuid: UUID? = null
+    private var targetServiceUuid: Uuid? = null
     private var needsGattCacheRefresh = false
-    private val characteristicsByUuid = mutableMapOf<UUID, BluetoothGattCharacteristic>()
+    private val characteristicsByUuid = mutableMapOf<Uuid, BluetoothGattCharacteristic>()
     private var l2capSocket: BluetoothSocket? = null
     private var l2capConnectJob: Job? = null
     @Volatile
@@ -343,7 +343,7 @@ internal class BleCentralHalAndroid(
         return true
     }
 
-    override fun startScan(serviceUuid: UUID) {
+    override fun startScan(serviceUuid: Uuid) {
         val adapter = bluetoothManager?.adapter
         if (adapter == null) {
             callback.onScanFailed(IllegalStateException("Bluetooth is not available on this device"))
@@ -458,7 +458,7 @@ internal class BleCentralHalAndroid(
         }
     }
 
-    override fun discoverServices(serviceUuid: UUID) {
+    override fun discoverServices(serviceUuid: Uuid) {
         val g = checkNotNull(gatt) { "gatt is null" }
         targetServiceUuid = serviceUuid
         if (needsGattCacheRefresh) {
@@ -489,11 +489,11 @@ internal class BleCentralHalAndroid(
     }
 
     override fun discoverCharacteristics(
-        stateCharacteristicUuid: UUID,
-        client2ServerCharacteristicUuid: UUID,
-        server2ClientCharacteristicUuid: UUID,
-        identCharacteristicUuid: UUID?,
-        l2capCharacteristicUuid: UUID?
+        stateCharacteristicUuid: Uuid,
+        client2ServerCharacteristicUuid: Uuid,
+        server2ClientCharacteristicUuid: Uuid,
+        identCharacteristicUuid: Uuid?,
+        l2capCharacteristicUuid: Uuid?
     ) {
         val svc = checkNotNull(service) { "service is null" }
         characteristicsByUuid.clear()
@@ -549,7 +549,7 @@ internal class BleCentralHalAndroid(
         )
     }
 
-    override fun readCharacteristic(uuid: UUID) {
+    override fun readCharacteristic(uuid: Uuid) {
         val g = checkNotNull(gatt) { "gatt is null" }
         val char = checkNotNull(characteristicsByUuid[uuid]) { "Characteristic $uuid not found" }
         try {
@@ -563,7 +563,7 @@ internal class BleCentralHalAndroid(
         }
     }
 
-    override fun enableNotifications(characteristicUuid: UUID) {
+    override fun enableNotifications(characteristicUuid: Uuid) {
         val g = checkNotNull(gatt) { "gatt is null" }
         val characteristic = checkNotNull(characteristicsByUuid[characteristicUuid]) {
             "Characteristic $characteristicUuid not found"
@@ -611,7 +611,7 @@ internal class BleCentralHalAndroid(
         }
     }
 
-    override fun writeCharacteristic(uuid: UUID, value: ByteString) {
+    override fun writeCharacteristic(uuid: Uuid, value: ByteString) {
         val g = checkNotNull(gatt) { "gatt is null" }
         val characteristic = checkNotNull(characteristicsByUuid[uuid]) { "Characteristic $uuid not found" }
         val valueBytes = value.toByteArray()

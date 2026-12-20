@@ -43,10 +43,10 @@ import org.multipaz.presentment.PresentmentTelemetry
 import org.multipaz.presentment.classifyPresentmentException
 import org.multipaz.prompt.PromptModel
 import org.multipaz.util.Logger
-import org.multipaz.util.UUID
 import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlin.time.Instant
+import kotlin.uuid.Uuid
 
 /**
  * Base class for implementing NFC engagement according to ISO/IEC 18013-5:2021.
@@ -248,7 +248,7 @@ abstract class MdocNdefService : MdocNfcPresentmentService() {
                     prevJob.cancel(TransactionSupersededException())
                     prevJob.join()
                 }
-                val uuid = chosen.uuid ?: UUID.randomUUID()
+                val uuid = chosen.uuid ?: Uuid.random()
                 val methodToAdvertise = chosen.copy(uuid = uuid)
                 val peripheralTransport = settings.transportFactory.createTransport(
                     connectionMethod = methodToAdvertise,
@@ -290,7 +290,7 @@ abstract class MdocNdefService : MdocNfcPresentmentService() {
         var staticHandoverConnectionMethods: List<MdocConnectionMethod>? = null
         if (!settings.useNegotiatedHandover) {
             staticHandoverConnectionMethods = mutableListOf<MdocConnectionMethod>()
-            val bleUuid = UUID.randomUUID()
+            val bleUuid = Uuid.random()
             if (settings.staticHandoverBleCentralClientModeEnabled) {
                 staticHandoverConnectionMethods.add(
                     MdocConnectionMethod.Ble.GattCentral(uuid = bleUuid)

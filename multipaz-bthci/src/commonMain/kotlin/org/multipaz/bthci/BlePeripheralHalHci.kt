@@ -14,10 +14,10 @@ import org.multipaz.mdoc.connectionmethod.BleAddressType
 import org.multipaz.mdoc.connectionmethod.BlePeripheralAddress
 import org.multipaz.mdoc.transport.BlePeripheralHal
 import org.multipaz.util.Logger
-import org.multipaz.util.UUID
 import kotlin.concurrent.Volatile
 import kotlin.math.min
 import kotlin.time.Duration
+import kotlin.uuid.Uuid
 
 /**
  * Direct Bluetooth HCI implementation of [BlePeripheralHal].
@@ -54,8 +54,8 @@ class BlePeripheralHalHci(
     private class GattAttribute(
         val handle: Int,
         val uuid16: Int?,
-        val uuid128: UUID?,
-        val characteristicUuid: UUID? = null,
+        val uuid128: Uuid?,
+        val characteristicUuid: Uuid? = null,
         val properties: Int = 0,
         var groupEndHandle: Int = handle,
         @Volatile var staticValue: ByteArray = byteArrayOf()
@@ -99,7 +99,7 @@ class BlePeripheralHalHci(
 
     private val attributes = mutableListOf<GattAttribute>()
     private val attributesByHandle = HciSyncMap<Int, GattAttribute>()
-    private val valueHandleByCharacteristicUuid = HciSyncMap<UUID, Int>()
+    private val valueHandleByCharacteristicUuid = HciSyncMap<Uuid, Int>()
 
     private val nextReadRequestId = HciAtomicInt(1)
     private val pendingReadByRequestId = HciSyncMap<Int, PendingReadRequest>()
@@ -206,12 +206,12 @@ class BlePeripheralHalHci(
     }
 
     override fun setupGattServerAndAddService(
-        serviceUuid: UUID,
-        stateCharacteristicUuid: UUID,
-        client2ServerCharacteristicUuid: UUID,
-        server2ClientCharacteristicUuid: UUID,
-        identCharacteristicUuid: UUID?,
-        l2capCharacteristicUuid: UUID?,
+        serviceUuid: Uuid,
+        stateCharacteristicUuid: Uuid,
+        client2ServerCharacteristicUuid: Uuid,
+        server2ClientCharacteristicUuid: Uuid,
+        identCharacteristicUuid: Uuid?,
+        l2capCharacteristicUuid: Uuid?,
         encodedL2capPsm: ByteString?
     ) {
         enqueue {
@@ -239,7 +239,7 @@ class BlePeripheralHalHci(
                 addAttr(isoServiceAttr)
 
                 fun addCharacteristic(
-                    uuid: UUID,
+                    uuid: Uuid,
                     properties: Int,
                     includeCccd: Boolean,
                     initialValue: ByteArray = byteArrayOf()
@@ -384,7 +384,7 @@ class BlePeripheralHalHci(
         }
     }
 
-    override fun startAdvertising(serviceUuid: UUID) {
+    override fun startAdvertising(serviceUuid: Uuid) {
         enqueue {
             if (closed) return@enqueue
             val hci = engine ?: run {
@@ -531,7 +531,7 @@ class BlePeripheralHalHci(
         }
     }
 
-    override fun notifyCharacteristicChanged(uuid: UUID, value: ByteString) {
+    override fun notifyCharacteristicChanged(uuid: Uuid, value: ByteString) {
         enqueue {
             if (closed) return@enqueue
             val hci = engine ?: run {

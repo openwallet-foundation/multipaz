@@ -7,7 +7,6 @@ import js.typedarrays.toByteArray
 import js.typedarrays.toUint8Array
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.util.Logger
-import org.multipaz.util.UUID
 import org.multipaz.util.withUnsafeByteArray
 import org.multipaz.util.wrapAsByteStringUnsafe
 import kotlin.js.ExperimentalWasmJsInterop
@@ -18,6 +17,7 @@ import kotlin.js.toJsString
 import kotlin.js.unsafeCast
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 
 internal external interface JsBluetooth : JsAny {
     fun requestDevice(options: JsAny): JsAny
@@ -158,8 +158,8 @@ internal class BleCentralHalWeb(
     private var device: JsBluetoothDevice? = null
     private var gattServer: JsBluetoothRemoteGATTServer? = null
     private var primaryService: JsBluetoothRemoteGATTService? = null
-    private val characteristicsByUuid = mutableMapOf<UUID, JsBluetoothRemoteGATTCharacteristic>()
-    private val notificationListenerTokens = mutableMapOf<UUID, JsAny>()
+    private val characteristicsByUuid = mutableMapOf<Uuid, JsBluetoothRemoteGATTCharacteristic>()
+    private val notificationListenerTokens = mutableMapOf<Uuid, JsAny>()
     private var disconnectListenerToken: JsAny? = null
 
     override val isConnected: Boolean
@@ -191,7 +191,7 @@ internal class BleCentralHalWeb(
         callback.onPowerOn(null)
     }
 
-    override fun startScan(serviceUuid: UUID) {
+    override fun startScan(serviceUuid: Uuid) {
         if (isClosed) return
         val bt = try {
             bluetoothProvider()
@@ -301,7 +301,7 @@ internal class BleCentralHalWeb(
         callback.onMtuChanged(maxWriteSize + 3, null)
     }
 
-    override fun discoverServices(serviceUuid: UUID) {
+    override fun discoverServices(serviceUuid: Uuid) {
         if (isClosed) return
         val server = gattServer ?: device?.gatt
         if (server == null) {
@@ -340,11 +340,11 @@ internal class BleCentralHalWeb(
     }
 
     override fun discoverCharacteristics(
-        stateCharacteristicUuid: UUID,
-        client2ServerCharacteristicUuid: UUID,
-        server2ClientCharacteristicUuid: UUID,
-        identCharacteristicUuid: UUID?,
-        l2capCharacteristicUuid: UUID?,
+        stateCharacteristicUuid: Uuid,
+        client2ServerCharacteristicUuid: Uuid,
+        server2ClientCharacteristicUuid: Uuid,
+        identCharacteristicUuid: Uuid?,
+        l2capCharacteristicUuid: Uuid?,
     ) {
         if (isClosed) return
         val service = primaryService
@@ -466,7 +466,7 @@ internal class BleCentralHalWeb(
         fetchRequired(0)
     }
 
-    override fun readCharacteristic(uuid: UUID) {
+    override fun readCharacteristic(uuid: Uuid) {
         if (isClosed) return
         val characteristic = characteristicsByUuid[uuid]
         if (characteristic == null) {
@@ -500,7 +500,7 @@ internal class BleCentralHalWeb(
         )
     }
 
-    override fun enableNotifications(characteristicUuid: UUID) {
+    override fun enableNotifications(characteristicUuid: Uuid) {
         if (isClosed) return
         val characteristic = characteristicsByUuid[characteristicUuid]
         if (characteristic == null) {
@@ -569,7 +569,7 @@ internal class BleCentralHalWeb(
         )
     }
 
-    override fun writeCharacteristic(uuid: UUID, value: ByteString) {
+    override fun writeCharacteristic(uuid: Uuid, value: ByteString) {
         if (isClosed) return
         val characteristic = characteristicsByUuid[uuid]
         if (characteristic == null) {

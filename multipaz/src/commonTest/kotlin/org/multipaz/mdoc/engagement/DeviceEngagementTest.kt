@@ -15,7 +15,6 @@ import org.multipaz.mdoc.TestVectors
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
 import org.multipaz.mdoc.connectionmethod.MdocEngagementType
 import org.multipaz.mdoc.origininfo.OriginInfoDomain
-import org.multipaz.util.UUID
 import org.multipaz.util.fromHex
 import org.multipaz.util.toHex
 import kotlin.test.Test
@@ -24,6 +23,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.uuid.Uuid
 
 class DeviceEngagementTest {
 
@@ -67,7 +67,7 @@ class DeviceEngagementTest {
     @Throws(Exception::class)
     fun testDeviceEngagementQrBleCentralClientMode() = runTest {
         val eDeviceKey = Crypto.createEcPrivateKey(EcCurve.P256)
-        val uuid = UUID.randomUUID()
+        val uuid = Uuid.random()
         val deviceEngagement = buildDeviceEngagement(
             eDeviceKey = eDeviceKey.publicKey,
         ) {
@@ -160,7 +160,7 @@ class DeviceEngagementTest {
     fun testReaderEngagement() = runTest {
         val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val bleMethod = MdocConnectionMethod.Ble.GattCentral(
-            uuid = UUID.randomUUID()
+            uuid = Uuid.random()
         )
         val readerEngagement = buildReaderEngagement(eReaderKey = eReaderKey.publicKey) {
             addConnectionMethod(bleMethod)
@@ -174,8 +174,8 @@ class DeviceEngagementTest {
         )
 
         // Verify READER_QR context allows reader-provided peripheralModeUuid and DirectL2capCentral
-        val centralUuid = UUID.randomUUID()
-        val peripheralUuid = UUID.randomUUID()
+        val centralUuid = Uuid.random()
+        val peripheralUuid = Uuid.random()
         val readerQrMethods = listOf(
             MdocConnectionMethod.Ble.DirectL2capCentral(uuid = centralUuid, psm = 128),
             MdocConnectionMethod.Ble.GattCentral(uuid = centralUuid),
@@ -192,10 +192,10 @@ class DeviceEngagementTest {
         // Verify CCE_SELECT rejects multiple connection methods in DeviceEngagement
         val twoMethodDe = buildDeviceEngagement(eDeviceKey = eReaderKey.publicKey) {
             addConnectionMethod(
-                MdocConnectionMethod.Ble.GattPeripheral(uuid = UUID.randomUUID())
+                MdocConnectionMethod.Ble.GattPeripheral(uuid = Uuid.random())
             )
             addConnectionMethod(
-                MdocConnectionMethod.Ble.GattCentral(uuid = UUID.randomUUID())
+                MdocConnectionMethod.Ble.GattCentral(uuid = Uuid.random())
             )
         }
         assertFailsWith<IllegalArgumentException> {

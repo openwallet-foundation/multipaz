@@ -83,7 +83,6 @@ import org.multipaz.securearea.software.SoftwareSecureArea
 import org.multipaz.storage.ephemeral.EphemeralStorage
 import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.Constants
-import org.multipaz.util.UUID
 import org.multipaz.util.fromHex
 import org.multipaz.util.toHex
 import kotlin.concurrent.Volatile
@@ -97,6 +96,7 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 
 /**
  * Deterministic protocol transcript tests for ISO/IEC 18013-5 Second Edition Clause 9.5
@@ -664,13 +664,13 @@ class MdocNfcCceTranscriptTest {
 
     private fun getSelectedDirectL2capCentralMethod(): MdocConnectionMethod.Ble.DirectL2capCentral =
         MdocConnectionMethod.Ble.DirectL2capCentral(
-            uuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6"),
+            uuid = Uuid.parseHexDash("00000001-a123-48ce-896b-4c76973373e6"),
             psm = 128,
         )
 
     private fun getSelectedGattCentralMethod(): MdocConnectionMethod.Ble.GattCentral =
         MdocConnectionMethod.Ble.GattCentral(
-            uuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6"),
+            uuid = Uuid.parseHexDash("00000001-a123-48ce-896b-4c76973373e6"),
         )
 
     /**
@@ -4414,7 +4414,7 @@ class MdocNfcCceTranscriptTest {
     @Test
     fun testGoldenCceGattCentral() = runTest {
         val readerOffer = MdocConnectionMethod.Ble.GattCentral(
-            uuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6"),
+            uuid = Uuid.parseHexDash("00000001-a123-48ce-896b-4c76973373e6"),
         )
         val transcript = runGoldenCceBleScenario(
             readerOfferedMethods = listOf(readerOffer),
@@ -4636,7 +4636,7 @@ class MdocNfcCceTranscriptTest {
      */
     @Test
     fun testGoldenCceGattPeripheral() = runTest {
-        val peripheralUuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
+        val peripheralUuid = Uuid.parseHexDash("00000002-a123-48ce-896b-4c76973373e6")
         val readerOffer = MdocConnectionMethod.Ble.GattPeripheral()
         val expectedSelected = MdocConnectionMethod.Ble.GattPeripheral(
             uuid = peripheralUuid,
@@ -4753,7 +4753,7 @@ class MdocNfcCceTranscriptTest {
      */
     @Test
     fun testGoldenCceDirectL2capPeripheral() = runTest {
-        val peripheralUuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
+        val peripheralUuid = Uuid.parseHexDash("00000002-a123-48ce-896b-4c76973373e6")
         val readerOffers = listOf(
             MdocConnectionMethod.Ble.DirectL2capPeripheral(),
             MdocConnectionMethod.Ble.GattPeripheral(),
@@ -4885,8 +4885,8 @@ class MdocNfcCceTranscriptTest {
      */
     @Test
     fun testGoldenCceAllFourModesOffer() = runTest {
-        val centralUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
-        val peripheralUuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
+        val centralUuid = Uuid.parseHexDash("00000001-a123-48ce-896b-4c76973373e6")
+        val peripheralUuid = Uuid.parseHexDash("00000002-a123-48ce-896b-4c76973373e6")
         val readerAddress = BlePeripheralAddress.fromEncoded("28078080bf2801".fromHex())
         val mdocAddress = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex())
         val expectedSelected = MdocConnectionMethod.Ble.DirectL2capPeripheral(

@@ -88,7 +88,6 @@ import org.multipaz.securearea.software.SoftwareCreateKeySettings
 import org.multipaz.securearea.software.SoftwareSecureArea
 import org.multipaz.storage.ephemeral.EphemeralStorage
 import org.multipaz.util.Constants
-import org.multipaz.util.UUID
 import org.multipaz.util.fromHex
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toHex
@@ -105,6 +104,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 
 /**
  * End-to-end tests for [BleCentralHalHci], [BlePeripheralHalHci], [BleHciEngine], and [HciBleL2capChannel]
@@ -136,7 +136,7 @@ class BleHciTransportTest {
         private val writeReqCountByHandle = mutableMapOf<Int, Int>()
         private var l2capConnReqCount = 0
 
-        private fun isoCharacteristicName(uuid: UUID): String {
+        private fun isoCharacteristicName(uuid: Uuid): String {
             return when (uuid.toString().lowercase()) {
                 "00000005-a123-48ce-896b-4c76973373e6" -> "State"
                 "00000006-a123-48ce-896b-4c76973373e6" -> "Client2Server"
@@ -1242,7 +1242,7 @@ class BleHciTransportTest {
         role: MdocRole,
         options: MdocTransportOptions,
         centralManager: MdocTransportFactory,
-        uuid: UUID,
+        uuid: Uuid,
         psm: Int?
     ): MdocTransport = centralManager.createTransport(
         if (psm != null) {
@@ -1258,7 +1258,7 @@ class BleHciTransportTest {
         role: MdocRole,
         options: MdocTransportOptions,
         peripheralManager: MdocTransportFactory,
-        uuid: UUID,
+        uuid: Uuid,
         directL2capEnabled: Boolean = false,
     ): MdocTransport = peripheralManager.createTransport(
         if (directL2capEnabled) {
@@ -1274,7 +1274,7 @@ class BleHciTransportTest {
         role: MdocRole,
         options: MdocTransportOptions,
         peripheralManager: MdocTransportFactory,
-        uuid: UUID,
+        uuid: Uuid,
         directL2capEnabled: Boolean = false,
     ): MdocTransport = peripheralManager.createTransport(
         if (directL2capEnabled) {
@@ -1290,7 +1290,7 @@ class BleHciTransportTest {
         role: MdocRole,
         options: MdocTransportOptions,
         centralManager: MdocTransportFactory,
-        uuid: UUID,
+        uuid: Uuid,
         psm: Int?
     ): MdocTransport = centralManager.createTransport(
         if (psm != null) {
@@ -1306,7 +1306,7 @@ class BleHciTransportTest {
     fun centralClientModeGattEndToEnd() = runTest {
         withContext(Dispatchers.Default) {
             val bus = VirtualHciBus(aclDataPacketLength = 27, totalNumAclDataPackets = 4)
-            val serviceUuid = UUID.randomUUID()
+            val serviceUuid = Uuid.random()
             val eSenderKey = Crypto.createEcPrivateKey(EcCurve.P256).use { buildDeviceEngagement(it.publicKey) {}.eDeviceKeyBytes }
 
             val mdocTransport = BleTransportCentralMdoc(
@@ -1368,7 +1368,7 @@ class BleHciTransportTest {
     fun peripheralServerModeGattEndToEnd() = runTest {
         withContext(Dispatchers.Default) {
             val bus = VirtualHciBus(aclDataPacketLength = 27, totalNumAclDataPackets = 4)
-            val serviceUuid = UUID.randomUUID()
+            val serviceUuid = Uuid.random()
             val eSenderKey = Crypto.createEcPrivateKey(EcCurve.P256).use { buildDeviceEngagement(it.publicKey) {}.eDeviceKeyBytes }
 
             val mdocTransport = BleTransportPeripheralMdoc(
@@ -1428,7 +1428,7 @@ class BleHciTransportTest {
     fun centralClientModeL2capViaGattCharacteristicEndToEnd() = runTest {
         withContext(Dispatchers.Default) {
             val bus = VirtualHciBus(aclDataPacketLength = 27, totalNumAclDataPackets = 4)
-            val serviceUuid = UUID.randomUUID()
+            val serviceUuid = Uuid.random()
             val eSenderKey = Crypto.createEcPrivateKey(EcCurve.P256).use { buildDeviceEngagement(it.publicKey) {}.eDeviceKeyBytes }
 
             val centralManager = createCentralManager(bus.centralIo)
@@ -1485,7 +1485,7 @@ class BleHciTransportTest {
     fun peripheralServerModeDirectL2capInEngagementEndToEnd() = runTest {
         withContext(Dispatchers.Default) {
             val bus = VirtualHciBus(aclDataPacketLength = 27, totalNumAclDataPackets = 4)
-            val serviceUuid = UUID.randomUUID()
+            val serviceUuid = Uuid.random()
             val eSenderKey = Crypto.createEcPrivateKey(EcCurve.P256).use { buildDeviceEngagement(it.publicKey) {}.eDeviceKeyBytes }
 
             val peripheralManager = createPeripheralManager(bus.peripheralIo)
@@ -1548,7 +1548,7 @@ class BleHciTransportTest {
     fun delayedAdvertisingDiscoveredDuringActiveScan() = runTest {
         withContext(Dispatchers.Default) {
             val bus = VirtualHciBus()
-            val serviceUuid = UUID.randomUUID()
+            val serviceUuid = Uuid.random()
             val eSenderKey = Crypto.createEcPrivateKey(EcCurve.P256).use { buildDeviceEngagement(it.publicKey) {}.eDeviceKeyBytes }
 
             val mdocTransport = BleTransportCentralMdoc(
@@ -1597,7 +1597,7 @@ class BleHciTransportTest {
                 useBrEdrBufferFallback = true,
                 useExtendedAdvertisingReports = true
             )
-            val serviceUuid = UUID.randomUUID()
+            val serviceUuid = Uuid.random()
             val eSenderKey = Crypto.createEcPrivateKey(EcCurve.P256).use { buildDeviceEngagement(it.publicKey) {}.eDeviceKeyBytes }
 
             val peripheralManager = createPeripheralManager(bus.peripheralIo)
@@ -1654,7 +1654,7 @@ class BleHciTransportTest {
     fun unexpectedHciDisconnectionFailsWaitForMessage() = runTest {
         withContext(Dispatchers.Default) {
             val bus = VirtualHciBus()
-            val serviceUuid = UUID.randomUUID()
+            val serviceUuid = Uuid.random()
             val eSenderKey = Crypto.createEcPrivateKey(EcCurve.P256).use { buildDeviceEngagement(it.publicKey) {}.eDeviceKeyBytes }
 
             val mdocTransport = BleTransportCentralMdoc(
@@ -1725,7 +1725,7 @@ class BleHciTransportTest {
             emptyList(),
             factory.createTransports(emptyList(), MdocRole.MDOC_READER, MdocTransportOptions())
         )
-        val uuid = UUID.randomUUID()
+        val uuid = Uuid.random()
         val cmCentral = MdocConnectionMethod.Ble.GattCentral(uuid = uuid)
         val t1 = factory.createTransport(
             cmCentral,
@@ -2852,7 +2852,7 @@ class BleHciTransportTest {
                 faultConfig = faultConfig,
                 transcript = transcriptLogger
             )
-            val serviceUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
+            val serviceUuid = Uuid.parseHexDash("00000001-a123-48ce-896b-4c76973373e6")
             val eDeviceKey = getAnnexDEDeviceKey()
             val eReaderKey = getAnnexDEReaderKey()
             val centralRandomAddr = "1122334455c6".fromHex()
@@ -3052,7 +3052,7 @@ class BleHciTransportTest {
                 ),
                 transcript = transcriptLogger
             )
-            val serviceUuid = UUID.fromString("11111111-2222-3333-4444-555555555555")
+            val serviceUuid = Uuid.parseHexDash("11111111-2222-3333-4444-555555555555")
             val eSenderKey = buildDeviceEngagement(
                 EcPrivateKeyDoubleCoordinate(
                     EcCurve.P256,
@@ -3399,7 +3399,7 @@ class BleHciTransportTest {
     @Test
     fun l2capCreditReplenishmentAndLargeMultiSduPayloadOverVirtualHci() = runTest {
         withContext(Dispatchers.Default) {
-            val serviceUuid = UUID.randomUUID()
+            val serviceUuid = Uuid.random()
             val eSenderKey = Crypto.createEcPrivateKey(EcCurve.P256).use { buildDeviceEngagement(it.publicKey) {}.eDeviceKeyBytes }
             val bus = VirtualHciBus(aclDataPacketLength = 251, totalNumAclDataPackets = 16)
             val centralManager = createCentralManager(bus.centralIo)
@@ -3472,7 +3472,7 @@ class BleHciTransportTest {
     @Test
     fun identCharacteristicMismatchFailsImmediatelyWithoutRetryOverVirtualHci() = runTest {
         withContext(Dispatchers.Default) {
-            val serviceUuid = UUID.randomUUID()
+            val serviceUuid = Uuid.random()
             val eSenderKey = Crypto.createEcPrivateKey(EcCurve.P256).use { buildDeviceEngagement(it.publicKey) {}.eDeviceKeyBytes }
             val bus = VirtualHciBus()
             val centralManager = createCentralManager(bus.centralIo)
@@ -3529,7 +3529,7 @@ class BleHciTransportTest {
     @Test
     fun peripheralInfersMtuFromWriteWhenMtuCallbackMissedOverVirtualHci() = runTest {
         withContext(Dispatchers.Default) {
-            val serviceUuid = UUID.randomUUID()
+            val serviceUuid = Uuid.random()
             val eSenderKey = Crypto.createEcPrivateKey(EcCurve.P256).use { buildDeviceEngagement(it.publicKey) {}.eDeviceKeyBytes }
             val bus = VirtualHciBus(
                 aclDataPacketLength = 251,
@@ -3616,7 +3616,7 @@ class BleHciTransportTest {
     @Test
     fun transportSpecificTerminationBothDirectionsOverVirtualHci() = runTest {
         withContext(Dispatchers.Default) {
-            val serviceUuid = UUID.randomUUID()
+            val serviceUuid = Uuid.random()
             val eSenderKey = Crypto.createEcPrivateKey(EcCurve.P256).use { buildDeviceEngagement(it.publicKey) {}.eDeviceKeyBytes }
             // Direction 1: Central -> Peripheral (ATT_WRITE_CMD 0x02 on State)
             run {
@@ -3715,7 +3715,7 @@ class BleHciTransportTest {
                 val bus = VirtualHciBus(
                     faultConfig = FaultConfig(injectPeripheralGapClientRequestsOnConnect = true)
                 )
-                val serviceUuid = UUID.randomUUID()
+                val serviceUuid = Uuid.random()
                 val eSenderKey = Crypto.createEcPrivateKey(EcCurve.P256).use { buildDeviceEngagement(it.publicKey) {}.eDeviceKeyBytes }
 
                 val centralManager = if (expectedDeviceName == null) {
@@ -3989,9 +3989,9 @@ class BleHciTransportTest {
                 override fun onServiceAdded(error: Throwable?) {}
                 override fun onAdvertisingStarted(error: Throwable?) {}
                 override fun onMtuChanged(mtu: Int) {}
-                override fun onCharacteristicReadRequest(requestId: Int, uuid: UUID) {}
-                override fun onCharacteristicWriteRequest(uuid: UUID, value: ByteString, maxWriteSizeForCentral: Int?) {}
-                override fun onNotificationSent(uuid: UUID, error: Throwable?) {}
+                override fun onCharacteristicReadRequest(requestId: Int, uuid: Uuid) {}
+                override fun onCharacteristicWriteRequest(uuid: Uuid, value: ByteString, maxWriteSizeForCentral: Int?) {}
+                override fun onNotificationSent(uuid: Uuid, error: Throwable?) {}
                 override fun onL2capClientConnected(channel: BleL2capChannel) {
                     connectedChannels.trySend(channel)
                 }
@@ -4119,7 +4119,7 @@ class BleHciTransportTest {
                                 rxFromController.trySend(ByteString(ev))
                                 if (op == BleHciConstants.HCI_OP_LE_SET_SCAN_ENABLE && packetBytes[4].toInt() != 0) {
                                     // Emit advertising report for target UUID
-                                    val targetBytes = UUID(9UL, 9UL).toLittleEndianBytes()
+                                    val targetBytes = Uuid.fromULongs(9UL, 9UL).toLittleEndianBytes()
                                     val adv = ByteArray(3 + 11 + 21 + 1)
                                     adv[0] = 0x04
                                     adv[1] = 0x3E
@@ -4204,7 +4204,7 @@ class BleHciTransportTest {
                 }
             }
 
-            val svcUuid = UUID(9UL, 9UL)
+            val svcUuid = Uuid.fromULongs(9UL, 9UL)
             val eSenderKey = Crypto.createEcPrivateKey(EcCurve.P256).use { buildDeviceEngagement(it.publicKey) {}.eDeviceKeyBytes }
             val factory = BtHciMdocTransportFactory(
                 centralConfig = BleCentralConfig(
@@ -4304,9 +4304,9 @@ class BleHciTransportTest {
                     }
                     override fun onAdvertisingStarted(error: Throwable?) {}
                     override fun onMtuChanged(mtu: Int) {}
-                    override fun onCharacteristicReadRequest(requestId: Int, uuid: UUID) {}
-                    override fun onCharacteristicWriteRequest(uuid: UUID, value: ByteString, maxWriteSizeForCentral: Int?) {}
-                    override fun onNotificationSent(uuid: UUID, error: Throwable?) {}
+                    override fun onCharacteristicReadRequest(requestId: Int, uuid: Uuid) {}
+                    override fun onCharacteristicWriteRequest(uuid: Uuid, value: ByteString, maxWriteSizeForCentral: Int?) {}
+                    override fun onNotificationSent(uuid: Uuid, error: Throwable?) {}
                     override fun onL2capClientConnected(channel: BleL2capChannel) {}
                     override fun onCentralDisconnected() {}
                     override fun onError(error: Throwable) {}
@@ -4315,11 +4315,11 @@ class BleHciTransportTest {
                 try {
                     hal.waitForPowerOn()
                     hal.setupGattServerAndAddService(
-                        serviceUuid = UUID(1UL, 10UL),
-                        stateCharacteristicUuid = UUID(1UL, 1UL),
-                        client2ServerCharacteristicUuid = UUID(1UL, 2UL),
-                        server2ClientCharacteristicUuid = UUID(1UL, 3UL),
-                        identCharacteristicUuid = UUID(1UL, 4UL),
+                        serviceUuid = Uuid.fromULongs(1UL, 10UL),
+                        stateCharacteristicUuid = Uuid.fromULongs(1UL, 1UL),
+                        client2ServerCharacteristicUuid = Uuid.fromULongs(1UL, 2UL),
+                        server2ClientCharacteristicUuid = Uuid.fromULongs(1UL, 3UL),
+                        identCharacteristicUuid = Uuid.fromULongs(1UL, 4UL),
                         l2capCharacteristicUuid = null,
                         encodedL2capPsm = null
                     )
@@ -4385,7 +4385,7 @@ class BleHciTransportTest {
                         failMtuExchangeAttempts = 1
                     )
                 )
-                val serviceUuid = UUID.randomUUID()
+                val serviceUuid = Uuid.random()
                 val eSenderKey = Crypto.createEcPrivateKey(EcCurve.P256).use { buildDeviceEngagement(it.publicKey) {}.eDeviceKeyBytes }
                 val centralManager = createCentralManager(bus.centralIo)
                 val peripheralManager = createPeripheralManager(bus.peripheralIo)
@@ -4599,7 +4599,7 @@ class BleHciTransportTest {
     fun readerQrOverHciAllBleModes() = runTest {
         withContext(Dispatchers.Default) {
             val presentmentSource = createAnnexDPresentmentSource()
-            val serviceUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
+            val serviceUuid = Uuid.parseHexDash("00000001-a123-48ce-896b-4c76973373e6")
 
             // 1. DirectL2capCentral (Reader advertises [DirectL2capCentral, GattCentral] on Peripheral;
             //    Holder connects via DirectL2capCentral on Central)
@@ -4723,7 +4723,7 @@ class BleHciTransportTest {
     fun readerQrOverHciCentralContinuesWithWarningWhenPeripheralOmitsOrZerosIdent() = runTest {
         withContext(Dispatchers.Default) {
             val presentmentSource = createAnnexDPresentmentSource()
-            val serviceUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
+            val serviceUuid = Uuid.parseHexDash("00000001-a123-48ce-896b-4c76973373e6")
 
             fun createReaderPeripheralFactoryWithIdentOverride(
                 io: HciPacketIo,
@@ -4748,11 +4748,11 @@ class BleHciTransportTest {
                     peripheralHalFactory = {
                         val baseHal = BlePeripheralHalHci(packetIoFactory = { io })
                         val identReadRequestIds = HciSyncMap<Int, Boolean>()
-                        var configuredIdentUuid: UUID? = null
+                        var configuredIdentUuid: Uuid? = null
                         object : BlePeripheralHal by baseHal {
                             override fun setCallback(callback: BlePeripheralHal.Callback) {
                                 baseHal.setCallback(object : BlePeripheralHal.Callback by callback {
-                                    override fun onCharacteristicReadRequest(requestId: Int, uuid: UUID) {
+                                    override fun onCharacteristicReadRequest(requestId: Int, uuid: Uuid) {
                                         if (uuid == configuredIdentUuid) {
                                             identReadRequestIds[requestId] = true
                                         }
@@ -4762,12 +4762,12 @@ class BleHciTransportTest {
                             }
 
                             override fun setupGattServerAndAddService(
-                                serviceUuid: UUID,
-                                stateCharacteristicUuid: UUID,
-                                client2ServerCharacteristicUuid: UUID,
-                                server2ClientCharacteristicUuid: UUID,
-                                identCharacteristicUuid: UUID?,
-                                l2capCharacteristicUuid: UUID?,
+                                serviceUuid: Uuid,
+                                stateCharacteristicUuid: Uuid,
+                                client2ServerCharacteristicUuid: Uuid,
+                                server2ClientCharacteristicUuid: Uuid,
+                                identCharacteristicUuid: Uuid?,
+                                l2capCharacteristicUuid: Uuid?,
                                 encodedL2capPsm: ByteString?,
                             ) {
                                 configuredIdentUuid = identCharacteristicUuid
@@ -4871,7 +4871,7 @@ class BleHciTransportTest {
     @Test
     fun peripheralAddressSkipsBleScanAcrossGattAndDirectL2cap() = runTest {
         withContext(Dispatchers.Default) {
-            val serviceUuid = UUID.randomUUID()
+            val serviceUuid = Uuid.random()
             val eSenderKey = Crypto.createEcPrivateKey(EcCurve.P256).use {
                 buildDeviceEngagement(it.publicKey) {}.eDeviceKeyBytes
             }

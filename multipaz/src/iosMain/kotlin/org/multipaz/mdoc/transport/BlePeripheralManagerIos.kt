@@ -8,7 +8,6 @@ import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.toByteString
 import kotlinx.io.bytestring.toNSData
 import org.multipaz.util.Logger
-import org.multipaz.util.UUID
 import org.multipaz.util.toKotlinError
 import platform.CoreBluetooth.CBATTErrorRequestNotSupported
 import platform.CoreBluetooth.CBATTErrorSuccess
@@ -38,6 +37,7 @@ import platform.Foundation.NSArray
 import platform.Foundation.NSError
 import platform.darwin.NSObject
 import kotlin.concurrent.Volatile
+import kotlin.uuid.Uuid
 
 internal fun createBlePeripheralManagerIos(): BlePeripheralManager =
     BlePeripheralManagerImpl(
@@ -52,14 +52,14 @@ internal class BlePeripheralHalIos : BlePeripheralHal {
     private lateinit var callback: BlePeripheralHal.Callback
     private val peripheralManager: CBPeripheralManager
     private var service: CBMutableService? = null
-    private val characteristicsByUuid = mutableMapOf<UUID, CBMutableCharacteristic>()
+    private val characteristicsByUuid = mutableMapOf<Uuid, CBMutableCharacteristic>()
     private var stateCharacteristic: CBMutableCharacteristic? = null
     private var server2ClientCharacteristic: CBMutableCharacteristic? = null
     @Volatile
     private var connectedCentral: CBCentral? = null
     private var nextReadRequestId = 1
     private val pendingReadRequests = mutableMapOf<Int, CBATTRequest>()
-    private var pendingNotifyPair: Pair<UUID, ByteString>? = null
+    private var pendingNotifyPair: Pair<Uuid, ByteString>? = null
     private var publishedL2capPsm: Int? = null
     @Volatile
     private var activeL2capChannel: CoreBluetoothL2capChannel? = null
@@ -83,7 +83,7 @@ internal class BlePeripheralHalIos : BlePeripheralHal {
                     Logger.w(TAG, "Ignoring write request after L2CAP connection or session end")
                     continue
                 }
-                val charUuid = UUID.fromString(attRequest.characteristic.UUID.UUIDString)
+                val charUuid = Uuid.parseHexDash(attRequest.characteristic.UUID.UUIDString)
                 val data = attRequest.value?.toByteString() ?: ByteString()
                 if (connectedCentral == null) {
                     val isStartWrite = attRequest.characteristic == stateCharacteristic &&
@@ -131,7 +131,7 @@ internal class BlePeripheralHalIos : BlePeripheralHal {
             }
             val requestId = nextReadRequestId++
             pendingReadRequests[requestId] = didReceiveReadRequest
-            val charUuid = UUID.fromString(didReceiveReadRequest.characteristic.UUID.UUIDString)
+            val charUuid = Uuid.parseHexDash(didReceiveReadRequest.characteristic.UUID.UUIDString)
             callback.onCharacteristicReadRequest(requestId, charUuid)
         }
 
@@ -253,12 +253,12 @@ internal class BlePeripheralHalIos : BlePeripheralHal {
     }
 
     override fun setupGattServerAndAddService(
-        serviceUuid: UUID,
-        stateCharacteristicUuid: UUID,
-        client2ServerCharacteristicUuid: UUID,
-        server2ClientCharacteristicUuid: UUID,
-        identCharacteristicUuid: UUID?,
-        l2capCharacteristicUuid: UUID?,
+        serviceUuid: Uuid,
+        stateCharacteristicUuid: Uuid,
+        client2ServerCharacteristicUuid: Uuid,
+        server2ClientCharacteristicUuid: Uuid,
+        identCharacteristicUuid: Uuid?,
+        l2capCharacteristicUuid: Uuid?,
         encodedL2capPsm: ByteString?
     ) {
         connectedCentral = null
@@ -326,7 +326,7 @@ internal class BlePeripheralHalIos : BlePeripheralHal {
         callback.onServiceAdded(null)
     }
 
-    override fun startAdvertising(serviceUuid: UUID) {
+    override fun startAdvertising(serviceUuid: Uuid) {
         peripheralManager.startAdvertising(
             mapOf(
                 CBAdvertisementDataServiceUUIDsKey to
@@ -350,7 +350,7 @@ internal class BlePeripheralHalIos : BlePeripheralHal {
         }
     }
 
-    override fun notifyCharacteristicChanged(uuid: UUID, value: ByteString) {
+    override fun notifyCharacteristicChanged(uuid: Uuid, value: ByteString) {
         val characteristic = checkNotNull(characteristicsByUuid[uuid]) { "Characteristic $uuid not found" }
         CoroutineScope(Dispatchers.Main).launch {
             if (closed || sessionEnded) {

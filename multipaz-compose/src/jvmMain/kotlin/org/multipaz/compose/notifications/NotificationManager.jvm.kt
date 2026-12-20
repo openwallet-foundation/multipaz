@@ -1,7 +1,7 @@
 package org.multipaz.compose.notifications
 
 import org.multipaz.util.Logger
-import org.multipaz.util.UUID
+import kotlin.uuid.Uuid
 
 private const val TAG = "NotificationManager.jvm"
 
@@ -9,7 +9,7 @@ internal actual suspend fun defaultNotify(
     notification: Notification,
     notificationId: NotificationId?,
 ): NotificationId {
-    val id = notificationId ?: UUID.randomUUID().toString()
+    val id = notificationId ?: Uuid.random().toString()
     Logger.i(TAG, "Notification [$id]: ${notification.title} - ${notification.body}")
     return id
 }

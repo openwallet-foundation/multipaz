@@ -32,8 +32,8 @@ import android.os.ParcelUuid
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethodBle
 import org.multipaz.mdoc.transport.BluetoothPermissionException
 import org.multipaz.util.Logger
-import org.multipaz.util.toJavaUuid
 import java.util.UUID
+import kotlin.uuid.toJavaUuid
 
 /**
  * BLE data transport implementation conforming to ISO 18013-5 mdoc

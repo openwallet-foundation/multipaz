@@ -8,7 +8,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import org.multipaz.context.applicationContext
-import org.multipaz.util.UUID
+import kotlin.uuid.Uuid
 
 /**
  * Android notification configuration and cancellation helpers backed by [NotificationManagerCompat].
@@ -65,7 +65,7 @@ object NotificationManagerAndroid {
             "Small icon not set - did you remember to call NotificationManagerAndroid.setSmallIcon()?"
         }
 
-        val effectiveNotificationId = notificationId ?: "notification_${UUID.randomUUID()}"
+        val effectiveNotificationId = notificationId ?: "notification_${Uuid.random()}"
 
         val builder = NotificationCompat.Builder(applicationContext, notificationChannel.id).apply {
             setSmallIcon(smallIconResourceId!!)

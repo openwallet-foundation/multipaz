@@ -5,7 +5,6 @@ package org.multipaz.crypto
 import org.multipaz.SwiftBridge
 import org.multipaz.securearea.KeyLockedException
 import org.multipaz.securearea.SecureEnclaveKeyUnlockData
-import org.multipaz.util.UUID
 import org.multipaz.util.toByteArray
 import org.multipaz.util.toNSData
 import kotlin.coroutines.cancellation.CancellationException
@@ -23,6 +22,7 @@ import platform.Foundation.NSData
 import platform.Foundation.NSUUID
 import platform.Security.SecRandomCopyBytes
 import platform.Security.kSecRandomDefault
+import kotlin.uuid.Uuid
 
 @OptIn(ExperimentalForeignApi::class)
 actual object Crypto {

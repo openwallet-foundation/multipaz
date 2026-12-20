@@ -46,7 +46,6 @@ import org.multipaz.tools.frontend.CborDiagnosticViewer
 import org.multipaz.tools.frontend.mainScope
 import org.multipaz.tools.frontend.maxHeightDvh
 import org.multipaz.tools.frontend.onMaxWidth
-import org.multipaz.util.UUID
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toHex
 import react.FC
@@ -85,6 +84,7 @@ import web.cssom.number
 import web.cssom.pct
 import web.cssom.px
 import kotlin.time.Clock
+import kotlin.uuid.Uuid
 
 external interface ProximityBleReaderQrModalProps : Props {
     var isOpen: Boolean
@@ -115,7 +115,7 @@ private enum class ProximityBlePhase(val stepIndex: Int, val label: String) {
 }
 
 private data class BleReaderSessionData(
-    val serviceUuid: UUID,
+    val serviceUuid: Uuid,
     val eReaderKey: EcPrivateKey,
     val eReaderKeyBytes: ByteString,
     val readerEngagementItem: DataItem,
@@ -161,7 +161,7 @@ val ProximityBleReaderQrModal: FC<ProximityBleReaderQrModalProps> = FC { props -
 
     suspend fun createNewBleReaderSession(): BleReaderSessionData {
         val eReaderKey = Crypto.createEcPrivateKey(props.sessionEncryptionCurve)
-        val serviceUuid = UUID.randomUUID()
+        val serviceUuid = Uuid.random()
         val readerEngagement = buildReaderEngagement(
             eReaderKey = eReaderKey.publicKey,
             version = "1.1",

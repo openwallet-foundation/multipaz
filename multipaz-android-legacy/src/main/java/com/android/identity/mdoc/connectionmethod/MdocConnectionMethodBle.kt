@@ -13,12 +13,14 @@ import org.multipaz.nfc.NdefRecord
 import org.multipaz.nfc.Nfc
 import org.multipaz.util.ByteDataReader
 import org.multipaz.util.Logger
-import org.multipaz.util.UUID
 import org.multipaz.util.appendByteArray
 import org.multipaz.util.appendByteString
 import org.multipaz.util.appendUInt16Le
 import org.multipaz.util.appendUInt64Le
 import org.multipaz.util.appendUInt8
+import org.multipaz.util.fromByteString
+import org.multipaz.util.toByteString
+import kotlin.uuid.Uuid
 
 /**
  * Connection method for BLE.
@@ -33,8 +35,8 @@ import org.multipaz.util.appendUInt8
 data class MdocConnectionMethodBle(
     val supportsPeripheralServerMode: Boolean,
     val supportsCentralClientMode: Boolean,
-    val peripheralServerModeUuid: UUID?,
-    val centralClientModeUuid: UUID?,
+    val peripheralServerModeUuid: Uuid?,
+    val centralClientModeUuid: Uuid?,
     val peripheralServerModePsm: Int? = null,
     val peripheralServerModeMacAddress: ByteString? = null
 ): MdocConnectionMethod() {
@@ -159,10 +161,10 @@ data class MdocConnectionMethodBle(
                 supportsPeripheralServerMode = gattPeripheral || directL2capPeripheral,
                 supportsCentralClientMode = gattCentral || directL2capCentral,
                 peripheralServerModeUuid = map.getOrNull(OPTION_KEY_PERIPHERAL_SERVER_MODE_UUID)?.let {
-                    UUID.fromByteString(it.asBstr)
+                    Uuid.fromByteString(it.asBstr)
                 },
                 centralClientModeUuid = map.getOrNull(OPTION_KEY_CENTRAL_CLIENT_MODE_UUID)?.let {
-                    UUID.fromByteString(it.asBstr)
+                    Uuid.fromByteString(it.asBstr)
                 },
                 peripheralServerModePsm = map.getOrNull(OPTION_KEY_PERIPHERAL_SERVER_MODE_PSM)?.asNumber?.toInt(),
                 peripheralServerModeMacAddress =
@@ -185,11 +187,11 @@ data class MdocConnectionMethodBle(
         internal fun fromNdefRecord(
             record: NdefRecord,
             role: MdocRole,
-            uuidToReplace: UUID?
+            uuidToReplace: Uuid?
         ): MdocConnectionMethodBle? {
             var centralClient = false
             var peripheral = false
-            var uuid: UUID? = uuidToReplace
+            var uuid: Uuid? = uuidToReplace
             var gotLeRole = false
             var psm : Int? = null
             var macAddress: ByteString? = null
@@ -236,7 +238,7 @@ data class MdocConnectionMethodBle(
                     }
                     val lsb = reader.getUInt64Le()
                     val msb = reader.getUInt64Le()
-                    uuid = UUID(msb, lsb)
+                    uuid = Uuid.fromULongs(msb, lsb)
                 } else if (type == BLE_LE_BLUETOOTH_MAC_ADDRESS && len == 0x07.toUByte()) {
                     macAddress = reader.getByteString(6)
                 } else if (type == BLE_SERVICE_DATA && len > 3.toUByte()) {
@@ -314,8 +316,10 @@ data class MdocConnectionMethodBle(
             if (uuid != null && !skipUuids) {
                 appendUInt8(0x11)
                 appendUInt8(BLE_LE_COMPLETE_LIST_OF_128_BIT_SERVICE_CLASS_UUIDS)
-                appendUInt64Le(uuid.leastSignificantBits)
-                appendUInt64Le(uuid.mostSignificantBits)
+                uuid.toULongs { mostSignificantBits, leastSignificantBits ->
+                    appendUInt64Le(leastSignificantBits)
+                    appendUInt64Le(mostSignificantBits)
+                }
             }
             val macAddress = peripheralServerModeMacAddress
             if (macAddress != null) {

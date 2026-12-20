@@ -40,7 +40,7 @@ struct Iso18013ProximityPresentmentScreen: View {
                                 .padding(.horizontal)
 
                                 Button("Share mdoc using QR code") {
-                                    let bleUuid = UUID.companion.randomUUID(random: KotlinRandom.companion)
+                                    let bleUuid = KotlinUuid.companion.random()
                                     let connectionMethods: [MdocConnectionMethod] = [
                                         MdocConnectionMethod.BleDirectL2capPeripheral(
                                             uuid: bleUuid,

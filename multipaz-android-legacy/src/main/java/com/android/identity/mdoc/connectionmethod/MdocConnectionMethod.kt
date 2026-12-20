@@ -7,7 +7,7 @@ import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.nfc.NdefRecord
 import org.multipaz.nfc.Nfc
 import org.multipaz.util.Logger
-import org.multipaz.util.UUID
+import kotlin.uuid.Uuid
 
 /**
  * A class representing the ConnectionMethod structure exchanged between mdoc and mdoc reader.
@@ -92,7 +92,7 @@ abstract class MdocConnectionMethod {
         fun fromNdefRecord(
             record: NdefRecord,
             role: MdocRole,
-            uuid: UUID?
+            uuid: Uuid?
         ): MdocConnectionMethod? {
             if (record.tnf == NdefRecord.Tnf.MIME_MEDIA &&
                 record.type.decodeToString() == Nfc.MIME_TYPE_CONNECTION_HANDOVER_BLE &&
@@ -148,7 +148,7 @@ abstract class MdocConnectionMethod {
             }
             var supportsPeripheralServerMode = false
             var supportsCentralClientMode = false
-            var uuid: UUID? = null
+            var uuid: Uuid? = null
             var mac: ByteString? = null
             var psm: Int? = null
             for (ble in bleMethods) {

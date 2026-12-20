@@ -6,10 +6,10 @@ import kotlinx.io.bytestring.ByteString
 import org.multipaz.mdoc.connectionmethod.BlePeripheralAddress
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
 import org.multipaz.mdoc.role.MdocRole
-import org.multipaz.util.UUID
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 
 /**
  * Abstraction for an L2CAP channel used by BLE central and peripheral mdoc transports.
@@ -119,7 +119,7 @@ interface BleCentralHal {
          * @param value the read characteristic value, or `null` if the read failed.
          * @param error the error encountered during the read, or `null` if successful.
          */
-        fun onCharacteristicRead(uuid: UUID, value: ByteString?, error: Throwable?)
+        fun onCharacteristicRead(uuid: Uuid, value: ByteString?, error: Throwable?)
 
         /**
          * Invoked when a GATT characteristic write completes.
@@ -127,7 +127,7 @@ interface BleCentralHal {
          * @param uuid the UUID of the GATT characteristic that was written.
          * @param error the error encountered during the write, or `null` if successful.
          */
-        fun onCharacteristicWrite(uuid: UUID, error: Throwable?)
+        fun onCharacteristicWrite(uuid: Uuid, error: Throwable?)
 
         /**
          * Invoked when a GATT descriptor (CCCD) write completes.
@@ -135,7 +135,7 @@ interface BleCentralHal {
          * @param characteristicUuid the UUID of the GATT characteristic whose CCCD was written.
          * @param error the error encountered during the descriptor write, or `null` if successful.
          */
-        fun onDescriptorWrite(characteristicUuid: UUID, error: Throwable?)
+        fun onDescriptorWrite(characteristicUuid: Uuid, error: Throwable?)
 
         /**
          * Invoked when a GATT notification or indication is received for [uuid].
@@ -143,7 +143,7 @@ interface BleCentralHal {
          * @param uuid the UUID of the GATT characteristic that emitted the notification or indication.
          * @param value the received characteristic payload.
          */
-        fun onCharacteristicChanged(uuid: UUID, value: ByteString)
+        fun onCharacteristicChanged(uuid: Uuid, value: ByteString)
 
         /**
          * Invoked when an L2CAP Connection-Oriented Channel connection attempt completes.
@@ -205,7 +205,7 @@ interface BleCentralHal {
      *
      * @param serviceUuid the target GATT service UUID to scan for.
      */
-    fun startScan(serviceUuid: UUID)
+    fun startScan(serviceUuid: Uuid)
 
     /** Stops an active BLE scan. */
     fun stopScan()
@@ -228,7 +228,7 @@ interface BleCentralHal {
      *
      * @param serviceUuid the target GATT service UUID to discover.
      */
-    fun discoverServices(serviceUuid: UUID)
+    fun discoverServices(serviceUuid: Uuid)
 
     /**
      * Discovers the ISO/IEC 18013-5 GATT characteristics on the connected peripheral.
@@ -241,11 +241,11 @@ interface BleCentralHal {
      *   if unused.
      */
     fun discoverCharacteristics(
-        stateCharacteristicUuid: UUID,
-        client2ServerCharacteristicUuid: UUID,
-        server2ClientCharacteristicUuid: UUID,
-        identCharacteristicUuid: UUID?,
-        l2capCharacteristicUuid: UUID?
+        stateCharacteristicUuid: Uuid,
+        client2ServerCharacteristicUuid: Uuid,
+        server2ClientCharacteristicUuid: Uuid,
+        identCharacteristicUuid: Uuid?,
+        l2capCharacteristicUuid: Uuid?
     )
 
     /**
@@ -253,14 +253,14 @@ interface BleCentralHal {
      *
      * @param uuid the UUID of the GATT characteristic to read.
      */
-    fun readCharacteristic(uuid: UUID)
+    fun readCharacteristic(uuid: Uuid)
 
     /**
      * Enables GATT notifications on [characteristicUuid] by writing its CCCD.
      *
      * @param characteristicUuid the UUID of the GATT characteristic to enable notifications on.
      */
-    fun enableNotifications(characteristicUuid: UUID)
+    fun enableNotifications(characteristicUuid: Uuid)
 
     /**
      * Writes [value] to the GATT characteristic with [uuid] (using Write Without Response or
@@ -270,7 +270,7 @@ interface BleCentralHal {
      * @param uuid the UUID of the GATT characteristic to write to.
      * @param value the payload bytes to write.
      */
-    fun writeCharacteristic(uuid: UUID, value: ByteString)
+    fun writeCharacteristic(uuid: Uuid, value: ByteString)
 
     /**
      * Initiates an L2CAP Connection-Oriented Channel to [psm] on the peripheral.
@@ -351,7 +351,7 @@ interface BlePeripheralHal {
          * @param requestId the identifier of the read request, to pass to [sendReadResponse].
          * @param uuid the UUID of the GATT characteristic requested to be read.
          */
-        fun onCharacteristicReadRequest(requestId: Int, uuid: UUID)
+        fun onCharacteristicReadRequest(requestId: Int, uuid: Uuid)
 
         /**
          * Invoked when a connected central writes [value] to characteristic [uuid].
@@ -362,7 +362,7 @@ interface BlePeripheralHal {
          *   or `null` if unknown.
          */
         fun onCharacteristicWriteRequest(
-            uuid: UUID,
+            uuid: Uuid,
             value: ByteString,
             maxWriteSizeForCentral: Int?
         )
@@ -373,7 +373,7 @@ interface BlePeripheralHal {
          * @param uuid the UUID of the GATT characteristic for which the notification was sent.
          * @param error the error encountered while sending the notification, or `null` if successful.
          */
-        fun onNotificationSent(uuid: UUID, error: Throwable?)
+        fun onNotificationSent(uuid: Uuid, error: Throwable?)
 
         /**
          * Invoked when a central connects to the published L2CAP [channel].
@@ -433,12 +433,12 @@ interface BlePeripheralHal {
      *   `null` if unused.
      */
     fun setupGattServerAndAddService(
-        serviceUuid: UUID,
-        stateCharacteristicUuid: UUID,
-        client2ServerCharacteristicUuid: UUID,
-        server2ClientCharacteristicUuid: UUID,
-        identCharacteristicUuid: UUID?,
-        l2capCharacteristicUuid: UUID?,
+        serviceUuid: Uuid,
+        stateCharacteristicUuid: Uuid,
+        client2ServerCharacteristicUuid: Uuid,
+        server2ClientCharacteristicUuid: Uuid,
+        identCharacteristicUuid: Uuid?,
+        l2capCharacteristicUuid: Uuid?,
         encodedL2capPsm: ByteString?
     )
 
@@ -447,7 +447,7 @@ interface BlePeripheralHal {
      *
      * @param serviceUuid the GATT service UUID to advertise.
      */
-    fun startAdvertising(serviceUuid: UUID)
+    fun startAdvertising(serviceUuid: Uuid)
 
     /** Stops BLE advertising. */
     fun stopAdvertising()
@@ -467,7 +467,7 @@ interface BlePeripheralHal {
      * @param uuid the UUID of the GATT characteristic to notify.
      * @param value the notification payload bytes to send.
      */
-    fun notifyCharacteristicChanged(uuid: UUID, value: ByteString)
+    fun notifyCharacteristicChanged(uuid: Uuid, value: ByteString)
 
     /** Gracefully shuts down active BLE peripheral connections/controllers before [close]. */
     suspend fun shutdown() {}
@@ -606,9 +606,9 @@ fun createMdocTransports(
 )
 
 private sealed interface CoalescedTransportSpec {
-    data class SingleBle(val method: MdocConnectionMethod.Ble, val uuid: UUID) : CoalescedTransportSpec
+    data class SingleBle(val method: MdocConnectionMethod.Ble, val uuid: Uuid) : CoalescedTransportSpec
     data class DualBlePeripheral(
-        val uuid: UUID,
+        val uuid: Uuid,
         val peripheralAddress: BlePeripheralAddress?,
     ) : CoalescedTransportSpec
     data class ReadyNonBle(val transport: MdocTransport) : CoalescedTransportSpec
@@ -720,7 +720,7 @@ private fun findCoHostedBlePeripheralPartnerIndex(
     methods: List<MdocConnectionMethod>,
     index: Int,
     ble: MdocConnectionMethod.Ble,
-    uuid: UUID,
+    uuid: Uuid,
     role: MdocRole,
     consumedIndices: Set<Int>,
 ): Int? {
@@ -748,7 +748,7 @@ private fun findCoHostedBlePeripheralPartnerIndex(
 
 private fun createSingleBleTransportFromManagers(
     connectionMethod: MdocConnectionMethod.Ble,
-    uuid: UUID,
+    uuid: Uuid,
     role: MdocRole,
     options: MdocTransportOptions,
     centralManagerFactory: () -> BleCentralManager,

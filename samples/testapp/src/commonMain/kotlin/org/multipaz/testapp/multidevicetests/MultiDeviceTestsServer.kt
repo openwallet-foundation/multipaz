@@ -12,7 +12,6 @@ import org.multipaz.mdoc.transport.fromDataItem
 import org.multipaz.presentment.PresentmentOutcome
 import org.multipaz.util.Constants
 import org.multipaz.util.Logger
-import org.multipaz.util.UUID
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
 import io.ktor.network.sockets.Socket
@@ -35,6 +34,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.DurationUnit
+import kotlin.uuid.Uuid
 
 class MultiDeviceTestsServer(
     val job: Job,
@@ -98,7 +98,7 @@ class MultiDeviceTestsServer(
             Test.MDOC_CENTRAL_CLIENT_MODE_L2CAP_READER_TERMINATION_MSG,
             Test.MDOC_CENTRAL_CLIENT_MODE_L2CAP_PSM_IN_TWO_WAY_ENGAGEMENT -> {
                 MdocConnectionMethod.Ble.GattCentral(
-                    uuid = UUID.randomUUID(),
+                    uuid = Uuid.random(),
                 )
             }
             Test.MDOC_PERIPHERAL_SERVER_MODE,
@@ -110,12 +110,12 @@ class MultiDeviceTestsServer(
             Test.MDOC_PERIPHERAL_SERVER_MODE_L2CAP_HOLDER_TERMINATION_MSG,
             Test.MDOC_PERIPHERAL_SERVER_MODE_L2CAP_READER_TERMINATION_MSG -> {
                 MdocConnectionMethod.Ble.GattPeripheral(
-                    uuid = UUID.randomUUID(),
+                    uuid = Uuid.random(),
                 )
             }
             Test.MDOC_PERIPHERAL_SERVER_MODE_L2CAP_PSM_IN_DEVICE_ENGAGEMENT -> {
                 MdocConnectionMethod.Ble.DirectL2capPeripheral(
-                    uuid = UUID.randomUUID(),
+                    uuid = Uuid.random(),
                 )
             }
         }

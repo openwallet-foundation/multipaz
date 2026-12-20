@@ -26,12 +26,12 @@ import com.android.identity.mdoc.connectionmethod.MdocConnectionMethodBle
 import org.multipaz.mdoc.transport.BluetoothNotEnabledException
 import org.multipaz.mdoc.transport.BluetoothPermissionException
 import org.multipaz.util.Logger
-import org.multipaz.util.UUID
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Locale
+import kotlin.uuid.Uuid
 
 /**
  * BLE data transport.
@@ -46,7 +46,7 @@ abstract class DataTransportBle(
     @JvmField protected var connectionMethod: MdocConnectionMethodBle,
     options: DataTransportOptions
 ) : DataTransport(context, role, options) {
-    protected var serviceUuid: UUID? = null
+    protected var serviceUuid: Uuid? = null
     protected var connectionMethodToReturn: MdocConnectionMethodBle
 
     /**
@@ -143,7 +143,7 @@ abstract class DataTransportBle(
         ): MdocConnectionMethodBle? {
             var centralClient = false
             var peripheral = false
-            var uuid: UUID? = null
+            var uuid: Uuid? = null
             var gotLeRole = false
             var gotUuid = false
             var macAddress: ByteArray? = null
@@ -197,7 +197,7 @@ abstract class DataTransportBle(
                     while (n < uuidLen) {
                         val lsb = payload.getLong().toULong()
                         val msb = payload.getLong().toULong()
-                        uuid = UUID(msb, lsb)
+                        uuid = Uuid.fromULongs(msb, lsb)
                         gotUuid = true
                         n += 16
                     }
@@ -263,7 +263,7 @@ abstract class DataTransportBle(
             //
             // See section 1.17.2 for values
             //
-            val uuid: UUID?
+            val uuid: Uuid?
             val leRole: Int
             if (cm.supportsCentralClientMode && cm.supportsPeripheralServerMode) {
                 // Peripheral and Central Role supported,
@@ -315,8 +315,10 @@ abstract class DataTransportBle(
                 baos.write(0x11) // Complete List of 128-bit Service UUID’s (0x07)
                 baos.write(0x07)
                 val uuidBuf = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
-                uuidBuf.putLong(0, uuid.leastSignificantBits.toLong())
-                uuidBuf.putLong(8, uuid.mostSignificantBits.toLong())
+                uuid.toLongs { mostSignificantBits, leastSignificantBits ->
+                    uuidBuf.putLong(0, leastSignificantBits)
+                    uuidBuf.putLong(8, mostSignificantBits)
+                }
                 try {
                     baos.write(uuidBuf.array())
                 } catch (e: IOException) {

@@ -30,8 +30,8 @@ import org.multipaz.mdoc.request.DeviceRequest
 import org.multipaz.presentment.mdocPresentment
 import org.multipaz.util.Constants
 import org.multipaz.util.Logger
-import org.multipaz.util.UUID
 import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 
 /**
  * Orchestrates ISO/IEC 18013-5 proximity engagement and presentment using the legacy
@@ -96,7 +96,7 @@ object LegacyPresentmentManager {
                     supportsPeripheralServerMode = false,
                     supportsCentralClientMode = true,
                     peripheralServerModeUuid = null,
-                    centralClientModeUuid = UUID.randomUUID()
+                    centralClientModeUuid = Uuid.random()
                 )
             )
         }
@@ -105,7 +105,7 @@ object LegacyPresentmentManager {
                 MdocConnectionMethodBle(
                     supportsPeripheralServerMode = true,
                     supportsCentralClientMode = false,
-                    peripheralServerModeUuid = UUID.randomUUID(),
+                    peripheralServerModeUuid = Uuid.random(),
                     centralClientModeUuid = null
                 )
             )

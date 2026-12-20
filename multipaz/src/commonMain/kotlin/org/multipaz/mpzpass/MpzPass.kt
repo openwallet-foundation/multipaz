@@ -21,9 +21,9 @@ import org.multipaz.crypto.AsymmetricKey
 import org.multipaz.crypto.SignatureVerificationException
 import org.multipaz.crypto.X509CertChain
 import org.multipaz.util.Logger
-import org.multipaz.util.UUID
 import org.multipaz.util.deflate
 import org.multipaz.util.inflate
+import kotlin.uuid.Uuid
 
 /**
  * Represents a Multipaz `.mpzpass` credential container.
@@ -52,7 +52,7 @@ import org.multipaz.util.inflate
  * @throws IllegalArgumentException if both [isoMdoc] and [sdJwtVc] are empty.
  */
 data class MpzPass(
-    val uniqueId: String = UUID.randomUUID().toString(),
+    val uniqueId: String = Uuid.random().toString(),
     val version: Long = 0L,
     val updateUrl: String? = null,
     val userAuthenticationRequired: Boolean = false,

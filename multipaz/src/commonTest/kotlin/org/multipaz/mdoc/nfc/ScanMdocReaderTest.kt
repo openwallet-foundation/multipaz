@@ -35,7 +35,6 @@ import org.multipaz.nfc.NfcTagLostException
 import org.multipaz.nfc.NfcTagReader
 import org.multipaz.nfc.ResponseApdu
 import org.multipaz.prompt.PromptDismissedException
-import org.multipaz.util.UUID
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -48,6 +47,7 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Duration
+import kotlin.uuid.Uuid
 
 /**
  * Unit tests for [NfcTagReader.scanMdocReader].
@@ -398,10 +398,10 @@ class ScanMdocReaderTest {
         }
     }
 
-    private fun createBleCentralClientMethod(uuid: UUID = UUID(1UL, 2UL)): MdocConnectionMethod.Ble.GattCentral =
+    private fun createBleCentralClientMethod(uuid: Uuid = Uuid.fromULongs(1UL, 2UL)): MdocConnectionMethod.Ble.GattCentral =
         MdocConnectionMethod.Ble.GattCentral(uuid = uuid)
 
-    private fun createBlePeripheralServerMethod(uuid: UUID? = UUID(1UL, 2UL)): MdocConnectionMethod.Ble.GattPeripheral =
+    private fun createBlePeripheralServerMethod(uuid: Uuid? = Uuid.fromULongs(1UL, 2UL)): MdocConnectionMethod.Ble.GattPeripheral =
         MdocConnectionMethod.Ble.GattPeripheral(uuid = uuid)
 
     private fun createNfcMethod(): MdocConnectionMethod.Nfc =
@@ -412,7 +412,7 @@ class ScanMdocReaderTest {
 
     @Test
     fun negotiatedHandoverReusesWarmedUpTransportAndClosesUnusedAndTag() = runTest {
-        val bleUuid = UUID.fromString("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb6")
+        val bleUuid = Uuid.parseHexDash("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb6")
         val bleCc = createBleCentralClientMethod(bleUuid)
         val blePs = createBlePeripheralServerMethod(bleUuid)
         val negotiatedMethods = listOf(bleCc, blePs)
@@ -468,7 +468,7 @@ class ScanMdocReaderTest {
 
     @Test
     fun staticHandoverSelectsNfcTransportSetsTagAndClosesWarmedUpTransports() = runTest {
-        val bleUuid = UUID.fromString("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb6")
+        val bleUuid = Uuid.parseHexDash("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb6")
         val bleCc = createBleCentralClientMethod(bleUuid)
         val blePs = createBlePeripheralServerMethod(bleUuid)
         val nfcMethod = createNfcMethod()
@@ -518,7 +518,7 @@ class ScanMdocReaderTest {
 
     @Test
     fun staticHandoverContinuesPollingOnNonMdocTagOrNullSelection() = runTest {
-        val bleUuid = UUID.fromString("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb6")
+        val bleUuid = Uuid.parseHexDash("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb6")
         val bleCc = createBleCentralClientMethod(bleUuid)
         val blePs = createBlePeripheralServerMethod(bleUuid)
         val staticMethods = listOf(bleCc, blePs)
@@ -575,7 +575,7 @@ class ScanMdocReaderTest {
 
     @Test
     fun nfcCceHandoverWithBleWrapsWarmedUpTransportAndRunsOnHandoverOutsideScan() = runTest {
-        val bleUuid = UUID(10UL, 20UL)
+        val bleUuid = Uuid.fromULongs(10UL, 20UL)
         val bleCc = createBleCentralClientMethod(bleUuid)
         val eDeviceKey = Crypto.createEcPrivateKey(EcCurve.P256)
 
@@ -753,7 +753,7 @@ class ScanMdocReaderTest {
 
     @Test
     fun promptDismissedClosesWarmedUpTransportsAndReturnsNull() = runTest {
-        val bleUuid = UUID(1UL, 2UL)
+        val bleUuid = Uuid.fromULongs(1UL, 2UL)
         val bleCc = createBleCentralClientMethod(bleUuid)
         val blePs = createBlePeripheralServerMethod(bleUuid)
 
@@ -779,7 +779,7 @@ class ScanMdocReaderTest {
 
     @Test
     fun negotiatedHandoverPeripheralOfferWithoutUuidCreatesTransportAfterMdocSuppliesUuid() = runTest {
-        val readerCentralUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
+        val readerCentralUuid = Uuid.parseHexDash("00000001-a123-48ce-896b-4c76973373e6")
         val bleCc = createBleCentralClientMethod(readerCentralUuid)
         val blePsWithoutUuid = createBlePeripheralServerMethod(uuid = null)
 
@@ -830,7 +830,7 @@ class ScanMdocReaderTest {
 
     @Test
     fun cceHandoverReusesDualModeWarmedUpCentralReaderTransportWhenSingleModeSelected() = runTest {
-        val readerCentralUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
+        val readerCentralUuid = Uuid.parseHexDash("00000001-a123-48ce-896b-4c76973373e6")
         val directL2capCentral = MdocConnectionMethod.Ble.DirectL2capCentral(
             uuid = readerCentralUuid,
             psm = 128,
@@ -878,7 +878,7 @@ class ScanMdocReaderTest {
 
     @Test
     fun engagementTypeMatrix_prefersCceOrFallsBackOrRestrictsToSingleTechnology() = runTest {
-        val bleUuid = UUID.fromString("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb6")
+        val bleUuid = Uuid.parseHexDash("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb6")
         val bleCc = createBleCentralClientMethod(bleUuid)
         val nfcMethod = createNfcMethod()
         val eDeviceKey = Crypto.createEcPrivateKey(EcCurve.P256).publicKey
@@ -991,7 +991,7 @@ class ScanMdocReaderTest {
 
     @Test
     fun cceEReaderKeyAndCurveAndReaderEngagementMerging() = runTest {
-        val bleUuid = UUID.fromString("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb6")
+        val bleUuid = Uuid.parseHexDash("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb6")
         val bleCc = createBleCentralClientMethod(bleUuid)
         val nfcMethod = createNfcMethod()
         val eDeviceKey = Crypto.createEcPrivateKey(EcCurve.P256).publicKey

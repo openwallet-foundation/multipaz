@@ -18,7 +18,6 @@ import org.multipaz.mdoc.engagement.buildDeviceEngagement
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.mdoc.transport.BleCentralConfig
 import org.multipaz.mdoc.transport.MdocTransportOptions
-import org.multipaz.util.UUID
 import java.net.InetAddress
 import java.net.ServerSocket
 import kotlin.test.Test
@@ -26,6 +25,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 
 class TcpHciPacketIoTest {
     /**
@@ -83,7 +83,7 @@ class TcpHciPacketIoTest {
             try {
                 assertTrue(TcpHciPacketIo.isReachable(host = "127.0.0.1", port = port))
 
-                val serviceUuid = UUID.randomUUID()
+                val serviceUuid = Uuid.random()
                 val eSenderKey = Crypto.createEcPrivateKey(EcCurve.P256).use {
                     buildDeviceEngagement(it.publicKey) {}.eDeviceKeyBytes
                 }

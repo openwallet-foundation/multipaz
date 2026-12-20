@@ -20,7 +20,6 @@ import org.multipaz.nfc.NfcIsoTag
 import org.multipaz.nfc.ResponseApdu
 import org.multipaz.nfc.ServiceParameterRecord
 import org.multipaz.nfc.ServiceSelectRecord
-import org.multipaz.util.UUID
 import org.multipaz.util.fromHex
 import org.multipaz.util.getUInt16
 import org.multipaz.util.putUInt16
@@ -37,6 +36,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.test.fail
+import kotlin.uuid.Uuid
 
 /**
  * Unit tests for [MdocNfcEngagementHelper] (wallet-side NDEF engagement) and [mdocReaderNfcHandover]
@@ -131,7 +131,7 @@ class MdocNfcEngagementHelperTest {
     private fun getConnectionMethods(): List<MdocConnectionMethod> {
         // Include all ConnectionMethods that can exist in OOB data. Use static identifiers
         // to ensure we get the same transcripts every time.
-        val bleUuid = UUID.fromString("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb6")
+        val bleUuid = Uuid.parseHexDash("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb6")
         return listOf(
             MdocConnectionMethod.Ble.GattCentral(
                 uuid = bleUuid
@@ -283,8 +283,8 @@ class MdocNfcEngagementHelperTest {
      */
     @Test
     fun testStaticBleDifferentUUIDs() = runTest {
-        val bleUuid1 = UUID.fromString("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb6")
-        val bleUuid2 = UUID.fromString("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb7")
+        val bleUuid1 = Uuid.parseHexDash("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb6")
+        val bleUuid2 = Uuid.parseHexDash("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb7")
         val staticHandoverConnectionMethods = listOf(
             MdocConnectionMethod.Ble.GattCentral(uuid = bleUuid1),
             MdocConnectionMethod.Ble.GattPeripheral(uuid = bleUuid2),
@@ -326,8 +326,8 @@ class MdocNfcEngagementHelperTest {
      */
     @Test
     fun testNegotiatedBleDifferentUUIDs() = runTest {
-        val bleUuid1 = UUID.fromString("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb6")
-        val bleUuid2 = UUID.fromString("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb7")
+        val bleUuid1 = Uuid.parseHexDash("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb6")
+        val bleUuid2 = Uuid.parseHexDash("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb7")
         val connectionMethods = listOf(
             MdocConnectionMethod.Ble.GattCentral(uuid = bleUuid1),
             MdocConnectionMethod.Ble.GattPeripheral(uuid = bleUuid2),
@@ -365,7 +365,7 @@ class MdocNfcEngagementHelperTest {
      */
     @Test
     fun testStaticHandoverBlePsm() = runTest {
-        val bleUuid = UUID.fromString("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb6")
+        val bleUuid = Uuid.parseHexDash("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb6")
 
         val bleL2capPs = MdocConnectionMethod.Ble.DirectL2capPeripheral(
             uuid = bleUuid,
@@ -419,8 +419,8 @@ class MdocNfcEngagementHelperTest {
      */
     @Test
     fun testNegotiatedHandoverBlePsm() = runTest {
-        val bleUuid = UUID.fromString("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb6")
-        val mdocUuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
+        val bleUuid = Uuid.parseHexDash("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb6")
+        val mdocUuid = Uuid.parseHexDash("00000002-a123-48ce-896b-4c76973373e6")
 
         val bleL2capCc = MdocConnectionMethod.Ble.DirectL2capCentral(
             uuid = bleUuid,

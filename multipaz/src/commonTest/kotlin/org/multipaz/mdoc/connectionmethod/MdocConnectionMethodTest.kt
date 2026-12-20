@@ -23,7 +23,6 @@ import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.nfc.AlternativeCarrierRecord
 import org.multipaz.nfc.NdefRecord
 import org.multipaz.nfc.Nfc
-import org.multipaz.util.UUID
 import org.multipaz.util.fromHex
 import org.multipaz.util.toHex
 import kotlin.test.Test
@@ -33,6 +32,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.uuid.Uuid
 
 class MdocConnectionMethodTest {
 
@@ -189,8 +189,8 @@ class MdocConnectionMethodTest {
 
     @Test
     fun testBleModeSubtypesPropertiesWithUuidAndToString() {
-        val uuid1 = UUID(0U, 1U)
-        val uuid2 = UUID(0U, 2U)
+        val uuid1 = Uuid.fromULongs(0U, 1U)
+        val uuid2 = Uuid.fromULongs(0U, 2U)
         val addr = BlePeripheralAddress.fromEncoded("28078080bf2801".fromHex())
 
         val gp = MdocConnectionMethod.Ble.GattPeripheral(uuid = uuid1, peripheralAddress = addr)
@@ -232,8 +232,8 @@ class MdocConnectionMethodTest {
 
     @Test
     fun testConnectionMethodBleSingleAndDualRoleEncoding() {
-        val uuidPeripheral = UUID(0U, 1U)
-        val uuidCentral = UUID(123456789U, 987654321U)
+        val uuidPeripheral = Uuid.fromULongs(0U, 1U)
+        val uuidCentral = Uuid.fromULongs(123456789U, 987654321U)
 
         // Single GattCentral
         val cmCentral = MdocConnectionMethod.Ble.GattCentral(uuid = uuidCentral)
@@ -301,8 +301,8 @@ class MdocConnectionMethodTest {
         assertFailsWith<IllegalArgumentException> {
             MdocConnectionMethod.encodeDeviceRetrievalMethods(
                 methods = listOf(
-                    MdocConnectionMethod.Ble.GattPeripheral(uuid = UUID(0U, 1U)),
-                    MdocConnectionMethod.Ble.DirectL2capPeripheral(uuid = UUID(0U, 9U), psm = 129),
+                    MdocConnectionMethod.Ble.GattPeripheral(uuid = Uuid.fromULongs(0U, 1U)),
+                    MdocConnectionMethod.Ble.DirectL2capPeripheral(uuid = Uuid.fromULongs(0U, 9U), psm = 129),
                 ),
                 engagementType = MdocEngagementType.DEVICE_QR,
             )
@@ -312,8 +312,8 @@ class MdocConnectionMethodTest {
         assertFailsWith<IllegalArgumentException> {
             MdocConnectionMethod.encodeDeviceRetrievalMethods(
                 methods = listOf(
-                    MdocConnectionMethod.Ble.DirectL2capCentral(uuid = UUID(0U, 2U), psm = 128),
-                    MdocConnectionMethod.Ble.DirectL2capCentral(uuid = UUID(0U, 2U), psm = 129),
+                    MdocConnectionMethod.Ble.DirectL2capCentral(uuid = Uuid.fromULongs(0U, 2U), psm = 128),
+                    MdocConnectionMethod.Ble.DirectL2capCentral(uuid = Uuid.fromULongs(0U, 2U), psm = 129),
                 ),
                 engagementType = MdocEngagementType.CCE_REQUEST,
             )
@@ -334,8 +334,8 @@ class MdocConnectionMethodTest {
             address = ByteString(0x11, 0x22, 0x33, 0x44, 0x55, 0x66),
             addressType = BleAddressType.RANDOM,
         )
-        val uuidP = UUID(0U, 1U)
-        val uuidC = UUID(0U, 2U)
+        val uuidP = Uuid.fromULongs(0U, 1U)
+        val uuidC = Uuid.fromULongs(0U, 2U)
 
         // Reader offer containing all 4 BLE modes in CCE_REQUEST
         val readerEncoded = MdocConnectionMethod.encodeDeviceRetrievalMethods(
@@ -388,8 +388,8 @@ class MdocConnectionMethodTest {
 
     @Test
     fun testBleEngagementTypeContextRulesAndValidation() {
-        val peripheralUuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
-        val centralUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
+        val peripheralUuid = Uuid.parseHexDash("00000002-a123-48ce-896b-4c76973373e6")
+        val centralUuid = Uuid.parseHexDash("00000001-a123-48ce-896b-4c76973373e6")
         val readerAddr = BlePeripheralAddress.fromEncoded("28078080bf2801".fromHex())
         val mdocAddr = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex())
 
@@ -525,8 +525,8 @@ class MdocConnectionMethodTest {
 
     @Test
     fun testNdefChBleOptionsAndLeRoleAndPeripheralAddressRoundTrips() {
-        val centralUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
-        val peripheralUuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
+        val centralUuid = Uuid.parseHexDash("00000001-a123-48ce-896b-4c76973373e6")
+        val peripheralUuid = Uuid.parseHexDash("00000002-a123-48ce-896b-4c76973373e6")
         val readerAddr = BlePeripheralAddress.fromEncoded("28078080bf2801".fromHex())
         val mdocAddr = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex())
 

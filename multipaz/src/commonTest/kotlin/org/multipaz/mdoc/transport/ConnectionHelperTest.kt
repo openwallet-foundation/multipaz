@@ -17,7 +17,6 @@ import org.multipaz.mdoc.engagement.buildDeviceEngagement
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.nfc.CommandApdu
 import org.multipaz.nfc.Nfc
-import org.multipaz.util.UUID
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -26,6 +25,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.uuid.Uuid
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ConnectionHelperTest {
@@ -397,8 +397,8 @@ class ConnectionHelperTest {
 
     @Test
     fun createMdocTransportsCoalescesCoHostedBlePeripheralModes() = runTest {
-        val sharedUuid = UUID.fromString("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb6")
-        val otherUuid = UUID.fromString("11111111-2222-3333-4444-555555555555")
+        val sharedUuid = Uuid.parseHexDash("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb6")
+        val otherUuid = Uuid.parseHexDash("11111111-2222-3333-4444-555555555555")
 
         val factory = object : MdocTransportFactory {
             override fun createTransport(
@@ -535,22 +535,22 @@ class ConnectionHelperTest {
         override val isConnected: Boolean = false
         override fun setCallback(callback: BleCentralHal.Callback) {}
         override fun waitForPowerOn() {}
-        override fun startScan(serviceUuid: UUID) {}
+        override fun startScan(serviceUuid: Uuid) {}
         override fun stopScan() {}
         override fun onScanStoppedAfterDiscovery() {}
         override fun connectToPeripheral() {}
         override fun requestMtu(mtu: Int) {}
-        override fun discoverServices(serviceUuid: UUID) {}
+        override fun discoverServices(serviceUuid: Uuid) {}
         override fun discoverCharacteristics(
-            stateCharacteristicUuid: UUID,
-            client2ServerCharacteristicUuid: UUID,
-            server2ClientCharacteristicUuid: UUID,
-            identCharacteristicUuid: UUID?,
-            l2capCharacteristicUuid: UUID?,
+            stateCharacteristicUuid: Uuid,
+            client2ServerCharacteristicUuid: Uuid,
+            server2ClientCharacteristicUuid: Uuid,
+            identCharacteristicUuid: Uuid?,
+            l2capCharacteristicUuid: Uuid?,
         ) {}
-        override fun readCharacteristic(uuid: UUID) {}
-        override fun enableNotifications(characteristicUuid: UUID) {}
-        override fun writeCharacteristic(uuid: UUID, value: ByteString) {}
+        override fun readCharacteristic(uuid: Uuid) {}
+        override fun enableNotifications(characteristicUuid: Uuid) {}
+        override fun writeCharacteristic(uuid: Uuid, value: ByteString) {}
         override fun connectL2cap(psm: Int) {}
         override fun closeConnectedL2capAttempt() {}
         override fun close() {}
@@ -576,24 +576,24 @@ class ConnectionHelperTest {
         override fun closeL2capServer() {}
 
         override fun setupGattServerAndAddService(
-            serviceUuid: UUID,
-            stateCharacteristicUuid: UUID,
-            client2ServerCharacteristicUuid: UUID,
-            server2ClientCharacteristicUuid: UUID,
-            identCharacteristicUuid: UUID?,
-            l2capCharacteristicUuid: UUID?,
+            serviceUuid: Uuid,
+            stateCharacteristicUuid: Uuid,
+            client2ServerCharacteristicUuid: Uuid,
+            server2ClientCharacteristicUuid: Uuid,
+            identCharacteristicUuid: Uuid?,
+            l2capCharacteristicUuid: Uuid?,
             encodedL2capPsm: ByteString?,
         ) {
             callback.onServiceAdded(null)
         }
 
-        override fun startAdvertising(serviceUuid: UUID) {
+        override fun startAdvertising(serviceUuid: Uuid) {
             callback.onAdvertisingStarted(null)
         }
 
         override fun stopAdvertising() {}
         override fun sendReadResponse(requestId: Int, statusSuccess: Boolean, value: ByteString) {}
-        override fun notifyCharacteristicChanged(uuid: UUID, value: ByteString) {}
+        override fun notifyCharacteristicChanged(uuid: Uuid, value: ByteString) {}
         override fun close() {}
     }
 }

@@ -60,7 +60,6 @@ import org.multipaz.testapp.TestAppConfiguration
 import org.multipaz.testapp.TestAppUtils
 import org.multipaz.util.Constants
 import org.multipaz.util.Logger
-import org.multipaz.util.UUID
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.fromHex
 import org.multipaz.util.toBase64Url
@@ -95,6 +94,7 @@ import org.multipaz.mdoc.engagement.EngagementType
 import org.multipaz.mdoc.engagement.toEngagementType
 import kotlin.time.Clock
 import kotlin.time.Duration
+import kotlin.uuid.Uuid
 
 private const val TAG = "IsoMdocProximityReadingScreen"
 
@@ -686,7 +686,7 @@ fun IsoMdocProximityReadingScreen(
                     TextButton(
                         onClick = {
                             val connectionMethods = mutableListOf<MdocConnectionMethod>()
-                            val bleUuid = UUID.randomUUID()
+                            val bleUuid = Uuid.random()
                             if (app.settingsModel.readerBleCentralClientModeEnabled.value) {
                                 if (app.settingsModel.readerBleL2CapInEngagementEnabled.value) {
                                     connectionMethods.add(
@@ -869,7 +869,7 @@ fun IsoMdocProximityReadingScreen(
                         try {
                             val negotiatedHandoverConnectionMethods = mutableListOf<MdocConnectionMethod>()
                             if (!nfcOnly) {
-                                val bleUuid = UUID.randomUUID()
+                                val bleUuid = Uuid.random()
                                 if (app.settingsModel.readerBleCentralClientModeEnabled.value) {
                                     if (app.settingsModel.readerBleL2CapInEngagementEnabled.value) {
                                         negotiatedHandoverConnectionMethods.add(
