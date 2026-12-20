@@ -40,6 +40,7 @@ import org.multipaz.crypto.X509CertChain
 import org.multipaz.document.Document
 import org.multipaz.document.DocumentStore
 import org.multipaz.document.buildDocumentStore
+import org.multipaz.documenttype.DocumentAttributeType
 import org.multipaz.documenttype.DocumentType
 import org.multipaz.documenttype.DocumentTypeRepository
 import org.multipaz.documenttype.ISO_18013_TRANSACTION_DATA_NAMESPACE
@@ -463,7 +464,9 @@ class LegacyAppState private constructor(
                     for ((deName, de) in ns.dataElements) {
                         val sampleValue = de.attribute.sampleValueMdoc
                         if (sampleValue != null) {
-                            val value = if (deName.startsWith("given_name")) {
+                            val value = if (deName.startsWith("given_name") &&
+                                de.attribute.type == DocumentAttributeType.String
+                            ) {
                                 Tstr(spec.givenNameOverride)
                             } else {
                                 sampleValue
