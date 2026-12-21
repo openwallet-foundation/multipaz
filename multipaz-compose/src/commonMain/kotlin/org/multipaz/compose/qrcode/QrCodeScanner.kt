@@ -22,6 +22,8 @@ import org.multipaz.compose.camera.CameraSelection
  * @param cameraSelection The desired hardware camera to use.
  * @param captureResolution The desired resolution to use for the camera capture.
  * @param showCameraPreview Whether to show the preview of the captured frame within the composable.
+ * @param torchEnabled Whether to turn on the torch (flashlight) of the selected camera, for example to scan
+ *   QR codes in low light. This has no effect if the camera has no torch or on platforms without camera support.
  * @param onCodeScanned a callback which will be called when a QR code has been detected (in which
  *   case the contents are passed) and when a QR code is no longer detected (in which case `null`
  *   is passed).
@@ -32,5 +34,6 @@ expect fun QrCodeScanner(
     cameraSelection: CameraSelection,
     captureResolution: CameraCaptureResolution,
     showCameraPreview: Boolean,
+    torchEnabled: Boolean = false,
     onCodeScanned: (qrCode: String?) -> Unit
 )

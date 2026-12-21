@@ -50,6 +50,7 @@ fun ScanQrCodeDialog(
     val cameraPermissionState = rememberCameraPermissionState()
     val coroutineScope = rememberCoroutineScope()
     var lastQrCode by remember { mutableStateOf<String?>(null )}
+    var torchEnabled by remember { mutableStateOf(false) }
 
     AlertDialog(
         modifier = modifier ?: Modifier,
@@ -81,6 +82,7 @@ fun ScanQrCodeDialog(
                         cameraSelection = CameraSelection.DEFAULT_BACK_CAMERA,
                         captureResolution = CameraCaptureResolution.HIGH,
                         showCameraPreview = true,
+                        torchEnabled = torchEnabled,
                         onCodeScanned = { qrCode ->
                             lastQrCode = qrCode
                             if (qrCode != null) {
@@ -93,6 +95,9 @@ fun ScanQrCodeDialog(
                             }
                         }
                     )
+                    TextButton(onClick = { torchEnabled = !torchEnabled }) {
+                        Text(if (torchEnabled) "Turn off flashlight" else "Turn on flashlight")
+                    }
                 }
                 additionalContent?.invoke()
             }

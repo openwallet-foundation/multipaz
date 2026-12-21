@@ -5,10 +5,13 @@ import android.util.Size
 import android.view.OrientationEventListener
 import android.view.Surface
 import androidx.annotation.OptIn
+import androidx.camera.core.Camera as CameraXCamera
+import androidx.camera.core.CameraState
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.TorchState
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -17,16 +20,19 @@ import androidx.camera.view.TransformExperimental
 import androidx.compose.foundation.layout.add
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.setFrom
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Observer
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -45,6 +51,7 @@ actual fun Camera(
     cameraSelection: CameraSelection,
     captureResolution: CameraCaptureResolution,
     showCameraPreview: Boolean,
+    torchEnabled: Boolean,
     onFrameCaptured: suspend (frame: CameraFrame) -> Unit
 ) {
     val context = LocalContext.current
@@ -53,6 +60,9 @@ actual fun Camera(
     val executor = remember { Executors.newSingleThreadExecutor() }
     var activePreviewView by remember { mutableStateOf<PreviewView?>(null) }
     var currentDisplayRotation by remember { mutableIntStateOf(Surface.ROTATION_0) }
+    // The torch can only be controlled through the bound camera since the camera is in use.
+    var boundCamera by remember { mutableStateOf<CameraXCamera?>(null) }
+    val currentTorchEnabled by rememberUpdatedState(torchEnabled)
 
     DisposableEffect(Unit) { // Keyed by Unit to run once and clean up with the composable
         val orientationEventListener = object : OrientationEventListener(context.applicationContext) {
@@ -125,6 +135,13 @@ actual fun Camera(
                 imageProxy.close()
             }
 
+            // The torch turns off whenever the camera closes (e.g. when the app is in the background), so
+            // turn it back on every time the camera opens.
+            val cameraStateObserver = Observer<CameraState> { state ->
+                if (state.type == CameraState.Type.OPEN && currentTorchEnabled) {
+                    boundCamera?.setTorchEnabled(true)
+                }
+            }
             try {
                 if (showCameraPreview && activePreviewView != null) {
                     val preview = Preview.Builder()
@@ -135,7 +152,7 @@ actual fun Camera(
                             activePreviewView!!.implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                             it.setSurfaceProvider(activePreviewView!!.surfaceProvider)
                         }
-                    cameraProvider.bindToLifecycle(
+                    boundCamera = cameraProvider.bindToLifecycle(
                         lifecycleOwner,
                         cameraSelection.toAndroidCameraSelector(),
                         preview,
@@ -143,20 +160,30 @@ actual fun Camera(
                     )
                 } else {
                     // Image Analysis only if preview is not shown.
-                    cameraProvider.bindToLifecycle(
+                    boundCamera = cameraProvider.bindToLifecycle(
                         lifecycleOwner,
                         cameraSelection.toAndroidCameraSelector(),
                         imageAnalysis
                     )
                 }
+                boundCamera?.cameraInfo?.cameraState?.observe(lifecycleOwner, cameraStateObserver)
             } catch (exc: Exception) {
                 if (exc is CancellationException) throw exc
                 Logger.e(TAG, "Use case binding failed", exc)
             }
 
             onDispose {
+                boundCamera?.cameraInfo?.cameraState?.removeObserver(cameraStateObserver)
+                boundCamera = null
                 cameraProvider.unbindAll()
             }
+        }
+    }
+
+    LaunchedEffect(torchEnabled) {
+        val camera = boundCamera ?: return@LaunchedEffect
+        if (torchEnabled || camera.cameraInfo.torchState.value == TorchState.ON) {
+            camera.setTorchEnabled(torchEnabled)
         }
     }
 
@@ -196,6 +223,14 @@ private fun CameraCaptureResolution.getDimensions(): Size {
         CameraCaptureResolution.LOW -> Size(640, 480)
         CameraCaptureResolution.MEDIUM -> Size(1280, 720)
         CameraCaptureResolution.HIGH -> Size(1920, 1080)
+    }
+}
+
+private fun CameraXCamera.setTorchEnabled(enabled: Boolean) {
+    if (cameraInfo.hasFlashUnit()) {
+        cameraControl.enableTorch(enabled)
+    } else if (enabled) {
+        Logger.w(TAG, "Torch requested but the selected camera has no flash unit")
     }
 }
 

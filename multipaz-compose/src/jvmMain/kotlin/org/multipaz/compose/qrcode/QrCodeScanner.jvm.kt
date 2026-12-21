@@ -50,6 +50,7 @@ actual fun QrCodeScanner(
     cameraSelection: CameraSelection,
     captureResolution: CameraCaptureResolution,
     showCameraPreview: Boolean,
+    torchEnabled: Boolean,
     onCodeScanned: (qrCode: String?) -> Unit
 ) {
     val currentOnCodeScanned = rememberUpdatedState(onCodeScanned)
