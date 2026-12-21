@@ -40,7 +40,6 @@ import javax.crypto.spec.SecretKeySpec
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlin.uuid.Uuid
-import kotlin.uuid.toKotlinUuid
 
 /**
  * Cryptographic support routines.
@@ -537,7 +536,7 @@ object Crypto {
     }
 
     internal fun uuidGetRandom(): Uuid {
-        return java.util.UUID.randomUUID().toKotlinUuid()
+        return Uuid.random()
     }
 
     internal fun validateCertChain(certChain: X509CertChain): Boolean {

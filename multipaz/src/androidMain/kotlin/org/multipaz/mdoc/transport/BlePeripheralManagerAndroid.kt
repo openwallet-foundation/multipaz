@@ -570,7 +570,7 @@ internal class BlePeripheralHalAndroid(
             )
         },
         onNotificationSentCallback = { error ->
-            callback.onNotificationSent(Uuid.fromULongs(0UL, 0UL), error)
+            callback.onNotificationSent(Uuid.NIL, error)
         },
         onCentralDisconnectedCallback = { callback.onCentralDisconnected() },
         onPeerMtuForCloseCoordinator = { peerAddress ->

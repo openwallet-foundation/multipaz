@@ -27,7 +27,17 @@ class UuidUtilTest {
     }
 
     @Test
+    fun nilByteStringRoundTrip() {
+        val nilBytes = ByteString(ByteArray(Uuid.SIZE_BYTES))
+        assertEquals(nilBytes, Uuid.NIL.toByteString())
+        assertEquals(Uuid.NIL, Uuid.fromByteString(nilBytes))
+    }
+
+    @Test
     fun fromByteStringRejectsWrongLength() {
+        assertFailsWith<IllegalArgumentException> {
+            Uuid.fromByteString(ByteString())
+        }
         assertFailsWith<IllegalArgumentException> {
             Uuid.fromByteString(ByteString(ByteArray(Uuid.SIZE_BYTES - 1)))
         }

@@ -19,6 +19,8 @@ import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.decodeToString
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.DiagnosticOption
+import org.multipaz.cbor.buildCborArray
+import org.multipaz.cbor.buildCborMap
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.nfc.AlternativeCarrierRecord
 import org.multipaz.nfc.NdefRecord
@@ -656,6 +658,61 @@ class MdocConnectionMethodTest {
                 ),
                 handoverType = MdocNfcHandoverType.STATIC_HS,
             )
+        }
+    }
+
+    @Test
+    fun testBleDeviceRetrievalMethodRejectsInvalidUuidLength() {
+        val validUuid = Uuid.parseHexDash("00000001-a123-48ce-896b-4c76973373e6")
+        val validUuidBytes = ByteString(validUuid.toByteArray())
+
+        for ((optionKey, isPeripheral) in listOf(10L to true, 11L to false)) {
+            val validItem = buildCborArray {
+                add(2)
+                add(1)
+                add(buildCborMap {
+                    put(0, isPeripheral)
+                    put(1, !isPeripheral)
+                    put(optionKey, validUuidBytes)
+                })
+            }
+            val expected = if (isPeripheral) {
+                MdocConnectionMethod.Ble.GattPeripheral(uuid = validUuid)
+            } else {
+                MdocConnectionMethod.Ble.GattCentral(uuid = validUuid)
+            }
+            assertEquals(
+                listOf(expected),
+                MdocConnectionMethod.decodeDeviceRetrievalMethods(listOf(validItem), senderRole = MdocRole.MDOC)
+            )
+            assertEquals(
+                listOf(expected),
+                MdocConnectionMethod.fromDeviceEngagement(Cbor.encode(validItem), senderRole = MdocRole.MDOC)
+            )
+
+            for (badLength in listOf(0, Uuid.SIZE_BYTES - 1, Uuid.SIZE_BYTES + 1)) {
+                val malformedItem = buildCborArray {
+                    add(2)
+                    add(1)
+                    add(buildCborMap {
+                        put(0, isPeripheral)
+                        put(1, !isPeripheral)
+                        put(optionKey, ByteString(ByteArray(badLength)))
+                    })
+                }
+                assertFailsWith<IllegalArgumentException> {
+                    MdocConnectionMethod.decodeDeviceRetrievalMethods(
+                        listOf(malformedItem),
+                        senderRole = MdocRole.MDOC,
+                    )
+                }
+                assertFailsWith<IllegalArgumentException> {
+                    MdocConnectionMethod.fromDeviceEngagement(
+                        Cbor.encode(malformedItem),
+                        senderRole = MdocRole.MDOC,
+                    )
+                }
+            }
         }
     }
 }

@@ -15,11 +15,10 @@ fun Uuid.toNSUUID(): NSUUID {
 }
 
 /**
- * Converts an Apple Foundation [NSUUID] to a Kotlin [Uuid].
+ * Converts this Apple Foundation [NSUUID] to a Kotlin [Uuid].
  *
- * @param nsUUID the Foundation UUID instance to convert.
  * @return the corresponding Kotlin [Uuid].
  */
-fun Uuid.Companion.fromNSUUID(nsUUID: NSUUID): Uuid {
-    return Uuid.parseHexDash(nsUUID.UUIDString)
+fun NSUUID.toKotlinUuid(): Uuid {
+    return Uuid.parseHexDash(this.UUIDString)
 }

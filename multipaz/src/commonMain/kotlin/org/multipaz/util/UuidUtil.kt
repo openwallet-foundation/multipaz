@@ -8,7 +8,7 @@ import kotlin.uuid.Uuid
  *
  * @return a 16-byte big-endian [ByteString] representing this [Uuid].
  */
-fun Uuid.toByteString(): ByteString = ByteString(toByteArray())
+fun Uuid.toByteString(): ByteString = toByteArray().wrapAsByteStringUnsafe()
 
 /**
  * Decodes a [Uuid] from a 16-byte big-endian [ByteString].
@@ -22,5 +22,5 @@ fun Uuid.Companion.fromByteString(encodedUuid: ByteString): Uuid {
     require(encodedUuid.size == Uuid.SIZE_BYTES) {
         "Expected ${Uuid.SIZE_BYTES} bytes for a UUID, got ${encodedUuid.size}"
     }
-    return Uuid.fromByteArray(encodedUuid.toByteArray())
+    return encodedUuid.withUnsafeByteArray { Uuid.fromByteArray(it) }
 }
