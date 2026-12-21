@@ -29,13 +29,13 @@ import org.multipaz.mdoc.connectionmethod.BlePeripheralAddress
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.util.Logger
-import org.multipaz.util.UUID
+import kotlin.uuid.Uuid
 
 internal class BleTransportPeripheralMdoc(
     override val role: MdocRole,
     private val options: MdocTransportOptions,
     private val peripheralManager: BlePeripheralManager,
-    private val uuid: UUID,
+    private val uuid: Uuid,
     private val gattEnabled: Boolean = true,
     private val directL2capEnabled: Boolean = false,
     private val configuredPeripheralAddress: BlePeripheralAddress? = null,
@@ -98,12 +98,12 @@ internal class BleTransportPeripheralMdoc(
             "At least one of gattEnabled or directL2capEnabled must be true"
         }
         peripheralManager.setUuids(
-            stateCharacteristicUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6"),
-            client2ServerCharacteristicUuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6"),
-            server2ClientCharacteristicUuid = UUID.fromString("00000003-a123-48ce-896b-4c76973373e6"),
+            stateCharacteristicUuid = Uuid.parseHexDash("00000001-a123-48ce-896b-4c76973373e6"),
+            client2ServerCharacteristicUuid = Uuid.parseHexDash("00000002-a123-48ce-896b-4c76973373e6"),
+            server2ClientCharacteristicUuid = Uuid.parseHexDash("00000003-a123-48ce-896b-4c76973373e6"),
             identCharacteristicUuid = null,
             l2capCharacteristicUuid = if (options.bleUseL2CAP) {
-                UUID.fromString("0000000a-a123-48ce-896b-4c76973373e6")
+                Uuid.parseHexDash("0000000a-a123-48ce-896b-4c76973373e6")
             } else {
                 null
             },

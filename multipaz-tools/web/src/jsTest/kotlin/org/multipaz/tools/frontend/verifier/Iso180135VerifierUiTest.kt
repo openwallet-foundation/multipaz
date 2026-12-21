@@ -73,7 +73,6 @@ import org.multipaz.tools.frontend.mainScope
 import org.multipaz.trustmanagement.TrustEntryVical
 import org.multipaz.trustmanagement.TrustEntryX509Cert
 import org.multipaz.trustmanagement.TrustMetadata
-import org.multipaz.util.UUID
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64
 import org.multipaz.util.toBase64Url
@@ -97,6 +96,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
+import kotlin.uuid.Uuid
 
 class Iso180135VerifierUiTest {
 
@@ -1937,7 +1937,7 @@ class Iso180135VerifierUiTest {
     fun testRequestPreviewAndResultViewerShowMdocreaderUriScheme() = runTest {
         val docTypeRepo = createVerifierDocTypeRepository()
         val rt = VerifierRuntime.initialize()
-        val serviceUuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
+        val serviceUuid = Uuid.parseHexDash("00000002-a123-48ce-896b-4c76973373e6")
         val eReaderKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val reItem = buildReaderEngagement(
             eReaderKey = eReaderKey.publicKey,

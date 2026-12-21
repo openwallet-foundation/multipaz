@@ -16,13 +16,13 @@ import kotlinx.io.bytestring.ByteString
 import org.multipaz.mdoc.connectionmethod.BlePeripheralAddress
 import org.multipaz.mdoc.transport.BleCentralHal
 import org.multipaz.util.Logger
-import org.multipaz.util.UUID
 import org.multipaz.util.toHex
 import kotlin.concurrent.Volatile
 import kotlin.math.min
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 
 /**
  * Direct Bluetooth HCI implementation of [BleCentralHal].
@@ -84,7 +84,7 @@ class BleCentralHalHci(
         val declHandle: Int,
         val properties: Int,
         val valueHandle: Int,
-        val uuid: UUID,
+        val uuid: Uuid,
         var cccdHandle: Int? = null
     )
 
@@ -103,7 +103,7 @@ class BleCentralHalHci(
     private var connectionHandle: Int = -1
 
     @Volatile
-    private var scanningForUuid: UUID? = null
+    private var scanningForUuid: Uuid? = null
 
     @Volatile
     private var discoveredPeerAddrType: Int = 0
@@ -125,8 +125,8 @@ class BleCentralHalHci(
     @Volatile
     private var serviceEndHandle: Int = -1
 
-    private val characteristicsByUuid = HciSyncMap<UUID, DiscoveredCharacteristic>()
-    private val handleToCharacteristicUuid = HciSyncMap<Int, UUID>()
+    private val characteristicsByUuid = HciSyncMap<Uuid, DiscoveredCharacteristic>()
+    private val handleToCharacteristicUuid = HciSyncMap<Int, Uuid>()
 
     private val attRequestMutex = Mutex()
     private val pendingAttLock = HciLock()
@@ -227,7 +227,7 @@ class BleCentralHalHci(
         return true
     }
 
-    override fun startScan(serviceUuid: UUID) {
+    override fun startScan(serviceUuid: Uuid) {
         enqueue {
             if (closed) return@enqueue
             val hci = engine ?: run {
@@ -482,7 +482,7 @@ class BleCentralHalHci(
         }
     }
 
-    override fun discoverServices(serviceUuid: UUID) {
+    override fun discoverServices(serviceUuid: Uuid) {
         enqueue {
             if (closed) return@enqueue
             try {
@@ -529,11 +529,11 @@ class BleCentralHalHci(
     }
 
     override fun discoverCharacteristics(
-        stateCharacteristicUuid: UUID,
-        client2ServerCharacteristicUuid: UUID,
-        server2ClientCharacteristicUuid: UUID,
-        identCharacteristicUuid: UUID?,
-        l2capCharacteristicUuid: UUID?
+        stateCharacteristicUuid: Uuid,
+        client2ServerCharacteristicUuid: Uuid,
+        server2ClientCharacteristicUuid: Uuid,
+        identCharacteristicUuid: Uuid?,
+        l2capCharacteristicUuid: Uuid?
     ) {
         enqueue {
             if (closed) return@enqueue
@@ -708,7 +708,7 @@ class BleCentralHalHci(
         }
     }
 
-    override fun readCharacteristic(uuid: UUID) {
+    override fun readCharacteristic(uuid: Uuid) {
         enqueue {
             if (closed) return@enqueue
             try {
@@ -743,7 +743,7 @@ class BleCentralHalHci(
         }
     }
 
-    override fun enableNotifications(characteristicUuid: UUID) {
+    override fun enableNotifications(characteristicUuid: Uuid) {
         enqueue {
             if (closed) return@enqueue
             try {
@@ -775,7 +775,7 @@ class BleCentralHalHci(
         }
     }
 
-    override fun writeCharacteristic(uuid: UUID, value: ByteString) {
+    override fun writeCharacteristic(uuid: Uuid, value: ByteString) {
         enqueue {
             if (closed) return@enqueue
             try {

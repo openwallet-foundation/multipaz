@@ -41,7 +41,6 @@ import org.multipaz.nfc.NfcIsoTag
 import org.multipaz.nfc.NfcTagLostException
 import org.multipaz.nfc.ResponseApdu
 import org.multipaz.util.Constants
-import org.multipaz.util.UUID
 import org.multipaz.util.fromHex
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -53,6 +52,7 @@ import kotlin.test.assertTrue
 import kotlin.test.fail
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 
 private const val TAG = "MdocNfcCceEngagementHelperTest"
 
@@ -328,7 +328,7 @@ class MdocNfcCceEngagementHelperTest {
 
         val methods = listOf(
             MdocConnectionMethod.Ble.DirectL2capCentral(
-                uuid = UUID(1UL, 2UL),
+                uuid = Uuid.fromULongs(1UL, 2UL),
                 psm = 192,
             )
         )
@@ -435,7 +435,7 @@ class MdocNfcCceEngagementHelperTest {
         val eDeviceKey = getEDeviceKey()
         val eReaderKey = getEReaderKey()
 
-        val bleUuid = UUID(10UL, 20UL)
+        val bleUuid = Uuid.fromULongs(10UL, 20UL)
         val readerMethods = listOf(
             MdocConnectionMethod.Ble.DirectL2capCentral(
                 uuid = bleUuid,
@@ -563,7 +563,7 @@ class MdocNfcCceEngagementHelperTest {
         lateinit var mdocReaderTransport: NfcCceTransportMdocReader
         lateinit var mdocTransport: NfcCceTransportMdoc
 
-        var mdocObservedUuid: UUID? = null
+        var mdocObservedUuid: Uuid? = null
         val engagementHelper = MdocNfcCceEngagementHelper(
             eDeviceKey = eDeviceKey.publicKey,
             onHandoverComplete = { connectionMethod, _, _, _ ->
@@ -618,7 +618,7 @@ class MdocNfcCceEngagementHelperTest {
     @Test
     fun testFourModeReaderOfferNfcStrippingAndInvalidSelectRejection() = runTest {
         val eDeviceKey = getEDeviceKey()
-        val bleUuid = UUID(50UL, 60UL)
+        val bleUuid = Uuid.fromULongs(50UL, 60UL)
         val readerMethods = listOf(
             MdocConnectionMethod.Ble.DirectL2capCentral(uuid = bleUuid, psm = 192),
             MdocConnectionMethod.Ble.DirectL2capPeripheral(),
@@ -683,8 +683,8 @@ class MdocNfcCceEngagementHelperTest {
     fun testWithBleMdocProvidesOwnUuid() = runTest {
         val eDeviceKey = getEDeviceKey()
 
-        val readerUuid = UUID(100UL, 101UL)
-        val mdocUuid = UUID(200UL, 201UL)
+        val readerUuid = Uuid.fromULongs(100UL, 101UL)
+        val mdocUuid = Uuid.fromULongs(200UL, 201UL)
         val readerMethods = listOf(
             MdocConnectionMethod.Ble.GattPeripheral(
                 uuid = readerUuid,
@@ -740,7 +740,7 @@ class MdocNfcCceEngagementHelperTest {
 
         val methods = listOf(
             MdocConnectionMethod.Ble.DirectL2capCentral(
-                uuid = UUID(1UL, 2UL),
+                uuid = Uuid.fromULongs(1UL, 2UL),
                 psm = 192,
             )
         )
@@ -917,7 +917,7 @@ class MdocNfcCceEngagementHelperTest {
     fun testCceHandoverRespectsMaxTransceiveLength() = runTest {
         val eDeviceKey = getEDeviceKey()
         val eReaderKey = getEReaderKey()
-        val bleUuid = UUID(1UL, 2UL)
+        val bleUuid = Uuid.fromULongs(1UL, 2UL)
         val methods = listOf(
             MdocConnectionMethod.Ble.DirectL2capCentral(uuid = bleUuid, psm = 192),
             MdocConnectionMethod.Ble.GattCentral(uuid = bleUuid),

@@ -27,7 +27,6 @@ import org.multipaz.mdoc.connectionmethod.BlePeripheralAddress
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
 import org.multipaz.mdoc.engagement.buildDeviceEngagement
 import org.multipaz.mdoc.role.MdocRole
-import org.multipaz.util.UUID
 import org.multipaz.util.getUInt32
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -40,6 +39,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.uuid.Uuid
 
 /**
  * Unit tests for the four ISO 18013-5 BLE transport implementations:
@@ -73,7 +73,7 @@ class BleTransportTest {
     private lateinit var rawSenderKey: EcPublicKey
     private lateinit var senderKey: ByteString
     private lateinit var senderIdent: ByteString
-    private val testUuid = UUID.fromString("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb6")
+    private val testUuid = Uuid.parseHexDash("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb6")
 
     @BeforeTest
     fun setup() = runTest {
@@ -431,11 +431,11 @@ class BleTransportTest {
         assertEquals(MdocTransport.State.ADVERTISING, transport.state.value)
         assertTrue(manager.startL2capServerValue)
         assertEquals(
-            UUID.fromString("0000000b-a123-48ce-896b-4c76973373e6"),
+            Uuid.parseHexDash("0000000b-a123-48ce-896b-4c76973373e6"),
             manager.l2capCharacteristicUuidValue
         )
         assertEquals(
-            UUID.fromString("00000008-a123-48ce-896b-4c76973373e6"),
+            Uuid.parseHexDash("00000008-a123-48ce-896b-4c76973373e6"),
             manager.identCharacteristicUuidValue
         )
 
@@ -571,7 +571,7 @@ class BleTransportTest {
         )
         centralMdoc.open(senderKey)
         assertEquals(
-            UUID.fromString("0000000b-a123-48ce-896b-4c76973373e6"),
+            Uuid.parseHexDash("0000000b-a123-48ce-896b-4c76973373e6"),
             manager1.l2capUuidValue
         )
         assertEquals(MdocTransport.State.CONNECTED, centralMdoc.state.value)
@@ -1278,8 +1278,8 @@ class BleTransportTest {
         val waitForPowerOnCalls: Int get() = hal.waitForPowerOnCalls
         val advertiseServiceCalls: Int get() = hal.advertiseServiceCalls
         val closeCalls: Int get() = hal.closeCalls
-        val identCharacteristicUuidValue: UUID? get() = hal.identCharacteristicUuid
-        val l2capCharacteristicUuidValue: UUID? get() = hal.l2capCharacteristicUuid
+        val identCharacteristicUuidValue: Uuid? get() = hal.identCharacteristicUuid
+        val l2capCharacteristicUuidValue: Uuid? get() = hal.l2capCharacteristicUuid
         val startL2capServerValue: Boolean get() = hal.publishL2capCalled
         val stateCharacteristicWrites: List<Int> get() = hal.stateCharacteristicWrites
         val sentMessages: List<ByteString> get() = hal.sentMessages
@@ -1342,11 +1342,11 @@ class BleTransportTest {
         var advertiseServiceCalls = 0
         var closeCalls = 0
         var publishL2capCalled = false
-        var stateCharacteristicUuid: UUID? = null
-        var client2ServerCharacteristicUuid: UUID? = null
-        var server2ClientCharacteristicUuid: UUID? = null
-        var identCharacteristicUuid: UUID? = null
-        var l2capCharacteristicUuid: UUID? = null
+        var stateCharacteristicUuid: Uuid? = null
+        var client2ServerCharacteristicUuid: Uuid? = null
+        var server2ClientCharacteristicUuid: Uuid? = null
+        var identCharacteristicUuid: Uuid? = null
+        var l2capCharacteristicUuid: Uuid? = null
         var lastReadResponse: ByteString? = null
         val stateCharacteristicWrites = mutableListOf<Int>()
         val sentMessages = mutableListOf<ByteString>()
@@ -1375,12 +1375,12 @@ class BleTransportTest {
         override fun closeL2capServer() {}
 
         override fun setupGattServerAndAddService(
-            serviceUuid: UUID,
-            stateCharacteristicUuid: UUID,
-            client2ServerCharacteristicUuid: UUID,
-            server2ClientCharacteristicUuid: UUID,
-            identCharacteristicUuid: UUID?,
-            l2capCharacteristicUuid: UUID?,
+            serviceUuid: Uuid,
+            stateCharacteristicUuid: Uuid,
+            client2ServerCharacteristicUuid: Uuid,
+            server2ClientCharacteristicUuid: Uuid,
+            identCharacteristicUuid: Uuid?,
+            l2capCharacteristicUuid: Uuid?,
             encodedL2capPsm: ByteString?
         ) {
             this.stateCharacteristicUuid = stateCharacteristicUuid
@@ -1397,7 +1397,7 @@ class BleTransportTest {
             halCallback.onL2capClientConnected(channel)
         }
 
-        override fun startAdvertising(serviceUuid: UUID) {
+        override fun startAdvertising(serviceUuid: Uuid) {
             advertiseServiceCalls += 1
             halCallback.onAdvertisingStarted(null)
             if (autoConnectL2capClient) {
@@ -1419,7 +1419,7 @@ class BleTransportTest {
             }
         }
 
-        override fun notifyCharacteristicChanged(uuid: UUID, value: ByteString) {
+        override fun notifyCharacteristicChanged(uuid: Uuid, value: ByteString) {
             if (failSendMessage != null) {
                 halCallback.onNotificationSent(uuid, failSendMessage)
                 return
@@ -1489,7 +1489,7 @@ class BleTransportTest {
         val discoverCharacteristicsCalls: Int get() = hal.discoverCharacteristicsCalls
         val checkReaderIdentCalls: Int get() = hal.checkReaderIdentCalls
         val subscribeToCharacteristicsCalls: Int get() = hal.enableNotificationsCalls / 2
-        val l2capUuidValue: UUID? get() = hal.l2capCharacteristicUuid
+        val l2capUuidValue: Uuid? get() = hal.l2capCharacteristicUuid
         val stateCharacteristicWrites: List<Int> get() = hal.stateCharacteristicWrites
         val sentMessages: List<ByteString> get() = hal.sentMessages
         val connectedL2capPsms: List<Int> get() = hal.connectedL2capPsms
@@ -1539,11 +1539,11 @@ class BleTransportTest {
         var discoverCharacteristicsCalls = 0
         var checkReaderIdentCalls = 0
         var enableNotificationsCalls = 0
-        var stateCharacteristicUuid: UUID? = null
-        var client2ServerCharacteristicUuid: UUID? = null
-        var server2ClientCharacteristicUuid: UUID? = null
-        var identCharacteristicUuid: UUID? = null
-        var l2capCharacteristicUuid: UUID? = null
+        var stateCharacteristicUuid: Uuid? = null
+        var client2ServerCharacteristicUuid: Uuid? = null
+        var server2ClientCharacteristicUuid: Uuid? = null
+        var identCharacteristicUuid: Uuid? = null
+        var l2capCharacteristicUuid: Uuid? = null
         val stateCharacteristicWrites = mutableListOf<Int>()
         val sentMessages = mutableListOf<ByteString>()
         val connectedL2capPsms = mutableListOf<Int>()
@@ -1566,7 +1566,7 @@ class BleTransportTest {
             return true
         }
 
-        override fun startScan(serviceUuid: UUID) {
+        override fun startScan(serviceUuid: Uuid) {
             startScanCalls += 1
             if (scanError != null) {
                 halCallback.onScanFailed(scanError)
@@ -1589,17 +1589,17 @@ class BleTransportTest {
             halCallback.onMtuChanged(mtu, null)
         }
 
-        override fun discoverServices(serviceUuid: UUID) {
+        override fun discoverServices(serviceUuid: Uuid) {
             discoverServicesCalls += 1
             halCallback.onServicesDiscovered(hasTargetService = true, error = null)
         }
 
         override fun discoverCharacteristics(
-            stateCharacteristicUuid: UUID,
-            client2ServerCharacteristicUuid: UUID,
-            server2ClientCharacteristicUuid: UUID,
-            identCharacteristicUuid: UUID?,
-            l2capCharacteristicUuid: UUID?
+            stateCharacteristicUuid: Uuid,
+            client2ServerCharacteristicUuid: Uuid,
+            server2ClientCharacteristicUuid: Uuid,
+            identCharacteristicUuid: Uuid?,
+            l2capCharacteristicUuid: Uuid?
         ) {
             discoverCharacteristicsCalls += 1
             this.stateCharacteristicUuid = stateCharacteristicUuid
@@ -1614,7 +1614,7 @@ class BleTransportTest {
             )
         }
 
-        override fun readCharacteristic(uuid: UUID) {
+        override fun readCharacteristic(uuid: Uuid) {
             when (uuid) {
                 identCharacteristicUuid -> {
                     checkReaderIdentCalls += 1
@@ -1630,12 +1630,12 @@ class BleTransportTest {
             }
         }
 
-        override fun enableNotifications(characteristicUuid: UUID) {
+        override fun enableNotifications(characteristicUuid: Uuid) {
             enableNotificationsCalls += 1
             halCallback.onDescriptorWrite(characteristicUuid, null)
         }
 
-        override fun writeCharacteristic(uuid: UUID, value: ByteString) {
+        override fun writeCharacteristic(uuid: Uuid, value: ByteString) {
             if (uuid == stateCharacteristicUuid && value.size == 1) {
                 stateCharacteristicWrites.add(value[0].toInt())
             } else if (uuid == client2ServerCharacteristicUuid && value.isNotEmpty()) {

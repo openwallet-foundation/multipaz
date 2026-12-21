@@ -29,9 +29,9 @@ import org.multipaz.cbor.DiagnosticOption
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.nfc.NdefRecord
 import org.multipaz.nfc.Nfc
-import org.multipaz.util.UUID
 import org.multipaz.util.fromHex
 import kotlinx.io.bytestring.encodeToByteString
+import kotlin.uuid.Uuid
 
 class MdocConnectionMethodTest {
     @Test
@@ -102,8 +102,8 @@ class MdocConnectionMethodTest {
 
     @Test
     fun testConnectionMethodBle() {
-        val uuidPeripheral = UUID(0U, 1U)
-        val uuidCentral = UUID(123456789U, 987654321U)
+        val uuidPeripheral = Uuid.fromULongs(0U, 1U)
+        val uuidCentral = Uuid.fromULongs(123456789U, 987654321U)
         var cm = MdocConnectionMethodBle(
             true,
             true,
@@ -117,7 +117,7 @@ class MdocConnectionMethodTest {
         assertEquals(uuidPeripheral, decoded.peripheralServerModeUuid)
         assertEquals(uuidCentral, decoded.centralClientModeUuid)
 
-        val uuidBoth = UUID(0U, 2U)
+        val uuidBoth = Uuid.fromULongs(0U, 2U)
         cm = MdocConnectionMethodBle(
             true,
             true,
@@ -138,8 +138,8 @@ class MdocConnectionMethodTest {
                 MdocConnectionMethodBle(
                     supportsPeripheralServerMode = true,
                     supportsCentralClientMode = true,
-                    peripheralServerModeUuid = UUID(0U, 1U),
-                    centralClientModeUuid = UUID(0U, 2U),
+                    peripheralServerModeUuid = Uuid.fromULongs(0U, 1U),
+                    centralClientModeUuid = Uuid.fromULongs(0U, 2U),
                     peripheralServerModePsm = 192,
                     peripheralServerModeMacAddress = ByteString(0x11, 0x22, 0x33, 0x44, 0x55, 0x66)
                 )
@@ -151,7 +151,7 @@ class MdocConnectionMethodTest {
         assertFalse(bleCc.supportsPeripheralServerMode)
         assertTrue(bleCc.supportsCentralClientMode)
         assertNull(bleCc.peripheralServerModeUuid)
-        assertEquals(UUID(0U, 2U), bleCc.centralClientModeUuid)
+        assertEquals(Uuid.fromULongs(0U, 2U), bleCc.centralClientModeUuid)
         assertEquals(192, bleCc.peripheralServerModePsm)
         assertEquals("112233445566", bleCc.peripheralServerModeMacAddress!!.toHexString())
 

@@ -31,7 +31,6 @@ import org.multipaz.mdoc.engagement.DeviceEngagement
 import org.multipaz.mdoc.engagement.buildDeviceEngagement
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.mdoc.sessionencryption.SessionEncryption
-import org.multipaz.util.UUID
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.fromHex
 import org.multipaz.util.toBase64Url
@@ -50,6 +49,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 
 private external interface MockWebBleHarness : JsAny {
     val bluetooth: JsBluetooth
@@ -279,7 +279,7 @@ class BleCentralHalWebTest {
 
     @Test
     fun testReaderQrGattPeripheralRoundTrip() = runTest {
-        val serviceUuid = UUID.fromString("A1B2C3D4-E5F6-4789-ABCD-0123456789EF")
+        val serviceUuid = Uuid.parseHexDash("A1B2C3D4-E5F6-4789-ABCD-0123456789EF")
         val normalizedUuid = serviceUuid.toString().lowercase()
         val harness = jsCreateMockWebBleHarness(normalizedUuid.toJsString())
 
@@ -368,8 +368,8 @@ class BleCentralHalWebTest {
 
     @Test
     fun testDeviceQrGattPeripheralSessionRoundTrip() = runTest {
-        val serviceUuid = UUID.fromString("A1B2C3D4-E5F6-4789-ABCD-0123456789EF")
-        val otherUuid = UUID.fromString("11112222-3333-4444-8555-666677778888")
+        val serviceUuid = Uuid.parseHexDash("A1B2C3D4-E5F6-4789-ABCD-0123456789EF")
+        val otherUuid = Uuid.parseHexDash("11112222-3333-4444-8555-666677778888")
         val normalizedUuid = serviceUuid.toString().lowercase()
         val harness = jsCreateMockWebBleHarness(normalizedUuid.toJsString())
 
@@ -521,7 +521,7 @@ class BleCentralHalWebTest {
 
     @Test
     fun testMdocHolderGattCentralRoundTripAndIdentVerification() = runTest {
-        val serviceUuid = UUID.fromString("B2C3D4E5-F6A1-4789-ABCD-0123456789EF")
+        val serviceUuid = Uuid.parseHexDash("B2C3D4E5-F6A1-4789-ABCD-0123456789EF")
         val normalizedUuid = serviceUuid.toString().lowercase()
         val eSenderKeyBytes = ByteString(byteArrayOf(10, 20, 30, 40, 50))
         val expectedIdent = deriveBleIdent(eSenderKeyBytes)
@@ -621,7 +621,7 @@ class BleCentralHalWebTest {
 
     @Test
     fun testFactoryRejectsUnsupportedModesAndWriteSizes() {
-        val uuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
+        val uuid = Uuid.parseHexDash("00000001-a123-48ce-896b-4c76973373e6")
         assertFailsWith<IllegalArgumentException> {
             WebMdocTransportFactory(maxWriteSize = 19)
         }
@@ -700,7 +700,7 @@ class BleCentralHalWebTest {
 
     @Test
     fun testUnavailableBluetoothAndCancelledChooser() = runTest {
-        val uuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
+        val uuid = Uuid.parseHexDash("00000002-a123-48ce-896b-4c76973373e6")
 
         val unavailableTransport = WebMdocTransportFactory(bluetoothProvider = { null }).createTransport(
             connectionMethod = MdocConnectionMethod.Ble.GattPeripheral(uuid),
@@ -734,7 +734,7 @@ class BleCentralHalWebTest {
 
     @Test
     fun testGracefulCloseDefersDisconnectHandlesRemoteDisconnectAndNewSession() = runTest {
-        val serviceUuid = UUID.fromString("A1B2C3D4-E5F6-4789-ABCD-0123456789EF")
+        val serviceUuid = Uuid.parseHexDash("A1B2C3D4-E5F6-4789-ABCD-0123456789EF")
         val normalizedUuid = serviceUuid.toString().lowercase()
         val senderKey = ByteString(byteArrayOf(1, 2, 3, 4))
 

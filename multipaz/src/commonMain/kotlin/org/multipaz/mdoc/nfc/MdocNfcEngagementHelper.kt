@@ -32,8 +32,8 @@ import org.multipaz.cbor.toDataItem
 import org.multipaz.mdoc.engagement.Capability
 import org.multipaz.mdoc.engagement.buildDeviceEngagement
 import org.multipaz.mdoc.role.MdocRole
-import org.multipaz.util.UUID
 import org.multipaz.util.getUInt16
+import kotlin.uuid.Uuid
 
 /**
  * Helper used for NFC engagement on the mdoc side.
@@ -327,7 +327,7 @@ class MdocNfcEngagementHelper(
             selectedMethod.isMdocPeripheral &&
             selectedMethod.uuid == null
         ) {
-            selectedMethod = selectedMethod.withUuid(UUID.randomUUID())
+            selectedMethod = selectedMethod.withUuid(Uuid.random())
         }
 
         val encodedDeviceEngagement = Cbor.encode(

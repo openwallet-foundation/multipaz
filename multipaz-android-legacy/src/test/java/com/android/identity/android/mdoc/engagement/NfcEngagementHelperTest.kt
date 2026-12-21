@@ -1,5 +1,6 @@
 package com.android.identity.android.mdoc.engagement
 
+import kotlin.uuid.Uuid
 import android.nfc.NdefRecord as AndroidNdefRecord
 import com.android.identity.android.mdoc.transport.DataTransport
 import com.android.identity.android.mdoc.transport.DataTransportBle
@@ -52,7 +53,6 @@ import org.multipaz.nfc.ResponseApdu
 import org.multipaz.nfc.ServiceParameterRecord
 import org.multipaz.nfc.ServiceSelectRecord
 import org.multipaz.nfc.TnepStatusRecord
-import org.multipaz.util.UUID
 import org.multipaz.util.appendUInt16
 import org.multipaz.util.fromHex
 import org.multipaz.util.getUInt16
@@ -87,11 +87,11 @@ class NfcEngagementHelperTest {
         y = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef".fromHex()
     )
 
-    private fun getStaticBleUuid(): UUID =
-        UUID.fromString("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb6")
+    private fun getStaticBleUuid(): Uuid =
+        Uuid.parseHexDash("b3d52ac4-a1b6-4b51-a22e-78ee55ef6eb6")
 
-    private fun getMdocGeneratedBleUuid(): UUID =
-        UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
+    private fun getMdocGeneratedBleUuid(): Uuid =
+        Uuid.parseHexDash("00000002-a123-48ce-896b-4c76973373e6")
 
     private fun getCoreConnectionMethods(): List<CoreMdocConnectionMethod> {
         val bleUuid = getStaticBleUuid()

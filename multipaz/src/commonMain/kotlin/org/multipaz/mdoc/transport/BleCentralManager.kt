@@ -2,17 +2,17 @@ package org.multipaz.mdoc.transport
 
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.mdoc.connectionmethod.BlePeripheralAddress
-import org.multipaz.util.UUID
+import kotlin.uuid.Uuid
 
 internal interface BleCentralManager {
     val incomingMessages: BoundedIncomingMessageQueue
 
     fun setUuids(
-        stateCharacteristicUuid: UUID,
-        client2ServerCharacteristicUuid: UUID,
-        server2ClientCharacteristicUuid: UUID,
-        identCharacteristicUuid: UUID?,
-        l2capUuid: UUID?
+        stateCharacteristicUuid: Uuid,
+        client2ServerCharacteristicUuid: Uuid,
+        server2ClientCharacteristicUuid: Uuid,
+        identCharacteristicUuid: Uuid?,
+        l2capUuid: Uuid?
     )
 
     fun setCallbacks(
@@ -34,13 +34,13 @@ internal interface BleCentralManager {
 
     fun setPeripheralAddress(peripheralAddress: BlePeripheralAddress): Boolean = false
 
-    suspend fun waitForPeripheralWithUuid(uuid: UUID)
+    suspend fun waitForPeripheralWithUuid(uuid: Uuid)
 
     suspend fun connectToPeripheral()
 
     suspend fun requestMtu()
 
-    suspend fun peripheralDiscoverServices(uuid: UUID)
+    suspend fun peripheralDiscoverServices(uuid: Uuid)
 
     suspend fun peripheralDiscoverCharacteristics()
 

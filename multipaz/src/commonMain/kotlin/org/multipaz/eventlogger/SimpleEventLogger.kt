@@ -15,11 +15,11 @@ import org.multipaz.cbor.DataItem
 import org.multipaz.storage.Storage
 import org.multipaz.storage.StorageTable
 import org.multipaz.storage.StorageTableSpec
-import org.multipaz.util.UUID
 import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
+import kotlin.uuid.Uuid
 
 private const val TAG = "SimpleEventLogger"
 
@@ -112,7 +112,7 @@ class SimpleEventLogger(
 
         // The ISO-8601 string representation of Instant sorts lexically in chronological order.
         // Appending a UUID ensures uniqueness for events occurring at the exact same millisecond.
-        val key = "$now-${UUID.randomUUID()}"
+        val key = "$now-${Uuid.random()}"
 
         val eventWithTimestamp = event.copy(
             identifier = key,

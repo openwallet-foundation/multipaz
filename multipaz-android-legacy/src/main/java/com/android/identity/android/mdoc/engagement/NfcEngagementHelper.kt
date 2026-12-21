@@ -24,11 +24,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.util.Logger
-import org.multipaz.util.UUID
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.Arrays
 import java.util.concurrent.Executor
+import kotlin.uuid.Uuid
 
 /**
  * Helper used for NFC engagement.
@@ -95,7 +95,7 @@ class NfcEngagementHelper private constructor(
     private var negotiatedHandoverState = NEGOTIATED_HANDOVER_STATE_NOT_STARTED
     private var selectedNfcFile: ByteArray? = null
     private var testingDoNotStartTransports = false
-    private var testingUuidGenerator: (() -> UUID)? = null
+    private var testingUuidGenerator: (() -> Uuid)? = null
 
     /**
      * Close all transports currently being listened on.
@@ -123,7 +123,7 @@ class NfcEngagementHelper private constructor(
         testingDoNotStartTransports = true
     }
 
-    internal fun testingSetUuidGenerator(uuidGenerator: () -> UUID) {
+    internal fun testingSetUuidGenerator(uuidGenerator: () -> Uuid) {
         testingUuidGenerator = uuidGenerator
     }
 
@@ -669,7 +669,7 @@ class NfcEngagementHelper private constructor(
             // Per ISO/IEC 18013-5 clause 8.3.3.1.1.2 / Second Edition clause 11.1.3, when the
             // reader offers mdoc peripheral mode without a UUID in Handover Request, the mdoc
             // generates the UUID and includes it in Handover Select.
-            val generatedUuid = testingUuidGenerator?.invoke() ?: UUID.randomUUID()
+            val generatedUuid = testingUuidGenerator?.invoke() ?: Uuid.random()
             method = method.copy(peripheralServerModeUuid = generatedUuid)
         }
         val listWithSelectedConnectionMethod = mutableListOf<MdocConnectionMethod>()

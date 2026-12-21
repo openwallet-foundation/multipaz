@@ -3,11 +3,11 @@ package org.multipaz.mdoc.transport
 import kotlinx.coroutines.test.runTest
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod
 import org.multipaz.mdoc.role.MdocRole
-import org.multipaz.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlin.uuid.Uuid
 
 class MdocTransportFactoryJvmTest {
     @Test
@@ -42,7 +42,7 @@ class MdocTransportFactoryJvmTest {
         assertTrue(nfcReader is NfcTransportMdocReader)
         nfcReader.close()
 
-        val bleUuid = UUID.randomUUID()
+        val bleUuid = Uuid.random()
         val bleMethod = MdocConnectionMethod.Ble.GattCentral(uuid = bleUuid)
         val err = assertFailsWith<IllegalArgumentException> {
             MdocTransportFactory.Default.createTransport(

@@ -52,7 +52,6 @@ import org.multipaz.mdoc.mso.MobileSecurityObject
 import org.multipaz.mdoc.util.MdocUtil
 import org.multipaz.mpzpass.MpzPass
 import org.multipaz.mpzpass.MpzPassIsoMdoc
-import org.multipaz.util.UUID
 import org.multipaz.util.fromBase64
 import org.multipaz.util.fromHex
 import org.multipaz.util.toBase64
@@ -89,6 +88,7 @@ import web.html.HTMLAnchorElement
 import web.html.HTMLCanvasElement
 import web.html.InputType
 import web.url.URL
+import kotlin.uuid.Uuid
 
 private val mpzPassPrettyJson = Json { prettyPrint = true }
 
@@ -383,7 +383,7 @@ internal suspend fun createMpzPassBytes(config: MpzPassCreationConfig): ByteArra
         }
 
         val mpzPass = MpzPass(
-            uniqueId = config.uniqueId.ifEmpty { UUID.randomUUID().toString() },
+            uniqueId = config.uniqueId.ifEmpty { Uuid.random().toString() },
             version = config.version,
             updateUrl = config.updateUrl?.trim()?.ifEmpty { null },
             userAuthenticationRequired = config.userAuthenticationRequired,
@@ -411,7 +411,7 @@ internal suspend fun createMpzPassBytes(config: MpzPassCreationConfig): ByteArra
 private data class Tuple4<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
 data class EditableDataElement(
-    val id: String = UUID.randomUUID().toString(),
+    val id: String = Uuid.random().toString(),
     var identifier: String,
     var type: String, // "string", "int", "bool", "full_date", "cbor_hex", "raw_file"
     var value: String,
@@ -420,7 +420,7 @@ data class EditableDataElement(
 )
 
 data class EditableNamespace(
-    val id: String = UUID.randomUUID().toString(),
+    val id: String = Uuid.random().toString(),
     var name: String,
     var elements: MutableList<EditableDataElement> = mutableListOf()
 )
@@ -429,7 +429,7 @@ val MpzPassCreatorComponent = FC {
     // Pass Metadata
     var passName by useState("Erika's Driving License")
     var passTypeName by useState("Utopia Driving License")
-    var uniqueId by useState(UUID.randomUUID().toString())
+    var uniqueId by useState(Uuid.random().toString())
     var versionStr by useState("0")
     var updateUrl by useState("")
     var userAuthenticationRequired by useState(false)
@@ -810,7 +810,7 @@ val MpzPassCreatorComponent = FC {
                                 fontSize = 13.px
                                 hover { background = Color("#475569") }
                             }
-                            onClick = { uniqueId = UUID.randomUUID().toString() }
+                            onClick = { uniqueId = Uuid.random().toString() }
                             +"🎲 New UUID"
                         }
                     }

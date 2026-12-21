@@ -24,6 +24,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
+import kotlin.uuid.Uuid
 import org.multipaz.mdoc.connectionmethod.MdocConnectionMethod as CoreMdocConnectionMethod
 import org.multipaz.mdoc.engagement.buildDeviceEngagement
 import org.multipaz.mdoc.role.MdocRole
@@ -34,7 +35,6 @@ import org.multipaz.nfc.CommandApdu
 import org.multipaz.nfc.NdefMessage
 import org.multipaz.nfc.NdefRecord
 import org.multipaz.nfc.Nfc
-import org.multipaz.util.UUID
 import org.multipaz.util.getUInt16
 import org.multipaz.util.putUInt16
 import org.robolectric.RobolectricTestRunner
@@ -183,7 +183,7 @@ class LegacyNfcReaderApduLengthTest {
     fun testVerificationHelperStaticHandoverRespectsMaxTransceiveLengthAndMle() {
         val context = RuntimeEnvironment.getApplication()
         val eDeviceKey = runBlocking { Crypto.createEcPrivateKey(EcCurve.P256).publicKey }
-        val bleUuid = UUID(1UL, 2UL)
+        val bleUuid = Uuid.fromULongs(1UL, 2UL)
         val staticMethods = listOf(
             MdocConnectionMethodBle(true, true, bleUuid, bleUuid),
             MdocConnectionMethodNfc(0xffff, 0x10000),
@@ -270,7 +270,7 @@ class LegacyNfcReaderApduLengthTest {
     fun testVerificationHelperNegotiatedHandoverRespectsMaxTransceiveLengthAndMlcMle() {
         val context = RuntimeEnvironment.getApplication()
         val eDeviceKey = runBlocking { Crypto.createEcPrivateKey(EcCurve.P256).publicKey }
-        val bleUuid = UUID(3UL, 4UL)
+        val bleUuid = Uuid.fromULongs(3UL, 4UL)
         val transportOptions = DataTransportOptions.Builder().build()
 
         val scenarios = listOf(

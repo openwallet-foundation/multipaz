@@ -7,7 +7,6 @@ import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Tagged
 import org.multipaz.mdoc.role.MdocRole
-import org.multipaz.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -15,10 +14,11 @@ import kotlin.test.assertIs
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.uuid.Uuid
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class BluetoothExceptionsTest {
-    private val testUuid = UUID.fromString("00001234-0000-1000-8000-00805f9b34fb")
+    private val testUuid = Uuid.parseHexDash("00001234-0000-1000-8000-00805f9b34fb")
     private val senderKey = Cbor.encode(Tagged(24, Bstr(ByteString(1, 2, 3, 4))))
 
     @Test
@@ -315,24 +315,24 @@ class BluetoothExceptionsTest {
         override fun closeL2capServer() {}
 
         override fun setupGattServerAndAddService(
-            serviceUuid: UUID,
-            stateCharacteristicUuid: UUID,
-            client2ServerCharacteristicUuid: UUID,
-            server2ClientCharacteristicUuid: UUID,
-            identCharacteristicUuid: UUID?,
-            l2capCharacteristicUuid: UUID?,
+            serviceUuid: Uuid,
+            stateCharacteristicUuid: Uuid,
+            client2ServerCharacteristicUuid: Uuid,
+            server2ClientCharacteristicUuid: Uuid,
+            identCharacteristicUuid: Uuid?,
+            l2capCharacteristicUuid: Uuid?,
             encodedL2capPsm: ByteString?,
         ) {
             callback.onServiceAdded(null)
         }
 
-        override fun startAdvertising(serviceUuid: UUID) {
+        override fun startAdvertising(serviceUuid: Uuid) {
             callback.onAdvertisingStarted(null)
         }
 
         override fun stopAdvertising() {}
         override fun sendReadResponse(requestId: Int, statusSuccess: Boolean, value: ByteString) {}
-        override fun notifyCharacteristicChanged(uuid: UUID, value: ByteString) {}
+        override fun notifyCharacteristicChanged(uuid: Uuid, value: ByteString) {}
         override fun close() {
             closeCalls++
         }
@@ -365,7 +365,7 @@ class BluetoothExceptionsTest {
             callback.onPowerOn(powerOnError)
         }
 
-        override fun startScan(serviceUuid: UUID) {
+        override fun startScan(serviceUuid: Uuid) {
             startScanCalls++
             if (scanError != null) {
                 callback.onScanFailed(scanError)
@@ -389,16 +389,16 @@ class BluetoothExceptionsTest {
             callback.onMtuChanged(mtu, mtuError)
         }
 
-        override fun discoverServices(serviceUuid: UUID) {
+        override fun discoverServices(serviceUuid: Uuid) {
             callback.onServicesDiscovered(discoverServicesError == null, discoverServicesError)
         }
 
         override fun discoverCharacteristics(
-            stateCharacteristicUuid: UUID,
-            client2ServerCharacteristicUuid: UUID,
-            server2ClientCharacteristicUuid: UUID,
-            identCharacteristicUuid: UUID?,
-            l2capCharacteristicUuid: UUID?,
+            stateCharacteristicUuid: Uuid,
+            client2ServerCharacteristicUuid: Uuid,
+            server2ClientCharacteristicUuid: Uuid,
+            identCharacteristicUuid: Uuid?,
+            l2capCharacteristicUuid: Uuid?,
         ) {
             callback.onCharacteristicsDiscovered(
                 maxWriteSize = null,
@@ -408,15 +408,15 @@ class BluetoothExceptionsTest {
             )
         }
 
-        override fun readCharacteristic(uuid: UUID) {
+        override fun readCharacteristic(uuid: Uuid) {
             callback.onCharacteristicRead(uuid, null, readCharacteristicError)
         }
 
-        override fun enableNotifications(characteristicUuid: UUID) {
+        override fun enableNotifications(characteristicUuid: Uuid) {
             callback.onDescriptorWrite(characteristicUuid, enableNotificationsError)
         }
 
-        override fun writeCharacteristic(uuid: UUID, value: ByteString) {
+        override fun writeCharacteristic(uuid: Uuid, value: ByteString) {
             callback.onCharacteristicWrite(uuid, writeCharacteristicError)
         }
 

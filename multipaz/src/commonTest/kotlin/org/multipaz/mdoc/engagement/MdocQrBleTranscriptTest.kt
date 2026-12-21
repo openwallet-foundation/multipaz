@@ -73,7 +73,6 @@ import org.multipaz.securearea.software.SoftwareSecureArea
 import org.multipaz.storage.ephemeral.EphemeralStorage
 import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.Constants
-import org.multipaz.util.UUID
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.fromHex
 import org.multipaz.util.toBase64Url
@@ -87,6 +86,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 
 /**
  * Deterministic golden transcript tests for ISO/IEC 18013-5 Second Edition Device QR
@@ -506,7 +506,7 @@ class MdocQrBleTranscriptTest {
     @Test
     fun testGoldenDeviceQrGattCentralOnly() = runTest {
         val eDeviceKey = getAnnexDEDeviceKey()
-        val centralUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
+        val centralUuid = Uuid.parseHexDash("00000001-a123-48ce-896b-4c76973373e6")
         val bleMethod = MdocConnectionMethod.Ble.GattCentral(
             uuid = centralUuid,
         )
@@ -564,7 +564,7 @@ class MdocQrBleTranscriptTest {
     @Test
     fun testGoldenDeviceQrGattPeripheralWithAddress() = runTest {
         val eDeviceKey = getAnnexDEDeviceKey()
-        val peripheralUuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
+        val peripheralUuid = Uuid.parseHexDash("00000002-a123-48ce-896b-4c76973373e6")
         val mdocAddress = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex())
         assertEquals(BleAddressType.RANDOM, mdocAddress.addressType)
         assertEquals("2828378b1228", mdocAddress.address.toHex())
@@ -628,7 +628,7 @@ class MdocQrBleTranscriptTest {
     @Test
     fun testGoldenDeviceQrGattAndDirectL2capPeripheral() = runTest {
         val eDeviceKey = getAnnexDEDeviceKey()
-        val peripheralUuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
+        val peripheralUuid = Uuid.parseHexDash("00000002-a123-48ce-896b-4c76973373e6")
         val deItem = buildDeviceEngagement(eDeviceKey = eDeviceKey.publicKey) {
             addConnectionMethod(
                 MdocConnectionMethod.Ble.DirectL2capPeripheral(
@@ -705,8 +705,8 @@ class MdocQrBleTranscriptTest {
     @Test
     fun testGoldenDeviceQrDualRoleCombined() = runTest {
         val eDeviceKey = getAnnexDEDeviceKey()
-        val centralUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
-        val peripheralUuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
+        val centralUuid = Uuid.parseHexDash("00000001-a123-48ce-896b-4c76973373e6")
+        val peripheralUuid = Uuid.parseHexDash("00000002-a123-48ce-896b-4c76973373e6")
         val advertisedMethods = listOf(
             MdocConnectionMethod.Ble.DirectL2capPeripheral(
                 uuid = peripheralUuid,
@@ -787,7 +787,7 @@ class MdocQrBleTranscriptTest {
     @Test
     fun testGoldenReaderQrGattCentralOnly() = runTest {
         val eReaderKey = getAnnexDEReaderKey()
-        val centralUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
+        val centralUuid = Uuid.parseHexDash("00000001-a123-48ce-896b-4c76973373e6")
         val readerMethod = MdocConnectionMethod.Ble.GattCentral(
             uuid = centralUuid,
         )
@@ -839,7 +839,7 @@ class MdocQrBleTranscriptTest {
     @Test
     fun testGoldenReaderQrGattPeripheralOnly() = runTest {
         val eReaderKey = getAnnexDEReaderKey()
-        val peripheralUuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
+        val peripheralUuid = Uuid.parseHexDash("00000002-a123-48ce-896b-4c76973373e6")
         val readerMethod = MdocConnectionMethod.Ble.GattPeripheral(
             uuid = peripheralUuid,
         )
@@ -891,7 +891,7 @@ class MdocQrBleTranscriptTest {
     @Test
     fun testGoldenReaderQrGattAndDirectL2capCentral() = runTest {
         val eReaderKey = getAnnexDEReaderKey()
-        val centralUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
+        val centralUuid = Uuid.parseHexDash("00000001-a123-48ce-896b-4c76973373e6")
         val reItem = buildReaderEngagement(eReaderKey = eReaderKey.publicKey) {
             addConnectionMethod(
                 MdocConnectionMethod.Ble.DirectL2capCentral(
@@ -959,8 +959,8 @@ class MdocQrBleTranscriptTest {
     @Test
     fun testGoldenReaderQrDualRoleCombined() = runTest {
         val eReaderKey = getAnnexDEReaderKey()
-        val centralUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
-        val peripheralUuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
+        val centralUuid = Uuid.parseHexDash("00000001-a123-48ce-896b-4c76973373e6")
+        val peripheralUuid = Uuid.parseHexDash("00000002-a123-48ce-896b-4c76973373e6")
         val readerMethods = listOf(
             MdocConnectionMethod.Ble.GattPeripheral(
                 uuid = peripheralUuid,

@@ -25,7 +25,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
-import org.multipaz.util.UUID
+import kotlin.uuid.Uuid
 
 class EngagementGeneratorTest {
     @Test
@@ -47,7 +47,7 @@ class EngagementGeneratorTest {
     @Test
     fun testDeviceEngagementQrBleCentralClientMode() = runBlocking {
         val eSenderKey = Crypto.createEcPrivateKey(EcCurve.P256)
-        val uuid = UUID.randomUUID()
+        val uuid = Uuid.random()
         val eg = EngagementGenerator(
             eSenderKey.publicKey,
             EngagementGenerator.ENGAGEMENT_VERSION_1_0

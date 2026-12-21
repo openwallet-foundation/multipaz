@@ -18,11 +18,11 @@ import org.multipaz.mdoc.engagement.buildDeviceEngagement
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.mdoc.transport.BleCentralConfig
 import org.multipaz.mdoc.transport.MdocTransportOptions
-import org.multipaz.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 
 class LinuxHciSocketPacketIoTest {
     /**
@@ -64,7 +64,7 @@ class LinuxHciSocketPacketIoTest {
                         }
                     }
 
-                    val serviceUuid = UUID.randomUUID()
+                    val serviceUuid = Uuid.random()
                     val eSenderKey = Crypto.createEcPrivateKey(EcCurve.P256).use {
                         buildDeviceEngagement(it.publicKey) {}.eDeviceKeyBytes
                     }

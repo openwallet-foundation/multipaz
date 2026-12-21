@@ -51,7 +51,6 @@ import org.multipaz.tools.frontend.mainScope
 import org.multipaz.tools.frontend.onMaxWidth
 import org.multipaz.tools.frontend.useIsCompactViewport
 import org.multipaz.trustmanagement.TrustEntry
-import org.multipaz.util.UUID
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.fromHex
 import org.multipaz.util.toBase64Url
@@ -89,6 +88,7 @@ import web.cssom.px
 import kotlin.js.JSON
 import kotlin.js.Promise
 import kotlin.time.Clock
+import kotlin.uuid.Uuid
 
 val Iso180135VerifierComponent: FC<Props> = FC {
     val docTypeRepo = react.useMemo(emptyArray<Any?>()) { createVerifierDocTypeRepository() }
@@ -551,7 +551,7 @@ val Iso180135VerifierComponent: FC<Props> = FC {
                     }
                     VerifierTransport.PROXIMITY_BLE_READER_QR -> {
                         val key = getPreviewSessionKey(sessionEncryptionCurve) { cancelled }
-                        val sampleUuid = UUID.fromString("00000000-0000-4000-8000-000000000000")
+                        val sampleUuid = Uuid.parseHexDash("00000000-0000-4000-8000-000000000000")
                         val sampleEngagement = buildReaderEngagement(
                             eReaderKey = key.publicKey,
                             version = "1.1",

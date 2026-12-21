@@ -27,7 +27,6 @@ import org.multipaz.mdoc.transport.MdocTransport
 import org.multipaz.mdoc.transport.MdocTransportOptions
 import org.multipaz.mdoc.transport.MdocTransportStats
 import org.multipaz.mdoc.transport.TransportWarningCode
-import org.multipaz.util.UUID
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -38,6 +37,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 
 /**
  * End-to-end integration and fault-injection stress tests combining the real Android OS Bluetooth
@@ -130,7 +130,7 @@ class AndroidEmulatorBleRetryTest {
             l2capRetryMaxDelay = 600.milliseconds,
         ),
     ): Pair<MdocTransportStats, MdocTransportStats> = coroutineScope {
-        val serviceUuid = UUID.randomUUID()
+        val serviceUuid = Uuid.random()
         val initialPeripheralMethod = when {
             centralClientMode && directL2capInEngagement ->
                 MdocConnectionMethod.Ble.DirectL2capCentral(uuid = serviceUuid)
@@ -217,7 +217,7 @@ class AndroidEmulatorBleRetryTest {
         useL2cap: Boolean,
         centralClientMode: Boolean = false,
     ): Pair<MdocTransportStats, MdocTransportStats> = coroutineScope {
-        val serviceUuid = UUID.randomUUID()
+        val serviceUuid = Uuid.random()
         val connectionMethod = if (centralClientMode) {
             MdocConnectionMethod.Ble.GattCentral(uuid = serviceUuid)
         } else {

@@ -39,8 +39,8 @@ import org.multipaz.presentment.PresentmentSource
 import org.multipaz.prompt.PromptModel
 import org.multipaz.testapp.TestAppConfiguration
 import org.multipaz.testapp.TestAppSettingsModel
-import org.multipaz.util.UUID
 import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 
 private const val TAG = "IsoMdocProximitySharingScreen"
 
@@ -129,7 +129,7 @@ fun IsoMdocProximitySharingScreen(
                             )
                             Button(onClick = {
                                 val connectionMethods = mutableListOf<MdocConnectionMethod>()
-                                val bleUuid = UUID.randomUUID()
+                                val bleUuid = Uuid.random()
                                 if (settingsModel.presentmentBleCentralClientModeEnabled.value) {
                                     connectionMethods.add(
                                         MdocConnectionMethod.Ble.GattCentral(uuid = bleUuid)

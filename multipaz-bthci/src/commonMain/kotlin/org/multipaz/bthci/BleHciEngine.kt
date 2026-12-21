@@ -22,12 +22,14 @@ import kotlinx.io.bytestring.ByteString
 import org.multipaz.crypto.Crypto
 import org.multipaz.mdoc.transport.BleL2capChannel
 import org.multipaz.util.Logger
-import org.multipaz.util.UUID
+import org.multipaz.util.fromByteString
+import org.multipaz.util.toByteString
 import kotlin.concurrent.Volatile
 import kotlin.math.min
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 
 internal object BleHciConstants {
     // H4 Packet Indicators
@@ -179,21 +181,21 @@ internal fun nextNonZeroL2capIdentifier(counter: HciAtomicInt): Int {
     }
 }
 
-internal fun UUID.toLittleEndianBytes(): ByteArray = toByteString().toByteArray().reversedArray()
+internal fun Uuid.toLittleEndianBytes(): ByteArray = toByteString().toByteArray().reversedArray()
 
-internal fun uuidFromLittleEndianBytes(bytes: ByteArray, offset: Int = 0): UUID {
+internal fun uuidFromLittleEndianBytes(bytes: ByteArray, offset: Int = 0): Uuid {
     val be = ByteArray(16)
     for (i in 0 until 16) {
         be[i] = bytes[offset + 15 - i]
     }
-    return UUID.fromByteString(ByteString(be))
+    return Uuid.fromByteString(ByteString(be))
 }
 
 /**
  * Checks whether an Advertising Data (AD) payload contains a 128-bit Service UUID (`0x06` or `0x07`)
  * matching [targetUuid].
  */
-internal fun adDataContainsServiceUuid(adData: ByteArray, offset: Int, length: Int, targetUuid: UUID): Boolean {
+internal fun adDataContainsServiceUuid(adData: ByteArray, offset: Int, length: Int, targetUuid: Uuid): Boolean {
     val targetLe = targetUuid.toLittleEndianBytes()
     var pos = offset
     val end = min(adData.size, offset + length)

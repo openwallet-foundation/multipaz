@@ -37,7 +37,6 @@ import org.multipaz.presentment.SimplePresentmentSource
 import org.multipaz.tools.frontend.mainScope
 import org.multipaz.tools.frontend.verifier.QrCodeSvg
 import org.multipaz.tools.frontend.verifier.VerifierColors
-import org.multipaz.util.UUID
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
 import react.FC
@@ -72,9 +71,10 @@ import web.cssom.pct
 import web.cssom.px
 import web.html.HTMLInputElement
 import web.html.InputType
+import kotlin.uuid.Uuid
 
 internal data class BleDeviceEngagementSession(
-    val serviceUuid: UUID,
+    val serviceUuid: Uuid,
     val eDeviceKey: EcPrivateKey,
     val deviceEngagement: DeviceEngagement,
     val deviceEngagementItem: DataItem,
@@ -89,7 +89,7 @@ internal data class BleDeviceEngagementSession(
  */
 internal fun createBleDeviceEngagementSession(
     eDeviceKey: EcPrivateKey,
-    serviceUuid: UUID = UUID.randomUUID(),
+    serviceUuid: Uuid = Uuid.random(),
 ): BleDeviceEngagementSession {
     val engagement = buildDeviceEngagement(
         eDeviceKey = eDeviceKey.publicKey,

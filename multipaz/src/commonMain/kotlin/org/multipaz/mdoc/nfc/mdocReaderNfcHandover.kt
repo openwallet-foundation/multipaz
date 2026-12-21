@@ -35,10 +35,10 @@ import org.multipaz.nfc.ServiceParameterRecord
 import org.multipaz.nfc.ServiceSelectRecord
 import org.multipaz.nfc.TnepStatusRecord
 import org.multipaz.util.Logger
-import org.multipaz.util.UUID
 import org.multipaz.util.getUInt16
 import org.multipaz.util.toHex
 import kotlin.random.Random
+import kotlin.uuid.Uuid
 
 private const val TAG = "mdocReaderNfcHandover"
 
@@ -335,7 +335,7 @@ suspend fun mdocReaderNfcHandover(
     )
 }
 
-private fun extractBleUuid(methods: List<MdocConnectionMethod>): UUID? {
+private fun extractBleUuid(methods: List<MdocConnectionMethod>): Uuid? {
     for (cm in methods) {
         if (cm is MdocConnectionMethod.Ble && cm.isMdocCentral && cm.uuid != null) {
             return cm.uuid
@@ -485,7 +485,7 @@ private fun generateHandoverRequestMessage(
 @OptIn(ExperimentalStdlibApi::class)
 private fun parseHandoverSelectMessage(
     message: NdefMessage,
-    uuid: UUID?,
+    uuid: Uuid?,
 ): Pair<ByteString, List<MdocConnectionMethod>> {
     var hasHandoverSelectRecord = false
     val recordsById = message.records.associateBy { it.id.decodeToString() }

@@ -33,7 +33,6 @@ import com.android.identity.mdoc.connectionmethod.MdocConnectionMethodBle
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethodNfc
 import com.android.identity.mdoc.connectionmethod.MdocConnectionMethodWifiAware
 import com.android.identity.mdoc.engagement.EngagementParser
-import org.multipaz.util.UUID
 import org.multipaz.util.toHex
 import org.junit.Assert
 import org.junit.Before
@@ -44,6 +43,7 @@ import java.security.Security
 import java.util.Arrays
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
+import kotlin.uuid.Uuid
 
 class NfcEnagementHelperTest {
     // Do NOT add BouncyCastle at setup time - we want to run tests against the normal AndroidOpenSSL JCA provider
@@ -73,7 +73,7 @@ class NfcEnagementHelperTest {
 
         // Include all ConnectionMethods that can exist in OOB data
         val connectionMethods: MutableList<MdocConnectionMethod> = ArrayList()
-        val bleUuid = UUID.randomUUID()
+        val bleUuid = Uuid.random()
         connectionMethods.add(
             MdocConnectionMethodBle(
                 true,
@@ -209,7 +209,7 @@ class NfcEnagementHelperTest {
 
         // Include all ConnectionMethods that can exist in OOB data
         val connectionMethods: MutableList<MdocConnectionMethod> = ArrayList()
-        val bleUuid = UUID.randomUUID()
+        val bleUuid = Uuid.random()
         connectionMethods.add(
             MdocConnectionMethodBle(
                 true,

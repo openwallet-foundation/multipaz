@@ -92,7 +92,6 @@ import org.multipaz.securearea.software.SoftwareCreateKeySettings
 import org.multipaz.securearea.software.SoftwareSecureArea
 import org.multipaz.storage.ephemeral.EphemeralStorage
 import org.multipaz.util.Constants
-import org.multipaz.util.UUID
 import org.multipaz.util.truncateToWholeSeconds
 import kotlin.concurrent.Volatile
 import kotlin.test.AfterTest
@@ -110,6 +109,7 @@ import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 
 /**
  * Unit tests for [MdocNdefService] and [MdocNfcCceService] verifying NFC engagement,
@@ -799,7 +799,7 @@ class MdocNfcServiceTest {
             }
 
             val bleMethod = MdocConnectionMethod.Ble.GattCentral(
-                uuid = UUID.randomUUID(),
+                uuid = Uuid.random(),
             )
 
             fun buildSettings() = MdocNfcCceService.Settings(
@@ -923,7 +923,7 @@ class MdocNfcServiceTest {
             }
 
             val bleMethod = MdocConnectionMethod.Ble.GattCentral(
-                uuid = UUID.randomUUID(),
+                uuid = Uuid.random(),
             )
 
             fun buildSettings() = MdocNdefService.Settings(
@@ -1164,7 +1164,7 @@ class MdocNfcServiceTest {
             service2.start()
 
             val bleMethod = MdocConnectionMethod.Ble.GattCentral(
-                uuid = UUID.randomUUID(),
+                uuid = Uuid.random(),
             )
 
             try {
@@ -2132,7 +2132,7 @@ class MdocNfcServiceTest {
 
                 // 3. Tap 2 (NFCv2 BLE handover) -> supersedes cross1 and opens cross2 in MdocNfcCceService
                 val bleMethod = MdocConnectionMethod.Ble.GattCentral(
-                    uuid = UUID.randomUUID(),
+                    uuid = Uuid.random(),
                 )
                 assertNotNull(
                     mdocReaderNfcHandover(
@@ -2349,7 +2349,7 @@ class MdocNfcServiceTest {
 
             try {
                 val bleMethod = MdocConnectionMethod.Ble.GattCentral(
-                    uuid = UUID.randomUUID(),
+                    uuid = Uuid.random(),
                 )
                 val handover = mdocReaderNfcHandover(
                     tag = tag1,

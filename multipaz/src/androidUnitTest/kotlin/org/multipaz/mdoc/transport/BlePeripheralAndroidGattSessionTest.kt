@@ -6,13 +6,13 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
-import org.multipaz.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.uuid.Uuid
 
 class BlePeripheralAndroidGattSessionTest {
 
@@ -26,15 +26,15 @@ class BlePeripheralAndroidGattSessionTest {
     )
 
     private class Harness(
-        val stateUuid: UUID = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6"),
-        val c2sUuid: UUID = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6"),
-        val s2cUuid: UUID = UUID.fromString("00000003-a123-48ce-896b-4c76973373e6"),
-        val identUuid: UUID = UUID.fromString("00000008-a123-48ce-896b-4c76973373e6"),
+        val stateUuid: Uuid = Uuid.parseHexDash("00000001-a123-48ce-896b-4c76973373e6"),
+        val c2sUuid: Uuid = Uuid.parseHexDash("00000002-a123-48ce-896b-4c76973373e6"),
+        val s2cUuid: Uuid = Uuid.parseHexDash("00000003-a123-48ce-896b-4c76973373e6"),
+        val identUuid: Uuid = Uuid.parseHexDash("00000008-a123-48ce-896b-4c76973373e6"),
     ) {
         val responses = mutableListOf<ResponseRecord>()
         val mtuEvents = mutableListOf<Int>()
-        val readRequests = mutableListOf<Pair<Int, UUID>>()
-        val writeRequests = mutableListOf<Pair<UUID, ByteString>>()
+        val readRequests = mutableListOf<Pair<Int, Uuid>>()
+        val writeRequests = mutableListOf<Pair<Uuid, ByteString>>()
         val notificationSentErrors = mutableListOf<Throwable?>()
         var disconnectCount = 0
         val closeCoordinatorMtus = mutableListOf<String>()
@@ -537,12 +537,12 @@ class BlePeripheralAndroidGattSessionTest {
     fun endToEndWithBlePeripheralManagerImplRoutesNotificationsToReaderWithNegotiatedMtu() = runTest {
         val smartwatch = FakePeer("AA:BB:CC:DD:EE:01")
         val reader = FakePeer("F7:31:41:60:19:BD")
-        val serviceUuid = UUID.fromString("c3b5ef9d-1f79-e679-1581-ba1ec4a476aa")
-        val stateUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
-        val c2sUuid = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
-        val s2cUuid = UUID.fromString("00000003-a123-48ce-896b-4c76973373e6")
+        val serviceUuid = Uuid.parseHexDash("c3b5ef9d-1f79-e679-1581-ba1ec4a476aa")
+        val stateUuid = Uuid.parseHexDash("00000001-a123-48ce-896b-4c76973373e6")
+        val c2sUuid = Uuid.parseHexDash("00000002-a123-48ce-896b-4c76973373e6")
+        val s2cUuid = Uuid.parseHexDash("00000003-a123-48ce-896b-4c76973373e6")
 
-        val sentNotifications = mutableListOf<Triple<FakePeer, UUID, ByteString>>()
+        val sentNotifications = mutableListOf<Triple<FakePeer, Uuid, ByteString>>()
         lateinit var halCallback: BlePeripheralHal.Callback
         lateinit var gattSession: AndroidBlePeripheralGattSession<FakePeer>
 
@@ -564,7 +564,7 @@ class BlePeripheralAndroidGattSessionTest {
                         )
                     },
                     onNotificationSentCallback = { error ->
-                        halCallback.onNotificationSent(UUID(0UL, 0UL), error)
+                        halCallback.onNotificationSent(Uuid.fromULongs(0UL, 0UL), error)
                     },
                     onCentralDisconnectedCallback = {
                         halCallback.onCentralDisconnected()
@@ -583,19 +583,19 @@ class BlePeripheralAndroidGattSessionTest {
             override fun closeL2capServer() {}
 
             override fun setupGattServerAndAddService(
-                serviceUuid: UUID,
-                stateCharacteristicUuid: UUID,
-                client2ServerCharacteristicUuid: UUID,
-                server2ClientCharacteristicUuid: UUID,
-                identCharacteristicUuid: UUID?,
-                l2capCharacteristicUuid: UUID?,
+                serviceUuid: Uuid,
+                stateCharacteristicUuid: Uuid,
+                client2ServerCharacteristicUuid: Uuid,
+                server2ClientCharacteristicUuid: Uuid,
+                identCharacteristicUuid: Uuid?,
+                l2capCharacteristicUuid: Uuid?,
                 encodedL2capPsm: ByteString?
             ) {
                 gattSession.reset(stateCharacteristicUuid = stateCharacteristicUuid)
                 halCallback.onServiceAdded(null)
             }
 
-            override fun startAdvertising(serviceUuid: UUID) {
+            override fun startAdvertising(serviceUuid: Uuid) {
                 halCallback.onAdvertisingStarted(null)
             }
 
@@ -605,7 +605,7 @@ class BlePeripheralAndroidGattSessionTest {
                 gattSession.sendReadResponse(requestId, statusSuccess, value)
             }
 
-            override fun notifyCharacteristicChanged(uuid: UUID, value: ByteString) {
+            override fun notifyCharacteristicChanged(uuid: Uuid, value: ByteString) {
                 val peer = checkNotNull(gattSession.connectedPeer) { "connectedPeer is null" }
                 sentNotifications.add(Triple(peer, uuid, value))
                 gattSession.onNotificationSent(peer, BluetoothGatt.GATT_SUCCESS)

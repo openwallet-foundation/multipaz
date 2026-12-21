@@ -54,10 +54,10 @@ import org.multipaz.presentment.classifyPresentmentException
 import org.multipaz.prompt.PromptModel
 import org.multipaz.util.Constants
 import org.multipaz.util.Logger
-import org.multipaz.util.UUID
 import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlin.time.Instant
+import kotlin.uuid.Uuid
 
 /**
  * Base class for implementing NFC Concurrent Channel Engagement (CCE) according to ISO/IEC 18013-5 Second Edition.
@@ -463,7 +463,7 @@ abstract class MdocNfcCceService : MdocNfcPresentmentService() {
                             prevJob.cancel(TransactionSupersededException())
                             prevJob.join()
                         }
-                        val uuid = chosen.uuid ?: UUID.randomUUID()
+                        val uuid = chosen.uuid ?: Uuid.random()
                         val methodToAdvertise = chosen.copy(uuid = uuid)
                         val secondaryTransport = settings.transportFactory.createTransport(
                             connectionMethod = methodToAdvertise,

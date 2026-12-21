@@ -16,10 +16,12 @@ import org.multipaz.nfc.NdefRecord
 import org.multipaz.nfc.Nfc
 import org.multipaz.util.ByteDataReader
 import org.multipaz.util.Logger
-import org.multipaz.util.UUID
 import org.multipaz.util.appendByteString
 import org.multipaz.util.appendUInt64Le
 import org.multipaz.util.appendUInt8
+import org.multipaz.util.fromByteString
+import org.multipaz.util.toByteString
+import kotlin.uuid.Uuid
 
 private const val TAG = "BleConnectionMethodCodec"
 
@@ -52,8 +54,8 @@ private class CoalescedBleModes(
     val gattCentral: Boolean,
     val directL2capPeripheral: Boolean,
     val directL2capCentral: Boolean,
-    val peripheralModeUuid: UUID?,
-    val centralModeUuid: UUID?,
+    val peripheralModeUuid: Uuid?,
+    val centralModeUuid: Uuid?,
     val peripheralPsm: Int?,
     val centralPsm: Int?,
     val mdocPeripheralAddress: BlePeripheralAddress?,
@@ -77,8 +79,8 @@ private fun coalesceBleModes(bleMethods: List<MdocConnectionMethod.Ble>): Coales
     var gattCentral = false
     var directL2capPeripheral = false
     var directL2capCentral = false
-    var peripheralModeUuid: UUID? = null
-    var centralModeUuid: UUID? = null
+    var peripheralModeUuid: Uuid? = null
+    var centralModeUuid: Uuid? = null
     var peripheralPsm: Int? = null
     var centralPsm: Int? = null
     var mdocPeripheralAddress: BlePeripheralAddress? = null
@@ -280,8 +282,8 @@ private fun buildDecodedBleList(
     gattCentral: Boolean,
     directL2capPeripheral: Boolean,
     directL2capCentral: Boolean,
-    peripheralModeUuid: UUID?,
-    centralModeUuid: UUID?,
+    peripheralModeUuid: Uuid?,
+    centralModeUuid: Uuid?,
     wirePsm: Int?,
     wireAddress: BlePeripheralAddress?,
     senderRole: MdocRole,
@@ -359,10 +361,10 @@ internal fun decodeBleDeviceRetrievalMethod(
         BlePeripheralAddress.fromEncoded(it.asBstr)
     }
     val peripheralModeUuid = map.getOrNull(OPTION_KEY_PERIPHERAL_MODE_UUID)?.let {
-        UUID.fromByteString(it.asBstr)
+        Uuid.fromByteString(it.asBstr)
     }
     val centralModeUuid = map.getOrNull(OPTION_KEY_CENTRAL_MODE_UUID)?.let {
-        UUID.fromByteString(it.asBstr)
+        Uuid.fromByteString(it.asBstr)
     }
     val directL2capPsm = map.getOrNull(OPTION_KEY_DIRECT_L2CAP_PSM)?.asNumber?.toInt()
 
@@ -389,7 +391,7 @@ internal fun encodeBleNdefHandoverCarrier(
     val senderIsMdoc = handoverType != MdocNfcHandoverType.NEGOTIATED_HR
 
     val leRole: UByte
-    val uuidToEmit: UUID?
+    val uuidToEmit: Uuid?
     when (handoverType) {
         MdocNfcHandoverType.STATIC_HS -> {
             require(!coalesced.directL2capCentral) {
@@ -474,8 +476,10 @@ internal fun encodeBleNdefHandoverCarrier(
         if (uuidToEmit != null) {
             appendUInt8(0x11) // Length
             appendUInt8(BLE_LE_COMPLETE_LIST_OF_128_BIT_SERVICE_CLASS_UUIDS)
-            appendUInt64Le(uuidToEmit.leastSignificantBits)
-            appendUInt64Le(uuidToEmit.mostSignificantBits)
+            uuidToEmit.toULongs { mostSignificantBits, leastSignificantBits ->
+                appendUInt64Le(leastSignificantBits)
+                appendUInt64Le(mostSignificantBits)
+            }
         }
         if (addressToEmit != null) {
             val encodedAddress = addressToEmit.toEncoded()
@@ -554,12 +558,12 @@ internal fun encodeBleNdefHandoverCarrier(
 internal fun decodeBleNdefHandoverCarrier(
     record: NdefRecord,
     senderRole: MdocRole,
-    fallbackUuid: UUID?,
+    fallbackUuid: Uuid?,
     auxiliaryRecords: List<NdefRecord>,
 ): List<MdocConnectionMethod.Ble> {
     var oobCentral = false
     var oobPeripheral = false
-    var uuid: UUID? = fallbackUuid
+    var uuid: Uuid? = fallbackUuid
     var gotLeRole = false
     var peripheralAddress: BlePeripheralAddress? = null
 
@@ -600,7 +604,7 @@ internal fun decodeBleNdefHandoverCarrier(
             }
             val lsb = reader.getUInt64Le()
             val msb = reader.getUInt64Le()
-            uuid = UUID(msb, lsb)
+            uuid = Uuid.fromULongs(msb, lsb)
         } else if (type == BLE_LE_BLUETOOTH_DEVICE_ADDRESS && len == 8u.toUByte()) {
             val encodedAddr = reader.getByteString(7)
             peripheralAddress = try {

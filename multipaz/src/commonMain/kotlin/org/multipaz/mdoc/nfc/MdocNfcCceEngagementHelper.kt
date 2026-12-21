@@ -27,9 +27,9 @@ import org.multipaz.nfc.Nfc
 import org.multipaz.nfc.NfcDeactivationReason
 import org.multipaz.nfc.ResponseApdu
 import org.multipaz.util.Logger
-import org.multipaz.util.UUID
 import org.multipaz.util.toHex
 import kotlin.math.min
+import kotlin.uuid.Uuid
 
 /**
  * Helper used for NFC Concurrent Channel Engagement (CCE) on the mdoc side.
@@ -140,7 +140,7 @@ class MdocNfcCceEngagementHelper(
             selectedMethod.isMdocPeripheral &&
             selectedMethod.uuid == null
         ) {
-            selectedMethod = selectedMethod.withUuid(UUID.randomUUID())
+            selectedMethod = selectedMethod.withUuid(Uuid.random())
         }
 
         val deviceEngagement = buildDeviceEngagement(eDeviceKey = eDeviceKey) {

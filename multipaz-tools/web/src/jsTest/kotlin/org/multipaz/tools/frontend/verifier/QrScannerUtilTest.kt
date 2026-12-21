@@ -21,7 +21,6 @@ import org.multipaz.mdoc.engagement.buildDeviceEngagement
 import org.multipaz.mdoc.engagement.buildReaderEngagement
 import org.multipaz.mdoc.role.MdocRole
 import org.multipaz.mdoc.sessionencryption.SessionEncryption
-import org.multipaz.util.UUID
 import org.multipaz.util.fromHex
 import org.multipaz.util.toBase64Url
 import org.multipaz.util.toHex
@@ -35,12 +34,13 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.uuid.Uuid
 
 class QrScannerUtilTest {
 
     @Test
     fun testParseDeviceEngagementQrValidAndDualRole() = runTest {
-        val uuid1 = UUID.fromString("A1B2C3D4-E5F6-4789-ABCD-0123456789EF")
+        val uuid1 = Uuid.parseHexDash("A1B2C3D4-E5F6-4789-ABCD-0123456789EF")
         val eDeviceKeyP256 = Crypto.createEcPrivateKey(EcCurve.P256)
         val deV10 = buildDeviceEngagement(
             eDeviceKey = eDeviceKeyP256.publicKey,
@@ -57,8 +57,8 @@ class QrScannerUtilTest {
         assertNull(parsedUri.unsupportedReason)
 
         // v1.1 dual-role P-384 DeviceEngagement in raw hex (GattCentral + DirectL2capPeripheral + GattPeripheral)
-        val uuid2 = UUID.fromString("00000002-a123-48ce-896b-4c76973373e6")
-        val centralUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
+        val uuid2 = Uuid.parseHexDash("00000002-a123-48ce-896b-4c76973373e6")
+        val centralUuid = Uuid.parseHexDash("00000001-a123-48ce-896b-4c76973373e6")
         val addr = BlePeripheralAddress.fromEncoded("28128b37282801".fromHex())
         val eDeviceKeyP384 = Crypto.createEcPrivateKey(EcCurve.P384)
         val deV11 = buildDeviceEngagement(
@@ -113,7 +113,7 @@ class QrScannerUtilTest {
             parseDeviceEngagementQrInput("ff")
         }
 
-        val centralUuid = UUID.fromString("00000001-a123-48ce-896b-4c76973373e6")
+        val centralUuid = Uuid.parseHexDash("00000001-a123-48ce-896b-4c76973373e6")
         val eDeviceKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val deCentralOnly = buildDeviceEngagement(eDeviceKey = eDeviceKey.publicKey) {
             addConnectionMethod(MdocConnectionMethod.Ble.GattCentral(uuid = centralUuid))
@@ -129,7 +129,7 @@ class QrScannerUtilTest {
 
     @Test
     fun testJsQrDecodesRenderedDeviceEngagementQrCanvas() = runTest {
-        val serviceUuid = UUID.fromString("A1B2C3D4-E5F6-4789-ABCD-0123456789EF")
+        val serviceUuid = Uuid.parseHexDash("A1B2C3D4-E5F6-4789-ABCD-0123456789EF")
         val eDeviceKey = Crypto.createEcPrivateKey(EcCurve.P256)
         val de = buildDeviceEngagement(eDeviceKey = eDeviceKey.publicKey) {
             addConnectionMethod(MdocConnectionMethod.Ble.GattPeripheral(uuid = serviceUuid))
@@ -236,7 +236,7 @@ class QrScannerUtilTest {
         val x448Opt = options.first { it.curve == EcCurve.X448 }
         assertFalse(x448Opt.browserSupported)
 
-        val serviceUuid = UUID.fromString("A1B2C3D4-E5F6-4789-ABCD-0123456789EF")
+        val serviceUuid = Uuid.parseHexDash("A1B2C3D4-E5F6-4789-ABCD-0123456789EF")
         for (opt in options.filter { it.browserSupported }) {
             val curve = opt.curve
             val eReaderKey = Crypto.createEcPrivateKey(curve)
@@ -297,7 +297,7 @@ class QrScannerUtilTest {
 
     @Test
     fun testParseDeviceEngagementQrSupportsX25519AndReportsUnsupportedCurve() = runTest {
-        val serviceUuid = UUID.fromString("A1B2C3D4-E5F6-4789-ABCD-0123456789EF")
+        val serviceUuid = Uuid.parseHexDash("A1B2C3D4-E5F6-4789-ABCD-0123456789EF")
 
         val x25519Key = Crypto.createEcPrivateKey(EcCurve.X25519)
         val x25519De = buildDeviceEngagement(eDeviceKey = x25519Key.publicKey) {

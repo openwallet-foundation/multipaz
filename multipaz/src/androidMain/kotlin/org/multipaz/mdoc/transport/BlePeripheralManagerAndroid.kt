@@ -29,12 +29,12 @@ import kotlinx.coroutines.launch
 import kotlinx.io.bytestring.ByteString
 import org.multipaz.context.applicationContext
 import org.multipaz.util.Logger
-import org.multipaz.util.UUID
-import org.multipaz.util.fromJavaUuid
 import org.multipaz.util.toHex
-import org.multipaz.util.toJavaUuid
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
+import kotlin.uuid.toJavaUuid
+import kotlin.uuid.toKotlinUuid
 
 internal fun createBlePeripheralManagerAndroid(): BlePeripheralManager =
     BlePeripheralManagerImpl(
@@ -268,8 +268,8 @@ internal class AndroidBlePeripheralGattSession<D : Any>(
     private val addressOf: (D) -> String,
     private val sendResponse: (peer: D, requestId: Int, status: Int, value: ByteString?) -> Unit,
     private val onMtuChangedCallback: (mtu: Int) -> Unit,
-    private val onCharacteristicReadRequestCallback: (requestId: Int, uuid: UUID) -> Unit,
-    private val onCharacteristicWriteRequestCallback: (uuid: UUID, value: ByteString) -> Unit,
+    private val onCharacteristicReadRequestCallback: (requestId: Int, uuid: Uuid) -> Unit,
+    private val onCharacteristicWriteRequestCallback: (uuid: Uuid, value: ByteString) -> Unit,
     private val onNotificationSentCallback: (error: Throwable?) -> Unit,
     private val onCentralDisconnectedCallback: () -> Unit,
     private val onPeerMtuForCloseCoordinator: (peerAddress: String) -> Unit = {},
@@ -283,7 +283,7 @@ internal class AndroidBlePeripheralGattSession<D : Any>(
     }
 
     private val lock = Any()
-    private var stateCharacteristicUuid: UUID? = null
+    private var stateCharacteristicUuid: Uuid? = null
     private var boundPeer: D? = null
     private var boundPeerAddress: String? = null
     private var boundViaL2cap: Boolean = false
@@ -294,7 +294,7 @@ internal class AndroidBlePeripheralGattSession<D : Any>(
     val connectedPeer: D?
         get() = synchronized(lock) { boundPeer }
 
-    fun reset(stateCharacteristicUuid: UUID? = null) {
+    fun reset(stateCharacteristicUuid: Uuid? = null) {
         synchronized(lock) {
             this.stateCharacteristicUuid = stateCharacteristicUuid
             boundPeer = null
@@ -360,7 +360,7 @@ internal class AndroidBlePeripheralGattSession<D : Any>(
         }
     }
 
-    fun onCharacteristicReadRequest(peer: D, requestId: Int, characteristicUuid: UUID) {
+    fun onCharacteristicReadRequest(peer: D, requestId: Int, characteristicUuid: Uuid) {
         val peerAddress = addressOf(peer)
         onPeerActivityForCloseCoordinator(peerAddress)
         var rejectedReason: String? = null
@@ -436,7 +436,7 @@ internal class AndroidBlePeripheralGattSession<D : Any>(
     fun onCharacteristicWriteRequest(
         peer: D,
         requestId: Int,
-        characteristicUuid: UUID,
+        characteristicUuid: Uuid,
         responseNeeded: Boolean,
         value: ByteString,
     ) {
@@ -531,7 +531,7 @@ internal class BlePeripheralHalAndroid(
     companion object {
         private const val TAG = "BlePeripheralHalAndroid"
         private val CLIENT_CHARACTERISTIC_CONFIG_UUID =
-            UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+            Uuid.parseHexDash("00002902-0000-1000-8000-00805f9b34fb")
     }
 
     private lateinit var callback: BlePeripheralHal.Callback
@@ -545,7 +545,7 @@ internal class BlePeripheralHalAndroid(
             }
         }
     )
-    private val characteristicsByUuid = mutableMapOf<UUID, BluetoothGattCharacteristic>()
+    private val characteristicsByUuid = mutableMapOf<Uuid, BluetoothGattCharacteristic>()
     private var advertiser: BluetoothLeAdvertiser? = null
     private val gattSession = AndroidBlePeripheralGattSession<BluetoothDevice>(
         addressOf = { it.address },
@@ -570,7 +570,7 @@ internal class BlePeripheralHalAndroid(
             )
         },
         onNotificationSentCallback = { error ->
-            callback.onNotificationSent(UUID(0UL, 0UL), error)
+            callback.onNotificationSent(Uuid.fromULongs(0UL, 0UL), error)
         },
         onCentralDisconnectedCallback = { callback.onCentralDisconnected() },
         onPeerMtuForCloseCoordinator = { peerAddress ->
@@ -632,7 +632,7 @@ internal class BlePeripheralHalAndroid(
             Logger.d(TAG, "onCharacteristicReadRequest: ${device.address} $requestId $offset ${characteristic.uuid}")
             val srv = server ?: return
             if (srv !== gattServer) return
-            gattSession.onCharacteristicReadRequest(device, requestId, UUID.fromJavaUuid(characteristic.uuid))
+            gattSession.onCharacteristicReadRequest(device, requestId, characteristic.uuid.toKotlinUuid())
         }
 
         override fun onCharacteristicWriteRequest(
@@ -655,7 +655,7 @@ internal class BlePeripheralHalAndroid(
             gattSession.onCharacteristicWriteRequest(
                 peer = device,
                 requestId = requestId,
-                characteristicUuid = UUID.fromJavaUuid(characteristic.uuid),
+                characteristicUuid = characteristic.uuid.toKotlinUuid(),
                 responseNeeded = responseNeeded,
                 value = bytes
             )
@@ -793,7 +793,7 @@ internal class BlePeripheralHalAndroid(
     }
 
     private fun addCharacteristic(
-        characteristicUuid: UUID,
+        characteristicUuid: Uuid,
         properties: Int,
         permissions: Int,
     ): BluetoothGattCharacteristic {
@@ -817,12 +817,12 @@ internal class BlePeripheralHalAndroid(
     }
 
     override fun setupGattServerAndAddService(
-        serviceUuid: UUID,
-        stateCharacteristicUuid: UUID,
-        client2ServerCharacteristicUuid: UUID,
-        server2ClientCharacteristicUuid: UUID,
-        identCharacteristicUuid: UUID?,
-        l2capCharacteristicUuid: UUID?,
+        serviceUuid: Uuid,
+        stateCharacteristicUuid: Uuid,
+        client2ServerCharacteristicUuid: Uuid,
+        server2ClientCharacteristicUuid: Uuid,
+        identCharacteristicUuid: Uuid?,
+        l2capCharacteristicUuid: Uuid?,
         encodedL2capPsm: ByteString?
     ) {
         // Defensively release any previous BluetoothGattServer instance before opening a new one
@@ -918,7 +918,7 @@ internal class BlePeripheralHalAndroid(
         }
     }
 
-    override fun startAdvertising(serviceUuid: UUID) {
+    override fun startAdvertising(serviceUuid: Uuid) {
         val adapter = bluetoothManager?.adapter
         if (adapter == null) {
             callback.onAdvertisingStarted(IllegalStateException("Bluetooth is not available on this device"))
@@ -974,7 +974,7 @@ internal class BlePeripheralHalAndroid(
         gattSession.sendReadResponse(requestId, statusSuccess, value)
     }
 
-    override fun notifyCharacteristicChanged(uuid: UUID, value: ByteString) {
+    override fun notifyCharacteristicChanged(uuid: Uuid, value: ByteString) {
         val gServer = checkNotNull(gattServer) { "gattServer is null" }
         val device = checkNotNull(gattSession.connectedPeer) { "connectedDevice is null" }
         val characteristic = checkNotNull(characteristicsByUuid[uuid]) { "Characteristic $uuid not found" }

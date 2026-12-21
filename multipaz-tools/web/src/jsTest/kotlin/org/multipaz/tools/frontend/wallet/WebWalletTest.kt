@@ -88,7 +88,6 @@ import org.multipaz.tools.frontend.verifyPrivateKeyMatchesPublicKey
 import org.multipaz.trustmanagement.ConfigurableTrustManager
 import org.multipaz.trustmanagement.TrustEntryX509Cert
 import org.multipaz.trustmanagement.TrustMetadata
-import org.multipaz.util.UUID
 import org.multipaz.util.fromBase64
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64
@@ -110,6 +109,7 @@ import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlin.uuid.Uuid
 
 class WebWalletTest {
 
@@ -909,7 +909,7 @@ class WebWalletTest {
     @Test
     fun bleDeviceEngagementSessionUsesVersion11AndRoundTrips() = runTest {
         val eDeviceKey = Crypto.createEcPrivateKey(EcCurve.P256)
-        val serviceUuid = UUID.randomUUID()
+        val serviceUuid = Uuid.random()
         try {
             val session = createBleDeviceEngagementSession(
                 eDeviceKey = eDeviceKey,

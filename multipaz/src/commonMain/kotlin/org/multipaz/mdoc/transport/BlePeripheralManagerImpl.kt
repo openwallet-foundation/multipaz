@@ -18,7 +18,6 @@ import kotlinx.io.bytestring.ByteStringBuilder
 import kotlinx.io.bytestring.isEmpty
 import org.multipaz.mdoc.connectionmethod.BlePeripheralAddress
 import org.multipaz.util.Logger
-import org.multipaz.util.UUID
 import org.multipaz.util.appendByteString
 import org.multipaz.util.toHex
 import kotlin.concurrent.Volatile
@@ -26,6 +25,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.min
 import kotlin.time.Duration
+import kotlin.uuid.Uuid
 
 /**
  * Shared multiplatform implementation of [BlePeripheralManager] backed by a platform-specific [BlePeripheralHal].
@@ -43,11 +43,11 @@ internal class BlePeripheralManagerImpl(
         private const val MAX_CHARACTERISTIC_SIZE_CAP = 512
     }
 
-    private lateinit var stateCharacteristicUuid: UUID
-    private lateinit var client2ServerCharacteristicUuid: UUID
-    private lateinit var server2ClientCharacteristicUuid: UUID
-    private var identCharacteristicUuid: UUID? = null
-    private var l2capCharacteristicUuid: UUID? = null
+    private lateinit var stateCharacteristicUuid: Uuid
+    private lateinit var client2ServerCharacteristicUuid: Uuid
+    private lateinit var server2ClientCharacteristicUuid: Uuid
+    private var identCharacteristicUuid: Uuid? = null
+    private var l2capCharacteristicUuid: Uuid? = null
     private var startL2capServer = false
 
     @Volatile
@@ -99,11 +99,11 @@ internal class BlePeripheralManagerImpl(
         }
 
     override fun setUuids(
-        stateCharacteristicUuid: UUID,
-        client2ServerCharacteristicUuid: UUID,
-        server2ClientCharacteristicUuid: UUID,
-        identCharacteristicUuid: UUID?,
-        l2capCharacteristicUuid: UUID?,
+        stateCharacteristicUuid: Uuid,
+        client2ServerCharacteristicUuid: Uuid,
+        server2ClientCharacteristicUuid: Uuid,
+        identCharacteristicUuid: Uuid?,
+        l2capCharacteristicUuid: Uuid?,
         startL2capServer: Boolean
     ) {
         this.stateCharacteristicUuid = stateCharacteristicUuid
@@ -285,7 +285,7 @@ internal class BlePeripheralManagerImpl(
             Logger.d(TAG, "Negotiated MTU $mtu")
         }
 
-        override fun onCharacteristicReadRequest(requestId: Int, uuid: UUID) {
+        override fun onCharacteristicReadRequest(requestId: Int, uuid: Uuid) {
             if (isClosed || l2capChannel != null) {
                 Logger.w(TAG, "Rejecting GATT characteristic read on $uuid while closed or using L2CAP")
                 hal.sendReadResponse(requestId, statusSuccess = false, value = ByteString())
@@ -311,7 +311,7 @@ internal class BlePeripheralManagerImpl(
         }
 
         override fun onCharacteristicWriteRequest(
-            uuid: UUID,
+            uuid: Uuid,
             value: ByteString,
             maxWriteSizeForCentral: Int?
         ) {
@@ -372,7 +372,7 @@ internal class BlePeripheralManagerImpl(
             }
         }
 
-        override fun onNotificationSent(uuid: UUID, error: Throwable?) {
+        override fun onNotificationSent(uuid: Uuid, error: Throwable?) {
             val resumed = if (error != null) {
                 resumeWaitWithException(WaitState.CHARACTERISTIC_WRITE_COMPLETED, error)
             } else {
@@ -506,7 +506,7 @@ internal class BlePeripheralManagerImpl(
         }
     }
 
-    override suspend fun advertiseService(uuid: UUID) {
+    override suspend fun advertiseService(uuid: Uuid) {
         if (l2capCharacteristicUuid != null || startL2capServer) {
             suspendCancellableCoroutine { continuation ->
                 setWaitCondition(WaitState.PUBLISH_L2CAP_CHANNEL, continuation)
@@ -559,7 +559,7 @@ internal class BlePeripheralManagerImpl(
     }
 
     private suspend fun writeToCharacteristic(
-        characteristicUuid: UUID,
+        characteristicUuid: Uuid,
         value: ByteString,
         onCompleted: (() -> Unit)? = null,
     ) {

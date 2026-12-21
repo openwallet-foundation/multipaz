@@ -25,7 +25,6 @@ import org.multipaz.crypto.Hkdf
 import org.multipaz.crypto.SecretKey
 import org.multipaz.mdoc.connectionmethod.BlePeripheralAddress
 import org.multipaz.util.Logger
-import org.multipaz.util.UUID
 import org.multipaz.util.appendByteString
 import org.multipaz.util.appendUInt32
 import org.multipaz.util.getUInt32
@@ -39,6 +38,7 @@ import kotlin.math.min
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.uuid.Uuid
 
 /**
  * Shared multiplatform implementation of [BleCentralManager] backed by a platform-specific [BleCentralHal].
@@ -101,18 +101,18 @@ internal class BleCentralManagerImpl(
         private const val MAX_CHARACTERISTIC_SIZE_CAP = 512
     }
 
-    private lateinit var stateCharacteristicUuid: UUID
-    private lateinit var client2ServerCharacteristicUuid: UUID
-    private lateinit var server2ClientCharacteristicUuid: UUID
-    private var identCharacteristicUuid: UUID? = null
-    private var l2capCharacteristicUuid: UUID? = null
+    private lateinit var stateCharacteristicUuid: Uuid
+    private lateinit var client2ServerCharacteristicUuid: Uuid
+    private lateinit var server2ClientCharacteristicUuid: Uuid
+    private var identCharacteristicUuid: Uuid? = null
+    private var l2capCharacteristicUuid: Uuid? = null
 
     override fun setUuids(
-        stateCharacteristicUuid: UUID,
-        client2ServerCharacteristicUuid: UUID,
-        server2ClientCharacteristicUuid: UUID,
-        identCharacteristicUuid: UUID?,
-        l2capUuid: UUID?
+        stateCharacteristicUuid: Uuid,
+        client2ServerCharacteristicUuid: Uuid,
+        server2ClientCharacteristicUuid: Uuid,
+        identCharacteristicUuid: Uuid?,
+        l2capUuid: Uuid?
     ) {
         this.stateCharacteristicUuid = stateCharacteristicUuid
         this.client2ServerCharacteristicUuid = client2ServerCharacteristicUuid
@@ -149,7 +149,7 @@ internal class BleCentralManagerImpl(
     private data class WaitFor(
         val state: WaitState,
         val continuation: CancellableContinuation<Boolean>,
-        val characteristicUuid: UUID? = null,
+        val characteristicUuid: Uuid? = null,
         val onResumedSuccess: (() -> Unit)? = null,
     )
 
@@ -158,7 +158,7 @@ internal class BleCentralManagerImpl(
     private fun setWaitCondition(
         state: WaitState,
         continuation: CancellableContinuation<Boolean>,
-        characteristicUuid: UUID? = null,
+        characteristicUuid: Uuid? = null,
         onResumedSuccess: (() -> Unit)? = null,
     ) {
         val entry = WaitFor(state, continuation, characteristicUuid, onResumedSuccess)
@@ -176,7 +176,7 @@ internal class BleCentralManagerImpl(
 
     private fun claimWaitEntry(
         expectedState: WaitState,
-        expectedUuid: UUID? = null,
+        expectedUuid: Uuid? = null,
     ): WaitFor? {
         while (true) {
             val current = waitFor.value
@@ -197,7 +197,7 @@ internal class BleCentralManagerImpl(
 
     private fun claimWaitCondition(
         expectedState: WaitState,
-        expectedUuid: UUID? = null,
+        expectedUuid: Uuid? = null,
     ): CancellableContinuation<Boolean>? = claimWaitEntry(expectedState, expectedUuid)?.continuation
 
     private fun claimAnyWaitCondition(): WaitFor? {
@@ -209,7 +209,7 @@ internal class BleCentralManagerImpl(
         }
     }
 
-    private fun resumeWait(expectedState: WaitState, expectedUuid: UUID? = null): Boolean {
+    private fun resumeWait(expectedState: WaitState, expectedUuid: Uuid? = null): Boolean {
         val entry = claimWaitEntry(expectedState, expectedUuid) ?: return false
         entry.onResumedSuccess?.invoke()
         entry.continuation.resume(true)
@@ -219,7 +219,7 @@ internal class BleCentralManagerImpl(
     private fun resumeWaitWithException(
         expectedState: WaitState,
         exception: Throwable,
-        expectedUuid: UUID? = null,
+        expectedUuid: Uuid? = null,
     ): Boolean {
         val continuation = claimWaitCondition(expectedState, expectedUuid) ?: return false
         continuation.resumeWithException(exception)
@@ -564,7 +564,7 @@ internal class BleCentralManagerImpl(
             }
         }
 
-        override fun onCharacteristicRead(uuid: UUID, value: ByteString?, error: Throwable?) {
+        override fun onCharacteristicRead(uuid: Uuid, value: ByteString?, error: Throwable?) {
             try {
                 if (uuid == l2capCharacteristicUuid) {
                     val continuation = claimWaitCondition(WaitState.GET_L2CAP_PSM, uuid)
@@ -629,7 +629,7 @@ internal class BleCentralManagerImpl(
             }
         }
 
-        override fun onCharacteristicWrite(uuid: UUID, error: Throwable?) {
+        override fun onCharacteristicWrite(uuid: Uuid, error: Throwable?) {
             val entry = claimWaitEntry(WaitState.CHARACTERISTIC_WRITE_COMPLETED, uuid)
             if (entry != null) {
                 val continuation = entry.continuation
@@ -651,7 +651,7 @@ internal class BleCentralManagerImpl(
             }
         }
 
-        override fun onDescriptorWrite(characteristicUuid: UUID, error: Throwable?) {
+        override fun onDescriptorWrite(characteristicUuid: Uuid, error: Throwable?) {
             val continuation = claimWaitCondition(WaitState.WRITE_TO_DESCRIPTOR, characteristicUuid)
             if (continuation != null) {
                 if (error != null) {
@@ -671,7 +671,7 @@ internal class BleCentralManagerImpl(
             }
         }
 
-        override fun onCharacteristicChanged(uuid: UUID, value: ByteString) {
+        override fun onCharacteristicChanged(uuid: Uuid, value: ByteString) {
             try {
                 if (uuid == server2ClientCharacteristicUuid) {
                     handleIncomingData(value)
@@ -787,7 +787,7 @@ internal class BleCentralManagerImpl(
     override fun setPeripheralAddress(peripheralAddress: BlePeripheralAddress): Boolean =
         hal.setPeripheralAddress(peripheralAddress)
 
-    override suspend fun waitForPeripheralWithUuid(uuid: UUID) {
+    override suspend fun waitForPeripheralWithUuid(uuid: Uuid) {
         // Some OS Bluetooth stacks (for example Android) have built-in protection against
         // applications scanning too frequently. On Android, the stack will simply not report
         // any scan results back to the app and instead print
@@ -954,7 +954,7 @@ internal class BleCentralManagerImpl(
         }
     }
 
-    override suspend fun peripheralDiscoverServices(uuid: UUID) = withGattHandshake {
+    override suspend fun peripheralDiscoverServices(uuid: Uuid) = withGattHandshake {
         var retryCount = 0
         while (true) {
             try {
@@ -1091,7 +1091,7 @@ internal class BleCentralManagerImpl(
         enableNotifications(server2ClientCharacteristicUuid)
     }
 
-    private suspend fun enableNotifications(characteristicUuid: UUID) = withGattHandshake {
+    private suspend fun enableNotifications(characteristicUuid: Uuid) = withGattHandshake {
         var retryCount = 0
         while (true) {
             try {
@@ -1130,7 +1130,7 @@ internal class BleCentralManagerImpl(
     }
 
     private suspend fun writeToCharacteristic(
-        characteristicUuid: UUID,
+        characteristicUuid: Uuid,
         value: ByteString,
         onCompleted: (() -> Unit)? = null,
     ) {
