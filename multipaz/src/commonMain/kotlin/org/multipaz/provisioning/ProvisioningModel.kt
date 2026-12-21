@@ -467,10 +467,11 @@ private suspend fun requestCredentials(
         )
     }
 
-    // The authorization data the handler currently holds for the document, used to persist any
-    // rotation of it (e.g. a refresh token rotated on use) even when no credentials are stored.
-    var persistedAuthorizationData =
-        if (targetDocument != null) targetDocument.authorizationData else documentAuthorizationData
+    // The authorization data this session started with or last wrote, used to persist any rotation of it
+    // (e.g. a refresh token rotated on use) even when no credentials are stored. This is deliberately not
+    // read back from the document: another session may have stored newer authorization data in the
+    // meantime, and this session must not overwrite it unless it rotated its own authorization data.
+    var persistedAuthorizationData = documentAuthorizationData
 
     suspend fun commitDocumentUpdate(display: Display?) {
         val authorizationData = provisioningClient.getAuthorizationData()
@@ -741,10 +742,13 @@ private suspend fun requestCredentials(
                 try {
                     persistAuthorizationDataIfChanged()
                 } catch (persistError: Exception) {
-                    if (persistError is CancellationException) throw persistError
+                    // Best effort: `err` is rethrown below in all cases, so a CancellationException
+                    // from the write (e.g. a handler's own timeout) neither replaces the original
+                    // error nor suppresses the cancellation of this coroutine.
                     Logger.w(TAG, "Error persisting updated authorization data", persistError)
+                } finally {
+                    documentProvisioningHandler.cleanupCredentialsOnError(pendingCredentials, err)
                 }
-                documentProvisioningHandler.cleanupCredentialsOnError(pendingCredentials, err)
             }
         }
         throw err

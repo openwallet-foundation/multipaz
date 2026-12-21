@@ -7,11 +7,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
 import kotlinx.io.bytestring.ByteString
 import kotlinx.io.bytestring.encodeToByteString
 import kotlinx.serialization.json.buildJsonObject
@@ -68,6 +70,7 @@ import kotlin.test.fail
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.days
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 class ProvisioningModelTest {
@@ -859,6 +862,74 @@ class ProvisioningModelTest {
         assertTrue(doc.getPendingCredentials().isEmpty())
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun staleRefreshSessionDoesNotOverwriteNewerAuthorizationData() = runTest {
+        val doc = model.launch(UnconfinedTestDispatcher(testScheduler)) {
+            RotatingAuthorizationDataClient()
+        }.await()
+
+        // Two refresh sessions start from the same authorization data. The first one rotates it and
+        // stores the result before the second one gets to requestCredentials().
+        val staleClient = RotatingAuthorizationDataClient()
+        val rotatingClient = RotatingAuthorizationDataClient()
+        rotatingClient.rotateOnKeyBindingChallenge = true
+        model.launch(UnconfinedTestDispatcher(testScheduler), doc) { rotatingClient }.await()
+        assertEquals(RotatingAuthorizationDataClient.authorizationData(1), doc.authorizationData)
+
+        // The stale session has nothing to fetch and did not rotate its authorization data.
+        model.launch(UnconfinedTestDispatcher(testScheduler), doc) { staleClient }.await()
+        assertEquals(RotatingAuthorizationDataClient.authorizationData(1), doc.authorizationData)
+
+        // The stale session fails, e.g. because the issuer rejects its spent refresh token.
+        for (cred in doc.getCertifiedCredentials()) {
+            cred.increaseUsageCount()
+        }
+        staleClient.failOnObtainCredentials = true
+        assertFailsWith<IllegalStateException> {
+            model.launch(UnconfinedTestDispatcher(testScheduler), doc) { staleClient }.await()
+        }
+        assertEquals(RotatingAuthorizationDataClient.authorizationData(1), doc.authorizationData)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun refreshFailureCleansUpWhenAuthorizationDataWriteTimesOut() = runTest {
+        var failAuthorizationDataWrite = false
+        val timingOutModel = ProvisioningModel(
+            documentProvisioningHandler = object : DocumentProvisioningHandler(secureArea, documentStore) {
+                override suspend fun updateDocument(
+                    document: Document,
+                    display: Display?,
+                    documentAuthorizationData: ByteString?
+                ) {
+                    if (failAuthorizationDataWrite) {
+                        // A handler enforcing its own deadline throws a CancellationException.
+                        withTimeout(1.seconds) { awaitCancellation() }
+                    }
+                    super.updateDocument(document, display, documentAuthorizationData)
+                }
+            },
+            httpClient = HttpClient(mockHttpEngine),
+            promptModel = TestPromptModel.Builder().apply { addCommonDialogs() }.build(),
+            authorizationSecureArea = secureArea
+        )
+        val client = RotatingAuthorizationDataClient()
+        val doc = timingOutModel.launch(UnconfinedTestDispatcher(testScheduler)) { client }.await()
+        for (cred in doc.getCertifiedCredentials()) {
+            cred.increaseUsageCount()
+        }
+
+        failAuthorizationDataWrite = true
+        client.rotateAndFailOnObtainCredentials = true
+        val err = assertFailsWith<IllegalStateException> {
+            timingOutModel.launch(UnconfinedTestDispatcher(testScheduler), doc) { client }.await()
+        }
+
+        assertEquals("Simulated credential endpoint failure", err.message)
+        assertTrue(doc.getPendingCredentials().isEmpty())
+    }
+
     /**
      * A [TestProvisioningClient] whose authorization data changes, as when an issuer rotates the refresh
      * token every time it is used.
@@ -870,6 +941,7 @@ class ProvisioningModelTest {
 
         var rotateOnKeyBindingChallenge = false
         var rotateAndFailOnObtainCredentials = false
+        var failOnObtainCredentials = false
         var rotateOnNotification = false
         private var generation = 0
 
@@ -885,6 +957,9 @@ class ProvisioningModelTest {
         override suspend fun obtainCredentials(keyInfo: KeyBindingInfo): Credentials {
             if (rotateAndFailOnObtainCredentials) {
                 generation++
+                throw IllegalStateException("Simulated credential endpoint failure")
+            }
+            if (failOnObtainCredentials) {
                 throw IllegalStateException("Simulated credential endpoint failure")
             }
             return super.obtainCredentials(keyInfo)
