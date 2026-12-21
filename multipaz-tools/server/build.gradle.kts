@@ -91,6 +91,12 @@ java {
 
 dependencies {
     implementation(project(":multipaz"))
+    implementation(project(":multipaz-doctypes"))
+    implementation(project(":multipaz-utopia"))
+    implementation(project(":multipaz-jpeg2000"))
+    implementation(libs.kotlinx.datetime)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.kotlinx.io.bytestring)
     implementation(libs.bouncy.castle.bcprov)
     implementation(libs.sqlite.jdbc)
     implementation(libs.ktor.server.netty)
@@ -100,6 +106,7 @@ dependencies {
     testImplementation(libs.kotlin.test)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.ktor.server.test.host)
+    testImplementation(libs.ktor.client.core)
 }
 
 val disableWebTargets = project.properties["disable.web.targets"]?.toString()?.toBoolean() ?: false

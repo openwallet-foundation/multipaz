@@ -149,6 +149,7 @@ private val LOYALTY_DOCTYPES_AND_VCTS = setOf(
 )
 
 private val LOYALTY_CLAIM_IDENTIFIERS = setOf(
+    "merchant_name",
     "family_name",
     "given_name",
     "portrait",
