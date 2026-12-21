@@ -16,6 +16,9 @@ import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.readBodyBounded
 import kotlin.time.Duration
 
+// Authorization details type for credential issuance, see OpenID4VCI 1.0 section 5.1.1.
+internal const val OPENID_CREDENTIAL_AUTHORIZATION_DETAILS_TYPE = "openid_credential"
+
 internal data class AuthorizationConfiguration(
     val identifier: String,
     val challengeEndpoint: String?,
@@ -28,6 +31,7 @@ internal data class AuthorizationConfiguration(
     val clientAttestationSigningAlgorithm: Algorithm,
     val clientAuthentication: ClientAuthenticationType,
     val authorizationResponseIssParameterSupported: Boolean = false,
+    val openIdCredentialAuthorizationDetailsSupported: Boolean = false,
 ) {
     companion object: JsonParsing("Authorization server metadata") {
         suspend fun get(
@@ -83,6 +87,11 @@ internal data class AuthorizationConfiguration(
             validateHttpsUrl(tokenEndpoint, "Authorization server 'token_endpoint'")
             val authorizationResponseIssParameterSupported =
                 metadata.booleanOrNull("authorization_response_iss_parameter_supported") ?: false
+
+            val openIdCredentialAuthorizationDetailsSupported =
+                metadata.arrayOrNull("authorization_details_types_supported")?.any {
+                    it is JsonPrimitive && it.isString && it.content == OPENID_CREDENTIAL_AUTHORIZATION_DETAILS_TYPE
+                } ?: false
 
             val responseTypes = metadata.arrayOrNull("response_types_supported")
             val codeResponseTypeSupported = responseTypes == null ||
@@ -141,9 +150,11 @@ internal data class AuthorizationConfiguration(
                 clientAttestationSigningAlgorithm = clientAttestationSigningAlgorithm,
                 clientAuthentication = clientAuthentication,
                 authorizationResponseIssParameterSupported = authorizationResponseIssParameterSupported,
+                openIdCredentialAuthorizationDetailsSupported = openIdCredentialAuthorizationDetailsSupported,
             )
         }
 
         const val TAG = "AuthorizationConfiguration"
+
     }
 }

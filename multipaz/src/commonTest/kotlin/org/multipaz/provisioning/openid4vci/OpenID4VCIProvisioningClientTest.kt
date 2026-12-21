@@ -7,6 +7,7 @@ import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.Parameters
 import io.ktor.http.encodeURLParameter
 import io.ktor.http.headersOf
 import io.ktor.http.parseUrlEncodedParameters
@@ -1872,6 +1873,120 @@ class OpenID4VCIProvisioningClientTest {
             }
             assertTrue(locErr.message!!.contains("does not include issuer"))
         }
+    }
+
+    /**
+     * Runs the authorization code flow up to the pushed authorization request for configuration `mDL`
+     * and returns the PAR form parameters.
+     *
+     * @param siblingSharesScope whether another configuration of the same format shares the scope of `mDL`.
+     * @param authorizationDetailsTypes the `authorization_details_types_supported` authorization server
+     *   metadata value, or `null` to omit it.
+     */
+    private suspend fun pushedAuthorizationRequestParameters(
+        siblingSharesScope: Boolean,
+        authorizationDetailsTypes: List<String>?
+    ): Parameters {
+        IssuerConfiguration.clearCache()
+        var parParameters: Parameters? = null
+        val mockEngine = MockEngine { request ->
+            when (request.url.toString()) {
+                "https://issuer.example/.well-known/openid-credential-issuer" -> {
+                    val base = buildIssuerMetadataJson()
+                    val mdl = buildJsonObject {
+                        base["credential_configurations_supported"]!!.jsonObject["mDL"]!!.jsonObject
+                            .forEach { (k, v) -> put(k, v) }
+                        put("scope", "org.iso.18013.5.1.mDL")
+                    }
+                    val sibling = buildJsonObject {
+                        mdl.forEach { (k, v) -> put(k, v) }
+                        put("scope", if (siblingSharesScope) "org.iso.18013.5.1.mDL" else "other_scope")
+                    }
+                    respond(
+                        content = buildJsonObject {
+                            base.forEach { (k, v) -> put(k, v) }
+                            putJsonObject("credential_configurations_supported") {
+                                put("mDL", mdl)
+                                put("mDL_deferred", sibling)
+                            }
+                        }.toString(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                }
+                "https://issuer.example/.well-known/oauth-authorization-server" -> respond(
+                    content = buildJsonObject {
+                        Json.parseToJsonElement(buildAuthorizationMetadataJson()).jsonObject
+                            .forEach { (k, v) -> put(k, v) }
+                        if (authorizationDetailsTypes != null) {
+                            putJsonArray("authorization_details_types_supported") {
+                                authorizationDetailsTypes.forEach { add(JsonPrimitive(it)) }
+                            }
+                        }
+                    }.toString(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+                "https://issuer.example/par" -> {
+                    parParameters = request.body.toByteArray().decodeToString().parseUrlEncodedParameters()
+                    respond(
+                        content = """{"request_uri":"urn:example:par1","expires_in":60}""",
+                        status = HttpStatusCode.Created,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                }
+                else -> error("Unexpected HTTP request to ${request.url}")
+            }
+        }
+        val offerJson = """
+            {
+              "credential_issuer": "https://issuer.example",
+              "credential_configuration_ids": ["mDL"],
+              "grants": { "authorization_code": {} }
+            }
+        """.trimIndent()
+        withContext(testEnvironment(HttpClient(mockEngine))) {
+            val client = OpenID4VCI.createClientFromOffer(
+                "openid-credential-offer://?credential_offer=${offerJson.encodeURLParameter()}",
+                clientPreferences
+            )
+            assertIs<AuthorizationChallenge.OAuth>(client.getAuthorizationChallenges().single())
+        }
+        return assertNotNull(parParameters)
+    }
+
+    @Test
+    fun parUsesAmbiguousScopeWhenAuthorizationDetailsNotAdvertised() = runTest {
+        for (authorizationDetailsTypes in listOf(null, emptyList(), listOf("payment_initiation"))) {
+            val par = pushedAuthorizationRequestParameters(
+                siblingSharesScope = true,
+                authorizationDetailsTypes = authorizationDetailsTypes
+            )
+            assertEquals("org.iso.18013.5.1.mDL", par["scope"], "types: $authorizationDetailsTypes")
+            assertNull(par["authorization_details"], "types: $authorizationDetailsTypes")
+        }
+    }
+
+    @Test
+    fun parFallsBackToAuthorizationDetailsForAmbiguousScopeWhenAdvertised() = runTest {
+        val par = pushedAuthorizationRequestParameters(
+            siblingSharesScope = true,
+            authorizationDetailsTypes = listOf("openid_credential")
+        )
+        assertNull(par["scope"])
+        val details = Json.parseToJsonElement(par["authorization_details"]!!).jsonArray.single().jsonObject
+        assertEquals("openid_credential", details["type"]!!.jsonPrimitive.content)
+        assertEquals("mDL", details["credential_configuration_id"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun parUsesUniqueScopeEvenWhenAuthorizationDetailsAdvertised() = runTest {
+        val par = pushedAuthorizationRequestParameters(
+            siblingSharesScope = false,
+            authorizationDetailsTypes = listOf("openid_credential")
+        )
+        assertEquals("org.iso.18013.5.1.mDL", par["scope"])
+        assertNull(par["authorization_details"])
     }
 
     @Test

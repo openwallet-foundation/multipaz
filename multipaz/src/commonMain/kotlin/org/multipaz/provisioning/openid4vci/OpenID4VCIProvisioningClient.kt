@@ -462,8 +462,11 @@ internal class OpenID4VCIProvisioningClient(
             pkceCodeVerifier!!.encodeToByteString()
         ).toBase64Url()
 
-        // Attempt to use scope. We prefer scopes to authorization_details, but it is only safe
-        // if scope and credential format identify this credential id uniquely.
+        // Attempt to use scope. We prefer scopes to authorization_details, but a scope is only
+        // unambiguous if scope and credential format identify this credential id uniquely. An
+        // ambiguous scope is still used if the authorization server does not advertise support
+        // for 'openid_credential' authorization details (RFC 9396 section 10), since such a server
+        // may reject them outright. The credential request names the configuration id either way.
         val credentialMap = issuerConfiguration.provisioningMetadata.credentials
         val configurationId = this.configurationId
         val credentialMetadata = credentialMap[configurationId]!!
@@ -472,8 +475,15 @@ internal class OpenID4VCIProvisioningClient(
                 for ((id, config) in issuerConfiguration.credentialConfigurations) {
                     if (provisionalScope == config.scope && id != configurationId &&
                         credentialMetadata.format.formatId == credentialMap[id]!!.format.formatId) {
-                        Logger.w(TAG, "Scope does not uniquely identify credential for configuration id '$configurationId'")
-                        return@let null
+                        if (authorizationConfiguration.openIdCredentialAuthorizationDetailsSupported) {
+                            Logger.w(TAG, "Scope does not uniquely identify credential for configuration id " +
+                                "'$configurationId', using authorization_details")
+                            return@let null
+                        }
+                        Logger.w(TAG, "Scope does not uniquely identify credential for configuration id " +
+                            "'$configurationId', but authorization server does not advertise " +
+                            "'openid_credential' authorization details, using scope")
+                        break
                     }
                 }
                 provisionalScope
@@ -518,7 +528,7 @@ internal class OpenID4VCIProvisioningClient(
                 } else {
                     put("authorization_details", buildJsonArray {
                         addJsonObject {
-                            put("type", "openid_credential")
+                            put("type", OPENID_CREDENTIAL_AUTHORIZATION_DETAILS_TYPE)
                             put("credential_configuration_id", configurationId)
                             putJsonArray("locations") {
                                 add(issuerConfiguration.url)
@@ -570,7 +580,7 @@ internal class OpenID4VCIProvisioningClient(
                         } else {
                             append("authorization_details", buildJsonArray {
                                 addJsonObject {
-                                    put("type", "openid_credential")
+                                    put("type", OPENID_CREDENTIAL_AUTHORIZATION_DETAILS_TYPE)
                                     put("credential_configuration_id", configurationId)
                                     putJsonArray("locations") {
                                         add(issuerConfiguration.url)
@@ -772,7 +782,7 @@ internal class OpenID4VCIProvisioningClient(
                     }
                     put("authorization_details", buildJsonArray {
                         addJsonObject {
-                            put("type", "openid_credential")
+                            put("type", OPENID_CREDENTIAL_AUTHORIZATION_DETAILS_TYPE)
                             put("credential_configuration_id", configurationId)
                             putJsonArray("locations") {
                                 add(issuerConfiguration.url)
@@ -827,7 +837,7 @@ internal class OpenID4VCIProvisioningClient(
                             }
                             append("authorization_details", buildJsonArray {
                                 addJsonObject {
-                                    put("type", "openid_credential")
+                                    put("type", OPENID_CREDENTIAL_AUTHORIZATION_DETAILS_TYPE)
                                     put("credential_configuration_id", configurationId)
                                     putJsonArray("locations") {
                                         add(issuerConfiguration.url)
@@ -924,7 +934,7 @@ internal class OpenID4VCIProvisioningClient(
             val authorizationDetails = tokenResponse.arrayOrNull("authorization_details")
             val openIdCredentialDetails = authorizationDetails
                 ?.filterIsInstance<JsonObject>()
-                ?.filter { it.stringOrNull("type") == "openid_credential" }
+                ?.filter { it.stringOrNull("type") == OPENID_CREDENTIAL_AUTHORIZATION_DETAILS_TYPE }
                 ?: emptyList()
             val matchedDetail = openIdCredentialDetails.firstOrNull {
                 it.stringOrNull("credential_configuration_id") == configurationId
