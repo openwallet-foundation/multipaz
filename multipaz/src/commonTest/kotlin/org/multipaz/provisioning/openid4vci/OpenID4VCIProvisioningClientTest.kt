@@ -38,6 +38,7 @@ import org.multipaz.provisioning.CredentialNotificationEvent
 import org.multipaz.provisioning.KeyBindingInfo
 import org.multipaz.provisioning.KeyBindingType
 import org.multipaz.provisioning.Provisioning
+import org.multipaz.provisioning.ProvisioningClient
 import org.multipaz.provisioning.SecretCodeRequest
 import org.multipaz.rpc.backend.BackendEnvironment
 import org.multipaz.securearea.CreateKeySettings
@@ -1882,10 +1883,17 @@ class OpenID4VCIProvisioningClientTest {
      * @param siblingSharesScope whether another configuration of the same format shares the scope of `mDL`.
      * @param authorizationDetailsTypes the `authorization_details_types_supported` authorization server
      *   metadata value, or `null` to omit it.
+     * @param tokenAuthorizationDetailsConfigurationIds the `credential_configuration_id` values of the
+     *   `openid_credential` authorization details in the token response, or `null` to omit them.
+     * @param afterPushedAuthorizationRequest called with the client and its OAuth challenge after the
+     *   pushed authorization request, e.g. to continue with the token request.
      */
     private suspend fun pushedAuthorizationRequestParameters(
         siblingSharesScope: Boolean,
-        authorizationDetailsTypes: List<String>?
+        authorizationDetailsTypes: List<String>?,
+        tokenAuthorizationDetailsConfigurationIds: List<String>? = null,
+        afterPushedAuthorizationRequest: suspend (ProvisioningClient, AuthorizationChallenge.OAuth) -> Unit =
+            { _, _ -> }
     ): Parameters {
         IssuerConfiguration.clearCache()
         var parParameters: Parameters? = null
@@ -1935,6 +1943,25 @@ class OpenID4VCIProvisioningClientTest {
                         headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
                     )
                 }
+                "https://issuer.example/token" -> respond(
+                    content = buildJsonObject {
+                        put("access_token", "at")
+                        put("expires_in", 3600)
+                        if (tokenAuthorizationDetailsConfigurationIds != null) {
+                            putJsonArray("authorization_details") {
+                                for (id in tokenAuthorizationDetailsConfigurationIds) {
+                                    addJsonObject {
+                                        put("type", "openid_credential")
+                                        put("credential_configuration_id", id)
+                                        putJsonArray("credential_identifiers") { add(JsonPrimitive("$id-1")) }
+                                    }
+                                }
+                            }
+                        }
+                    }.toString(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
                 else -> error("Unexpected HTTP request to ${request.url}")
             }
         }
@@ -1950,7 +1977,8 @@ class OpenID4VCIProvisioningClientTest {
                 "openid-credential-offer://?credential_offer=${offerJson.encodeURLParameter()}",
                 clientPreferences
             )
-            assertIs<AuthorizationChallenge.OAuth>(client.getAuthorizationChallenges().single())
+            val challenge = assertIs<AuthorizationChallenge.OAuth>(client.getAuthorizationChallenges().single())
+            afterPushedAuthorizationRequest(client, challenge)
         }
         return assertNotNull(parParameters)
     }
@@ -1964,6 +1992,46 @@ class OpenID4VCIProvisioningClientTest {
             )
             assertEquals("org.iso.18013.5.1.mDL", par["scope"], "types: $authorizationDetailsTypes")
             assertNull(par["authorization_details"], "types: $authorizationDetailsTypes")
+        }
+    }
+
+    private suspend fun ProvisioningClient.authorizeWithCode(challenge: AuthorizationChallenge.OAuth) =
+        authorize(
+            AuthorizationResponse.OAuth(
+                id = challenge.id,
+                parameterizedRedirectUrl = "https://example.com/redirect?code=c1&state=${challenge.state}"
+            )
+        )
+
+    @Test
+    fun tokenResponseForSiblingConfigurationAfterAmbiguousScopeIsRejected() = runTest {
+        pushedAuthorizationRequestParameters(
+            siblingSharesScope = true,
+            authorizationDetailsTypes = null,
+            tokenAuthorizationDetailsConfigurationIds = listOf("mDL_deferred")
+        ) { client, challenge ->
+            val err = assertFailsWith<IllegalStateException> { client.authorizeWithCode(challenge) }
+            assertTrue(err.message!!.contains("do not include credential_configuration_id 'mDL'"), err.message)
+            assertEquals(setOf("mDL"), client.getMetadata().credentials.keys)
+        }
+    }
+
+    @Test
+    fun tokenResponseForSelectedConfigurationAfterAmbiguousScopeIsAccepted() = runTest {
+        for (tokenConfigurationIds in listOf(null, listOf("mDL"), listOf("mDL_deferred", "mDL"))) {
+            pushedAuthorizationRequestParameters(
+                siblingSharesScope = true,
+                authorizationDetailsTypes = null,
+                tokenAuthorizationDetailsConfigurationIds = tokenConfigurationIds
+            ) { client, challenge ->
+                client.authorizeWithCode(challenge)
+                assertEquals(setOf("mDL"), client.getMetadata().credentials.keys, "ids: $tokenConfigurationIds")
+                assertEquals(
+                    tokenConfigurationIds?.let { "mDL-1" },
+                    (client as OpenID4VCIProvisioningClient).credentialIdentifier,
+                    "ids: $tokenConfigurationIds"
+                )
+            }
         }
     }
 

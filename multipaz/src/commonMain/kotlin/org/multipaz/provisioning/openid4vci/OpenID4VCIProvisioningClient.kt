@@ -96,6 +96,8 @@ internal class OpenID4VCIProvisioningClient(
     var keyChallenge: String? = null
     var redirectState: String? = null
     var txRetry = false
+    // Whether the authorization request used a scope that does not identify configurationId uniquely.
+    private var ambiguousScopeRequested = false
 
     override suspend fun getMetadata(): ProvisioningMetadata {
         val fullMetadata = issuerConfiguration.provisioningMetadata
@@ -470,6 +472,7 @@ internal class OpenID4VCIProvisioningClient(
         val credentialMap = issuerConfiguration.provisioningMetadata.credentials
         val configurationId = this.configurationId
         val credentialMetadata = credentialMap[configurationId]!!
+        ambiguousScopeRequested = false
         val scope = issuerConfiguration.credentialConfigurations[configurationId]!!.scope
             ?.let { provisionalScope ->
                 for ((id, config) in issuerConfiguration.credentialConfigurations) {
@@ -483,6 +486,7 @@ internal class OpenID4VCIProvisioningClient(
                         Logger.w(TAG, "Scope does not uniquely identify credential for configuration id " +
                             "'$configurationId', but authorization server does not advertise " +
                             "'openid_credential' authorization details, using scope")
+                        ambiguousScopeRequested = true
                         break
                     }
                 }
@@ -936,9 +940,20 @@ internal class OpenID4VCIProvisioningClient(
                 ?.filterIsInstance<JsonObject>()
                 ?.filter { it.stringOrNull("type") == OPENID_CREDENTIAL_AUTHORIZATION_DETAILS_TYPE }
                 ?: emptyList()
-            val matchedDetail = openIdCredentialDetails.firstOrNull {
+            val selectedDetail = openIdCredentialDetails.firstOrNull {
                 it.stringOrNull("credential_configuration_id") == configurationId
-            } ?: openIdCredentialDetails.firstOrNull()
+            }
+            // An ambiguous scope also authorizes other configurations, so the authorization server may
+            // return authorization details only for one of those. The credential request must then use
+            // their credential identifiers (OpenID4VCI 1.0 section 8.2), which would request a different
+            // credential than the one selected, so fail instead of switching configurations.
+            if (ambiguousScopeRequested && selectedDetail == null && openIdCredentialDetails.isNotEmpty()) {
+                throw IllegalStateException(
+                    "Token response authorization_details do not include credential_configuration_id " +
+                        "'$configurationId' that was requested with a scope shared by other configurations"
+                )
+            }
+            val matchedDetail = selectedDetail ?: openIdCredentialDetails.firstOrNull()
             var updatedConfigId: String? = null
             var newCredentialIdentifier: String? = null
             if (matchedDetail != null) {
