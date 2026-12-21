@@ -21,6 +21,8 @@ import org.multipaz.compose.camera.CameraCaptureResolution
 import org.multipaz.compose.camera.CameraSelection
 import org.multipaz.compose.permissions.rememberCameraPermissionState
 import org.multipaz.compose.qrcode.QrCodeScanner
+import org.multipaz.testapp.TestAppConfiguration
+import org.multipaz.testapp.TestAppPlatform
 
 /**
  * Shows a dialog for scanning QR codes.
@@ -51,6 +53,9 @@ fun ScanQrCodeDialog(
     val coroutineScope = rememberCoroutineScope()
     var lastQrCode by remember { mutableStateOf<String?>(null )}
     var torchEnabled by remember { mutableStateOf(false) }
+    // QrCodeScanner ignores torchEnabled on other platforms.
+    val torchSupported = TestAppConfiguration.platform == TestAppPlatform.ANDROID ||
+        TestAppConfiguration.platform == TestAppPlatform.IOS
 
     AlertDialog(
         modifier = modifier ?: Modifier,
@@ -95,15 +100,19 @@ fun ScanQrCodeDialog(
                             }
                         }
                     )
-                    TextButton(onClick = { torchEnabled = !torchEnabled }) {
-                        Text(if (torchEnabled) "Turn off flashlight" else "Turn on flashlight")
-                    }
                 }
                 additionalContent?.invoke()
             }
         },
         onDismissRequest = onDismiss,
-        confirmButton = {},
+        confirmButton = {
+            // In the action row since the camera preview can take up all of the dialog's content height.
+            if (cameraPermissionState.isGranted && torchSupported) {
+                TextButton(onClick = { torchEnabled = !torchEnabled }) {
+                    Text(if (torchEnabled) "Turn off flashlight" else "Turn on flashlight")
+                }
+            }
+        },
         dismissButton = {
             TextButton(onClick = { onDismiss() }) {
                 Text(dismissButton)

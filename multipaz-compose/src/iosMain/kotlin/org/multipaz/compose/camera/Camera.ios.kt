@@ -52,6 +52,7 @@ import platform.AVFoundation.AVCaptureMetadataOutput
 import platform.AVFoundation.AVCaptureMetadataOutputObjectsDelegateProtocol
 import platform.AVFoundation.AVCaptureOutput
 import platform.AVFoundation.AVCaptureSession
+import platform.AVFoundation.AVCaptureSessionDidStartRunningNotification
 import platform.AVFoundation.AVCaptureSessionPreset1280x720
 import platform.AVFoundation.AVCaptureSessionPreset1920x1080
 import platform.AVFoundation.AVCaptureSessionPreset640x480
@@ -283,6 +284,14 @@ private class CameraManager(
         }
 
         captureSession = AVCaptureSession() // Init capture session first.
+        // AVFoundation restarts the session by itself when an interruption ends, without startCamera()
+        // being called again, so the torch is also turned on whenever the session starts running.
+        NSNotificationCenter.defaultCenter.addObserver(
+            observer = this,
+            selector = NSSelectorFromString(CameraManager::sessionDidStartRunning.name + ":"),
+            name = AVCaptureSessionDidStartRunningNotification,
+            `object` = captureSession
+        )
         captureSession.sessionPreset = when (captureResolution) {
             CameraCaptureResolution.LOW -> AVCaptureSessionPreset640x480
             CameraCaptureResolution.MEDIUM -> AVCaptureSessionPreset1280x720
@@ -410,6 +419,15 @@ private class CameraManager(
     }
 
     @OptIn(BetaInteropApi::class)
+    @Suppress("UNUSED_PARAMETER")
+    @ObjCAction
+    fun sessionDidStartRunning(arg: NSNotification) {
+        if (torchEnabled) {
+            applyTorchMode(true)
+        }
+    }
+
+    @OptIn(BetaInteropApi::class)
     private fun applyTorchMode(enabled: Boolean) {
         val device = captureDevice ?: return
         val torchMode = if (enabled) AVCaptureTorchModeOn else AVCaptureTorchModeOff
@@ -431,6 +449,13 @@ private class CameraManager(
     }
 
     fun stopCamera() {
+        if (::captureSession.isInitialized) {
+            NSNotificationCenter.defaultCenter.removeObserver(
+                observer = this,
+                name = AVCaptureSessionDidStartRunningNotification,
+                `object` = captureSession
+            )
+        }
         if (::captureSession.isInitialized && captureSession.isRunning()) {
             // The torch is a device setting which may outlive the session, so turn it off explicitly.
             if (torchEnabled) {
