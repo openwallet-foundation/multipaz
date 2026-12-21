@@ -467,6 +467,28 @@ private suspend fun requestCredentials(
         )
     }
 
+    // The authorization data the handler currently holds for the document, used to persist any
+    // rotation of it (e.g. a refresh token rotated on use) even when no credentials are stored.
+    var persistedAuthorizationData =
+        if (targetDocument != null) targetDocument.authorizationData else documentAuthorizationData
+
+    suspend fun commitDocumentUpdate(display: Display?) {
+        val authorizationData = provisioningClient.getAuthorizationData()
+        documentProvisioningHandler.updateDocument(
+            document = document,
+            display = display,
+            documentAuthorizationData = authorizationData
+        )
+        authorizationData?.let { persistedAuthorizationData = it }
+    }
+
+    suspend fun persistAuthorizationDataIfChanged() {
+        val authorizationData = provisioningClient.getAuthorizationData()
+        if (authorizationData != null && authorizationData != persistedAuthorizationData) {
+            commitDocumentUpdate(display = null)
+        }
+    }
+
     // Create a number of pending credentials - the ones with keys are sent to the
     // issuer for certification.
     //
@@ -563,11 +585,7 @@ private suspend fun requestCredentials(
                         CredentialNotificationEvent.ACCEPTED
                     )
                 }
-                documentProvisioningHandler.updateDocument(
-                    document = document,
-                    display = credentials.display,
-                    documentAuthorizationData = provisioningClient.getAuthorizationData()
-                )
+                commitDocumentUpdate(display = credentials.display)
                 hasCommittedCredentials = true
                 notificationPending = false
                 if (!wasProvisioned) {
@@ -648,11 +666,7 @@ private suspend fun requestCredentials(
                         CredentialNotificationEvent.ACCEPTED
                     )
                 }
-                documentProvisioningHandler.updateDocument(
-                    document = document,
-                    display = credentials.display,
-                    documentAuthorizationData = provisioningClient.getAuthorizationData()
-                )
+                commitDocumentUpdate(display = credentials.display)
                 if (credentialsFetched.isNotEmpty()) {
                     hasCommittedCredentials = true
                 }
@@ -697,6 +711,8 @@ private suspend fun requestCredentials(
                 )
             }
         }
+        // Persist authorization data that changed even though no credentials were stored.
+        persistAuthorizationDataIfChanged()
     } catch (err: Exception) {
         // Clean-up after failed provisioning and then rethrow - so we also handle CancellationException here
         val notificationEvent = if (err is CancellationException) {
@@ -720,6 +736,14 @@ private suspend fun requestCredentials(
             } else {
                 // Preserve credentials that were already committed and clean up any remaining
                 // uncertified credentials from this request.
+                // The session may have rotated the authorization data (e.g. refreshed the access
+                // token with a single-use refresh token) before failing, so don't lose it.
+                try {
+                    persistAuthorizationDataIfChanged()
+                } catch (persistError: Exception) {
+                    if (persistError is CancellationException) throw persistError
+                    Logger.w(TAG, "Error persisting updated authorization data", persistError)
+                }
                 documentProvisioningHandler.cleanupCredentialsOnError(pendingCredentials, err)
             }
         }

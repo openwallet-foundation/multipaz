@@ -784,6 +784,121 @@ class ProvisioningModelTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
+    fun refreshWithNothingToFetchPersistsRotatedAuthorizationData() = runTest {
+        val client = RotatingAuthorizationDataClient()
+        val doc = model.launch(UnconfinedTestDispatcher(testScheduler)) { client }.await()
+        assertEquals(RotatingAuthorizationDataClient.authorizationData(0), doc.authorizationData)
+
+        // All credentials are fresh so nothing is fetched, but the session rotates the authorization data.
+        client.rotateOnKeyBindingChallenge = true
+        val refreshed = model.launch(UnconfinedTestDispatcher(testScheduler), doc) { client }.await()
+
+        assertEquals(0, (model.state.value as ProvisioningModel.CredentialsIssued).numCredentialsFetched)
+        assertEquals(RotatingAuthorizationDataClient.authorizationData(1), refreshed.authorizationData)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun rotationDuringNotificationAfterDocumentUpdateIsPersisted() = runTest {
+        // The OpenID4VCI client may refresh its access token when sending the notification, which for
+        // initial provisioning happens after the document was updated with the credentials.
+        val client = RotatingAuthorizationDataClient()
+        client.rotateOnNotification = true
+        val doc = model.launch(UnconfinedTestDispatcher(testScheduler)) { client }.await()
+
+        assertTrue(doc.provisioned)
+        assertEquals(RotatingAuthorizationDataClient.authorizationData(1), doc.authorizationData)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun refreshWithUnchangedAuthorizationDataDoesNotUpdateDocument() = runTest {
+        val doc = model.launch(UnconfinedTestDispatcher(testScheduler)) {
+            TestProvisioningClient()
+        }.await()
+        var numUpdates = 0
+        val countingModel = ProvisioningModel(
+            documentProvisioningHandler = object : DocumentProvisioningHandler(secureArea, documentStore) {
+                override suspend fun updateDocument(
+                    document: Document,
+                    display: Display?,
+                    documentAuthorizationData: ByteString?
+                ) {
+                    numUpdates++
+                    super.updateDocument(document, display, documentAuthorizationData)
+                }
+            },
+            httpClient = HttpClient(mockHttpEngine),
+            promptModel = TestPromptModel.Builder().apply { addCommonDialogs() }.build(),
+            authorizationSecureArea = secureArea
+        )
+
+        countingModel.launch(UnconfinedTestDispatcher(testScheduler), doc) {
+            TestProvisioningClient()
+        }.await()
+
+        assertEquals(0, numUpdates)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun refreshFailurePersistsRotatedAuthorizationData() = runTest {
+        val client = RotatingAuthorizationDataClient()
+        val doc = model.launch(UnconfinedTestDispatcher(testScheduler)) { client }.await()
+        for (cred in doc.getCertifiedCredentials()) {
+            cred.increaseUsageCount()
+        }
+
+        // The session rotates the authorization data and then fails to obtain credentials.
+        client.rotateAndFailOnObtainCredentials = true
+        assertFailsWith<IllegalStateException> {
+            model.launch(UnconfinedTestDispatcher(testScheduler), doc) { client }.await()
+        }
+
+        assertEquals(RotatingAuthorizationDataClient.authorizationData(1), doc.authorizationData)
+        assertTrue(doc.getPendingCredentials().isEmpty())
+    }
+
+    /**
+     * A [TestProvisioningClient] whose authorization data changes, as when an issuer rotates the refresh
+     * token every time it is used.
+     */
+    class RotatingAuthorizationDataClient : TestProvisioningClient() {
+        companion object {
+            fun authorizationData(generation: Int) = ByteString("auth_$generation".encodeToByteArray())
+        }
+
+        var rotateOnKeyBindingChallenge = false
+        var rotateAndFailOnObtainCredentials = false
+        var rotateOnNotification = false
+        private var generation = 0
+
+        override suspend fun getAuthorizationData(): ByteString = authorizationData(generation)
+
+        override suspend fun getKeyBindingChallenge(): String {
+            if (rotateOnKeyBindingChallenge) {
+                generation++
+            }
+            return super.getKeyBindingChallenge()
+        }
+
+        override suspend fun obtainCredentials(keyInfo: KeyBindingInfo): Credentials {
+            if (rotateAndFailOnObtainCredentials) {
+                generation++
+                throw IllegalStateException("Simulated credential endpoint failure")
+            }
+            return super.obtainCredentials(keyInfo)
+        }
+
+        override suspend fun notifyCredentialResult(event: CredentialNotificationEvent) {
+            if (rotateOnNotification) {
+                generation++
+            }
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
     fun retryAfterFailureWithNewChallenge() = runTest {
         var failFirst = true
         val client = TestProvisioningClient(
