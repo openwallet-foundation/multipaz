@@ -564,7 +564,7 @@ class BlePeripheralAndroidGattSessionTest {
                         )
                     },
                     onNotificationSentCallback = { error ->
-                        halCallback.onNotificationSent(Uuid.fromULongs(0UL, 0UL), error)
+                        halCallback.onNotificationSent(Uuid.NIL, error)
                     },
                     onCentralDisconnectedCallback = {
                         halCallback.onCentralDisconnected()

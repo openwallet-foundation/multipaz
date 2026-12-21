@@ -8,9 +8,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
-import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
-import kotlin.uuid.Uuid
 
 class SecureRandomTest {
 
@@ -141,11 +139,7 @@ class SecureRandomTest {
     }
 
     @Test
-    fun testIntegrationWithUuidAndAsn1() {
-        val uuid1 = Uuid.random()
-        val uuid2 = Uuid.random()
-        assertNotEquals(uuid1, uuid2)
-
+    fun testIntegrationWithAsn1() {
         val asn1 = ASN1Integer.fromRandom(128)
         assertTrue(asn1.value.isNotEmpty())
         assertTrue((0 until asn1.value.size).any { asn1.value[it] != 0.toByte() })

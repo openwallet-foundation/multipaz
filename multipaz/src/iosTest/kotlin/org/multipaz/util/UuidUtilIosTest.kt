@@ -11,6 +11,7 @@ class UuidUtilIosTest {
         val uuid = Uuid.random()
         val nsUuid: NSUUID = uuid.toNSUUID()
         assertEquals(uuid.toString().lowercase(), nsUuid.toString().lowercase())
-        assertEquals(Uuid.fromNSUUID(nsUuid), uuid)
+        assertEquals(uuid, nsUuid.toKotlinUuid())
+        assertEquals(Uuid.NIL, Uuid.NIL.toNSUUID().toKotlinUuid())
     }
 }

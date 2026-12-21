@@ -168,7 +168,7 @@ internal class BleCentralHalIos : BleCentralHal {
 
         override fun peripheralIsReadyToSendWriteWithoutResponse(peripheral: CBPeripheral) {
             Logger.d(TAG, "peripheralIsReadyToSendWriteWithoutResponse peripheral=$peripheral")
-            val uuid = pendingWriteCharacteristicUuid ?: Uuid.fromULongs(0UL, 0UL)
+            val uuid = pendingWriteCharacteristicUuid ?: Uuid.NIL
             pendingWriteCharacteristicUuid = null
             callback.onCharacteristicWrite(uuid, null)
         }

@@ -19,10 +19,8 @@ import kotlinx.io.bytestring.isEmpty
 import kotlinx.io.bytestring.toNSData
 import org.multipaz.util.wrapAsByteStringUnsafe
 import platform.Foundation.NSData
-import platform.Foundation.NSUUID
 import platform.Security.SecRandomCopyBytes
 import platform.Security.kSecRandomDefault
-import kotlin.uuid.Uuid
 
 @OptIn(ExperimentalForeignApi::class)
 actual object Crypto {
