@@ -2,6 +2,10 @@
 
 package org.multipaz.tools.server.issuer
 
+import org.multipaz.issuer.openid4vci.IssuanceSession
+import org.multipaz.issuer.openid4vci.IssuanceSessionStore
+import org.multipaz.issuer.openid4vci.IssuerNonceStore
+
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -369,7 +373,7 @@ class MpzPassGenerationTest {
                     kotlinx.serialization.builtins.ListSerializer(AdminWalletInstanceDto.serializer()),
                     instsResp.bodyAsText(),
                 )
-                val mpzInst = assertNotNull(insts.firstOrNull { it.flowType == IssuanceSession.FLOW_MPZPASS && it.activeCredentials == 2 })
+                val mpzInst = assertNotNull(insts.firstOrNull { it.flowType == OpenId4VciService.FLOW_MPZPASS && it.activeCredentials == 2 })
                 val revokeAllResp = client.post("/api/admin/issued-credentials/instances/${mpzInst.instanceId}/revoke-all") {
                     header(HttpHeaders.Cookie, adminCookie)
                     header(AdminAuthService.CSRF_HEADER_NAME, AdminAuthService.CSRF_HEADER_VALUE)

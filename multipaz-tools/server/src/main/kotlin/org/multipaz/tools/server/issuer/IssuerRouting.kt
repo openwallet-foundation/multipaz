@@ -6,7 +6,6 @@ import io.ktor.http.ContentDisposition
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
-import io.ktor.http.Parameters
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.log
 import io.ktor.server.plugins.origin
@@ -33,6 +32,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.secureZero
+import org.multipaz.issuer.ktor.OpenId4VciKtorConfig
+import org.multipaz.issuer.ktor.StatusListKtorConfig
+import org.multipaz.issuer.ktor.configureOpenId4Vci
+import org.multipaz.issuer.ktor.configureStatusLists
 import org.multipaz.provisioning.CredentialFormat
 import org.multipaz.tools.server.BoundedBodyResult
 import org.multipaz.tools.server.readBoundedBody
@@ -40,7 +43,6 @@ import org.multipaz.tools.server.requireJsonContentType
 import org.multipaz.tools.server.resolveClientIp
 import org.multipaz.util.fromBase64
 import org.multipaz.util.toBase64
-import java.net.URLDecoder
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -66,7 +68,6 @@ private val ALLOWED_ASSET_TYPES = mapOf(
 )
 
 private val SAFE_ID_REGEX = Regex("^[a-zA-Z0-9_-]{1,64}$")
-private const val MAX_PROTOCOL_BODY_BYTES = 512 * 1024
 private const val MAX_DRAFT_BODY_BYTES = 4 * 1024 * 1024
 private const val MAX_PREVIEW_BODY_BYTES = 3 * 1024 * 1024
 private const val DEFAULT_OFFER_MAX_REQUESTS = 10
@@ -136,13 +137,6 @@ private data class ImagePreviewResponseDto(
     @SerialName("preview_data_uri") val previewDataUri: String,
 )
 
-private suspend fun ApplicationCall.respondProtocol(resp: ProtocolHttpResponse) {
-    for ((k, v) in resp.headers) {
-        response.header(k, v)
-    }
-    respondText(resp.body, resp.contentType, resp.status)
-}
-
 private suspend fun ApplicationCall.respondOAuthError(
     status: HttpStatusCode,
     error: String,
@@ -156,46 +150,6 @@ private suspend fun ApplicationCall.respondOAuthError(
         ContentType.Application.Json,
         status,
     )
-}
-
-private suspend fun handleProtocolCall(
-    call: ApplicationCall,
-    logLabel: String,
-    block: suspend () -> ProtocolHttpResponse,
-) {
-    try {
-        call.respondProtocol(block())
-    } catch (e: OpenId4VciProtocolException) {
-        call.respondOAuthError(e.status, e.error, e.description)
-    } catch (e: IllegalArgumentException) {
-        call.respondOAuthError(HttpStatusCode.BadRequest, "invalid_request", e.message ?: "Invalid request")
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        call.application.log.error("Error handling $logLabel", e)
-        call.respondOAuthError(HttpStatusCode.InternalServerError, "server_error", "Internal server error")
-    }
-}
-
-private suspend fun readBoundedFormParameters(call: ApplicationCall): Parameters {
-    val res = readBoundedBody(call, MAX_PROTOCOL_BODY_BYTES)
-    val bytes = when (res) {
-        is BoundedBodyResult.Ok -> res.bytes
-        is BoundedBodyResult.Error -> {
-            throw OpenId4VciProtocolException(res.status, "invalid_request", res.message)
-        }
-    }
-    val text = bytes.decodeToString()
-    return Parameters.build {
-        for (pair in text.split('&')) {
-            if (pair.isEmpty()) continue
-            val idx = pair.indexOf('=')
-            val key = if (idx >= 0) URLDecoder.decode(pair.substring(0, idx), Charsets.UTF_8)
-            else URLDecoder.decode(pair, Charsets.UTF_8)
-            val value = if (idx >= 0) URLDecoder.decode(pair.substring(idx + 1), Charsets.UTF_8) else ""
-            append(key, value)
-        }
-    }
 }
 
 /**
@@ -226,190 +180,37 @@ fun Route.configureIssuerEndpoints(
     val statusListRateLimiter = IssuerIpRateLimiter(statusListRateLimitPerMinute, RATE_LIMIT_WINDOW, clock)
     val mpzPassGenerateRateLimiter = IssuerIpRateLimiter(mpzPassGenerateRateLimitPerMinute, RATE_LIMIT_WINDOW, clock)
     val mpzPassDownloadRateLimiter = IssuerIpRateLimiter(mpzPassDownloadRateLimitPerMinute, RATE_LIMIT_WINDOW, clock)
-    // OpenID4VCI & RFC 8414 well-known metadata (canonical and scoped /issuer/p/{profile} aliases).
-    val serveCredentialIssuerMetadata: suspend (ApplicationCall, String?) -> Unit = { call, profile ->
-        handleProtocolCall(call, "credential-issuer metadata") {
-            val body = service.buildCredentialIssuerMetadata(profile).toString()
-            ProtocolHttpResponse(HttpStatusCode.OK, ContentType.Application.Json, body)
-        }
-    }
-    val serveOauthMetadata: suspend (ApplicationCall, String?) -> Unit = { call, profile ->
-        handleProtocolCall(call, "oauth-authorization-server metadata") {
-            val body = service.buildOauthAuthorizationServerMetadata(profile).toString()
-            ProtocolHttpResponse(HttpStatusCode.OK, ContentType.Application.Json, body)
-        }
-    }
-    get("/.well-known/openid-credential-issuer/issuer") { serveCredentialIssuerMetadata(call, null) }
-    get("/issuer/.well-known/openid-credential-issuer") { serveCredentialIssuerMetadata(call, null) }
-    get("/.well-known/oauth-authorization-server/issuer") { serveOauthMetadata(call, null) }
-    get("/issuer/.well-known/oauth-authorization-server") { serveOauthMetadata(call, null) }
-    get("/.well-known/openid-credential-issuer/issuer/p/{profile}") {
-        serveCredentialIssuerMetadata(call, call.parameters["profile"])
-    }
-    get("/issuer/p/{profile}/.well-known/openid-credential-issuer") {
-        serveCredentialIssuerMetadata(call, call.parameters["profile"])
-    }
-    get("/.well-known/oauth-authorization-server/issuer/p/{profile}") {
-        serveOauthMetadata(call, call.parameters["profile"])
-    }
-    get("/issuer/p/{profile}/.well-known/oauth-authorization-server") {
-        serveOauthMetadata(call, call.parameters["profile"])
-    }
-
-    // OpenID4VCI protocol endpoints.
-    post("/issuer/challenge") {
-        handleProtocolCall(call, "/issuer/challenge") { service.handleChallenge() }
-    }
-    post("/issuer/nonce") {
-        handleProtocolCall(call, "/issuer/nonce") { service.handleNonce() }
-    }
-    post("/issuer/par") {
-        handleProtocolCall(call, "/issuer/par") {
-            val params = readBoundedFormParameters(call)
-            service.handlePar(call.request, params, profileSlug = null)
-        }
-    }
-    post("/issuer/p/{profile}/par") {
-        handleProtocolCall(call, "/issuer/p/{profile}/par") {
-            val params = readBoundedFormParameters(call)
-            service.handlePar(call.request, params, profileSlug = call.parameters["profile"])
-        }
-    }
-    post("/issuer/token") {
-        handleProtocolCall(call, "/issuer/token") {
-            val params = readBoundedFormParameters(call)
-            service.handleToken(call.request, params, profileSlug = null)
-        }
-    }
-    post("/issuer/p/{profile}/token") {
-        handleProtocolCall(call, "/issuer/p/{profile}/token") {
-            val params = readBoundedFormParameters(call)
-            service.handleToken(call.request, params, profileSlug = call.parameters["profile"])
-        }
-    }
-    post("/issuer/credential") {
-        handleProtocolCall(call, "/issuer/credential") {
-            val bodyBytes = when (val res = readBoundedBody(call, MAX_PROTOCOL_BODY_BYTES)) {
-                is BoundedBodyResult.Ok -> res.bytes
-                is BoundedBodyResult.Error -> throw OpenId4VciProtocolException(res.status, "invalid_request", res.message)
-            }
-            val clientIp = resolveClientIp(
-                remoteHost = call.request.origin.remoteHost,
-                xForwardedFor = call.request.headers["X-Forwarded-For"],
-                trustedProxies = trustedProxies,
-            )
-            service.handleCredential(call.request, bodyBytes.decodeToString(), clientIp, profileSlug = null)
-        }
-    }
-    post("/issuer/p/{profile}/credential") {
-        handleProtocolCall(call, "/issuer/p/{profile}/credential") {
-            val bodyBytes = when (val res = readBoundedBody(call, MAX_PROTOCOL_BODY_BYTES)) {
-                is BoundedBodyResult.Ok -> res.bytes
-                is BoundedBodyResult.Error -> throw OpenId4VciProtocolException(res.status, "invalid_request", res.message)
-            }
-            val clientIp = resolveClientIp(
-                remoteHost = call.request.origin.remoteHost,
-                xForwardedFor = call.request.headers["X-Forwarded-For"],
-                trustedProxies = trustedProxies,
-            )
-            service.handleCredential(
-                call.request,
-                bodyBytes.decodeToString(),
-                clientIp,
-                profileSlug = call.parameters["profile"],
-            )
-        }
-    }
-
-    // IETF Token Status List and revocation aggregation endpoints.
-    get("/issuer/status-list/aggregation/{root}") {
-        val clientIp = resolveClientIp(
-            remoteHost = call.request.origin.remoteHost,
-            xForwardedFor = call.request.headers["X-Forwarded-For"],
-            trustedProxies = trustedProxies,
-        )
-        if (!statusListRateLimiter.tryAcquire(clientIp)) {
-            call.respondOAuthError(
-                HttpStatusCode.TooManyRequests,
-                "rate_limit_exceeded",
-                "Too many status list requests. Try again later.",
-            )
-            return@get
-        }
-        val statusListService = service.statusListService ?: run {
-            call.respondOAuthError(HttpStatusCode.NotFound, "not_found", "Status lists are not enabled")
-            return@get
-        }
-        val rawRoot = call.parameters["root"].orEmpty().trim()
-        val profile = IacaRootProfile.fromId(rawRoot) ?: run {
-            call.respondOAuthError(HttpStatusCode.NotFound, "not_found", "Unknown IACA root '$rawRoot'")
-            return@get
-        }
-        if (call.response.headers[HttpHeaders.CacheControl] == null) {
-            call.response.header(HttpHeaders.CacheControl, "no-cache")
-        }
-        val manifest = statusListService.buildAggregationManifestJson(profile)
-        call.respondText(manifest, ContentType.Application.Json, HttpStatusCode.OK)
-    }
-
-    get("/issuer/status-list/{listId}") {
-        val clientIp = resolveClientIp(
-            remoteHost = call.request.origin.remoteHost,
-            xForwardedFor = call.request.headers["X-Forwarded-For"],
-            trustedProxies = trustedProxies,
-        )
-        if (!statusListRateLimiter.tryAcquire(clientIp)) {
-            call.respondOAuthError(
-                HttpStatusCode.TooManyRequests,
-                "rate_limit_exceeded",
-                "Too many status list requests. Try again later.",
-            )
-            return@get
-        }
-        val statusListService = service.statusListService ?: run {
-            call.respondOAuthError(HttpStatusCode.NotFound, "not_found", "Status lists are not enabled")
-            return@get
-        }
-        val listId = call.parameters["listId"].orEmpty()
-        if (!SAFE_ID_REGEX.matches(listId)) {
-            call.respondOAuthError(HttpStatusCode.BadRequest, "invalid_request", "Invalid status list id")
-            return@get
-        }
-        val result = statusListService.getStatusListHttpResponse(
-            listId = listId,
-            acceptHeader = call.request.headers[HttpHeaders.Accept],
-            ifNoneMatchHeader = call.request.headers[HttpHeaders.IfNoneMatch],
-        )
-        when (result) {
-            is StatusListHttpResult.NotFound -> {
-                call.respondOAuthError(HttpStatusCode.NotFound, "not_found", "Status list not found")
-            }
-            is StatusListHttpResult.NotAcceptable -> {
-                call.respondOAuthError(
-                    HttpStatusCode.NotAcceptable,
-                    "not_acceptable",
-                    "Requested media type is not supported (expected application/statuslist+cwt or application/statuslist+jwt)",
+    // OpenID4VCI well-known metadata and protocol endpoints (delegated to :multipaz-issuer).
+    configureOpenId4Vci(
+        server = service.openId4VciServer,
+        config = OpenId4VciKtorConfig(
+            clientIpResolver = { call ->
+                resolveClientIp(
+                    remoteHost = call.request.origin.remoteHost,
+                    xForwardedFor = call.request.headers["X-Forwarded-For"],
+                    trustedProxies = trustedProxies,
                 )
-            }
-            is StatusListHttpResult.NotModified -> {
-                call.response.header(HttpHeaders.ETag, result.etag)
-                call.response.header(HttpHeaders.LastModified, result.lastModified)
-                call.response.header(HttpHeaders.Vary, HttpHeaders.Accept)
-                if (call.response.headers[HttpHeaders.CacheControl] == null) {
-                    call.response.header(HttpHeaders.CacheControl, "no-cache")
-                }
-                call.respondText("", status = HttpStatusCode.NotModified)
-            }
-            is StatusListHttpResult.Ok -> {
-                call.response.header(HttpHeaders.ETag, result.etag)
-                call.response.header(HttpHeaders.LastModified, result.lastModified)
-                call.response.header(HttpHeaders.Vary, HttpHeaders.Accept)
-                if (call.response.headers[HttpHeaders.CacheControl] == null) {
-                    call.response.header(HttpHeaders.CacheControl, "no-cache")
-                }
-                call.respondBytes(result.bytes.toByteArray(), result.contentType, HttpStatusCode.OK)
-            }
-        }
+            },
+        ),
+    )
+
+    // IETF Token Status List and revocation aggregation endpoints (delegated to :multipaz-issuer).
+    service.statusListService?.let { statusListService ->
+        configureStatusLists(
+            service = statusListService,
+            basePath = "/issuer",
+            config = StatusListKtorConfig(
+                clientIpResolver = { call ->
+                    resolveClientIp(
+                        remoteHost = call.request.origin.remoteHost,
+                        xForwardedFor = call.request.headers["X-Forwarded-For"],
+                        trustedProxies = trustedProxies,
+                    )
+                },
+                rateLimiter = statusListRateLimiter::tryAcquire,
+                groupKeyValidator = { IacaRootProfile.fromId(it) != null },
+            ),
+        )
     }
 
     // Certificates (IACA roots & DS signing certs).

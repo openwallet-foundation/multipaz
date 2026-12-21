@@ -92,6 +92,7 @@ java {
 dependencies {
     implementation(project(":multipaz"))
     implementation(project(":multipaz-doctypes"))
+    implementation(project(":multipaz-issuer"))
     implementation(project(":multipaz-utopia"))
     implementation(project(":multipaz-jpeg2000"))
     implementation(libs.kotlinx.datetime)

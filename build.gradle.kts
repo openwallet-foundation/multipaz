@@ -187,6 +187,7 @@ val detektModules = listOf(
     ":multipaz-dcapi-ios",
     ":multipaz-doctypes",
     ":multipaz-facenet",
+    ":multipaz-issuer",
     ":multipaz-jpeg2000",
     ":multipaz-longfellow",
     ":multipaz-nci",
@@ -233,6 +234,7 @@ dependencies {
     dokka(project(":multipaz-jpeg2000"))
     dokka(project(":multipaz-facenet"))
     dokka(project(":multipaz-bthci"))
+    dokka(project(":multipaz-issuer"))
     dokka(project(":multipaz-nci"))
 }
 

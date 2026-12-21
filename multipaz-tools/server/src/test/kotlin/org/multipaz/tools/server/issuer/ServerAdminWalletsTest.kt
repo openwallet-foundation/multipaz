@@ -2,6 +2,9 @@
 
 package org.multipaz.tools.server.issuer
 
+import org.multipaz.issuer.openid4vci.IssuanceSessionStore
+import org.multipaz.issuer.openid4vci.IssuerNonceStore
+
 import io.ktor.client.request.delete
 import io.ktor.client.request.get
 import io.ktor.client.request.header

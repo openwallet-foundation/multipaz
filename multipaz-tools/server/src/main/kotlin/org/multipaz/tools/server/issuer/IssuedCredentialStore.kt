@@ -10,6 +10,10 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.multipaz.crypto.Crypto
+import org.multipaz.issuer.statuslist.StatusListSlot
+import org.multipaz.issuer.statuslist.StatusListTokenFormat
+import org.multipaz.issuer.statuslist.StatusSlotAllocationRequest
+import org.multipaz.issuer.statuslist.StorageStatusListStore
 import org.multipaz.storage.Storage
 import org.multipaz.storage.StorageTable
 import org.multipaz.storage.StorageTableSpec
@@ -88,20 +92,7 @@ data class RevokeInstanceResult(
     val newlyRevokedCount: Int,
 )
 
-@Serializable
-data class StatusListRecord(
-    val id: String,
-    @SerialName("iaca_root") val iacaRoot: String,
-    @SerialName("credential_format") val credentialFormat: String,
-    @SerialName("chunk_index") val chunkIndex: Int,
-    @SerialName("bits_per_item") val bitsPerItem: Int = 1,
-    val capacity: Int = IssuedCredentialStore.DEFAULT_LIST_CAPACITY,
-    val revision: Long = 1L,
-    @SerialName("created_at_epoch_seconds") val createdAtEpochSeconds: Long,
-    @SerialName("updated_at_epoch_seconds") val updatedAtEpochSeconds: Long,
-    @SerialName("allocated_indices") val allocatedIndices: List<Int> = emptyList(),
-    @SerialName("revoked_indices") val revokedIndices: List<Int> = emptyList(),
-)
+
 
 @Serializable
 data class IssuedWalletInstanceRecord(
@@ -223,60 +214,19 @@ data class AdminWalletInstanceDetailDto(
  * and permanent one-way revocation state.
  */
 class IssuedCredentialStore private constructor(
-    private val statusListsTable: StorageTable,
+    /** Underlying decoupled status-list store backing `StatusListService`. */
+    val statusListStore: StorageStatusListStore,
     private val instancesTable: StorageTable,
     private val credentialsTable: StorageTable,
     private val clock: Clock,
     private val random: Random,
     private val maxInstances: Int,
     private val maxCredentials: Int,
-    private val listCapacity: Int,
-    private val statusLists: MutableMap<String, MutableStatusListState>,
     private val instances: MutableMap<String, IssuedWalletInstanceRecord>,
     private val credentials: MutableMap<String, IssuedCredentialRecord>,
     private val credentialsByInstance: MutableMap<String, MutableSet<String>>,
 ) {
     private val mutex = Mutex()
-
-    private class MutableStatusListState(
-        var id: String,
-        val iacaRoot: String,
-        val credentialFormat: String,
-        val chunkIndex: Int,
-        val bitsPerItem: Int,
-        val capacity: Int,
-        var revision: Long,
-        val createdAtEpochSeconds: Long,
-        var updatedAtEpochSeconds: Long,
-        val allocatedIndices: MutableSet<Int>,
-        val revokedIndices: MutableSet<Int>,
-    ) {
-        fun toRecord(): StatusListRecord = StatusListRecord(
-            id = id,
-            iacaRoot = iacaRoot,
-            credentialFormat = credentialFormat,
-            chunkIndex = chunkIndex,
-            bitsPerItem = bitsPerItem,
-            capacity = capacity,
-            revision = revision,
-            createdAtEpochSeconds = createdAtEpochSeconds,
-            updatedAtEpochSeconds = updatedAtEpochSeconds,
-            allocatedIndices = allocatedIndices.sorted(),
-            revokedIndices = revokedIndices.sorted(),
-        )
-
-        fun toSnapshot(): StatusListSnapshot = StatusListSnapshot(
-            id = id,
-            iacaRoot = iacaRoot,
-            credentialFormat = credentialFormat,
-            chunkIndex = chunkIndex,
-            bitsPerItem = bitsPerItem,
-            capacity = capacity,
-            revision = revision,
-            updatedAtEpochSeconds = updatedAtEpochSeconds,
-            revokedIndices = revokedIndices.sorted(),
-        )
-    }
 
     /**
      * Allocates unique, non-reused random indices in the active status-list chunk(s) for each
@@ -286,24 +236,18 @@ class IssuedCredentialStore private constructor(
         requests: List<Pair<IacaRootProfile, String>>,
     ): List<AllocatedStatusSlot> = mutex.withLock {
         if (requests.isEmpty()) return@withLock emptyList()
-        val nowEpoch = clock.now().epochSeconds
-        val dirtyListIds = linkedSetOf<String>()
-        val createdListIds = mutableSetOf<String>()
-        val allocated = ArrayList<AllocatedStatusSlot>(requests.size)
-        for ((profile, rawFormat) in requests) {
+        val libRequests = requests.map { (profile, rawFormat) ->
             val format = normalizeFormatKind(rawFormat)
-            val listState = getOrCreateActiveListLocked(profile, format, nowEpoch, createdListIds)
-            val idx = pickRandomUnusedIndex(listState)
-            listState.allocatedIndices.add(idx)
-            listState.updatedAtEpochSeconds = maxOf(listState.updatedAtEpochSeconds, nowEpoch)
-            dirtyListIds.add(listState.id)
-            allocated.add(AllocatedStatusSlot(listId = listState.id, index = idx))
+            val tokenFormat = if (format == FORMAT_SDJWT) StatusListTokenFormat.JWT else StatusListTokenFormat.CWT
+            StatusSlotAllocationRequest(
+                groupKey = profile.id,
+                defaultFormat = tokenFormat,
+                listKeySuffix = format,
+            )
         }
-        for (listId in dirtyListIds) {
-            val state = statusLists.getValue(listId)
-            persistStatusListLocked(state, isNew = listId in createdListIds)
+        statusListStore.allocateSlots(libRequests).map {
+            AllocatedStatusSlot(listId = it.listId, index = it.index)
         }
-        allocated
     }
 
     /**
@@ -331,22 +275,17 @@ class IssuedCredentialStore private constructor(
         val sanitizedIp = sanitizeClientIp(clientIp)
         val existingInstance = instances[instanceId]
         // Close the TOCTOU window between revoke-all and an in-flight /issuer/credential request:
-        // lock ordering is strictly IssuedCredentialStore.mutex -> IssuanceSessionStore.mutex.
+        // lock ordering is strictly IssuedCredentialStore.mutex -> StorageStatusListStore.mutex / IssuanceSessionStore.mutex.
         if (existingInstance?.revokedAllAtEpochSeconds != null || isSessionRevoked()) {
-            val dirtyLists = linkedSetOf<String>()
-            for (entry in issuedCredentials) {
-                val listState = statusLists[entry.statusListId] ?: continue
-                val addedBit = listState.revokedIndices.add(entry.statusListIndex)
-                listState.allocatedIndices.add(entry.statusListIndex)
-                if (addedBit) {
-                    dirtyLists.add(listState.id)
+            val validSlots = issuedCredentials.mapNotNull { entry ->
+                if (statusListStore.getStatusListSnapshot(entry.statusListId) != null) {
+                    StatusListSlot(listId = entry.statusListId, index = entry.statusListIndex)
+                } else {
+                    null
                 }
             }
-            for (listId in dirtyLists) {
-                val listState = statusLists.getValue(listId)
-                listState.revision += 1L
-                listState.updatedAtEpochSeconds = maxOf(listState.updatedAtEpochSeconds, nowEpoch)
-                persistStatusListLocked(listState, isNew = false)
+            if (validSlots.isNotEmpty()) {
+                statusListStore.revokeSlots(validSlots)
             }
             throw WalletInstanceRevokedException("Issuance session '$instanceId' has been revoked")
         }
@@ -425,16 +364,8 @@ class IssuedCredentialStore private constructor(
                 newlyRevoked = false,
             )
         }
-        val listState = statusLists[current.statusListId]
-            ?: throw IllegalStateException("Status list '${current.statusListId}' missing for credential '$credentialId'")
         val updatedCred = current.copy(revokedAtEpochSeconds = nowEpoch)
-        val addedBit = listState.revokedIndices.add(current.statusListIndex)
-        listState.allocatedIndices.add(current.statusListIndex)
-        if (addedBit) {
-            listState.revision += 1L
-        }
-        listState.updatedAtEpochSeconds = maxOf(listState.updatedAtEpochSeconds, nowEpoch)
-        persistStatusListLocked(listState, isNew = false)
+        statusListStore.revokeSlots(listOf(StatusListSlot(current.statusListId, current.statusListIndex)))
         persistCredentialLocked(updatedCred, isNew = false)
         credentials[credentialId] = updatedCred
         RevokeCredentialResult(
@@ -456,30 +387,20 @@ class IssuedCredentialStore private constructor(
         val nowEpoch = clock.now().epochSeconds
         val normalizedBase = issuerBaseUrl.trimEnd('/')
         val credIds = credentialsByInstance[instanceId]?.toList().orEmpty()
-        val dirtyLists = linkedSetOf<String>()
+        val slotsToRevoke = mutableListOf<StatusListSlot>()
         val updatedCreds = mutableListOf<IssuedCredentialRecord>()
         var newlyRevokedCount = 0
 
         for (credId in credIds) {
             val cred = credentials[credId] ?: continue
             if (cred.revokedAtEpochSeconds != null) continue
-            val listState = statusLists[cred.statusListId]
-                ?: throw IllegalStateException("Status list '${cred.statusListId}' missing for credential '$credId'")
-            val updated = cred.copy(revokedAtEpochSeconds = nowEpoch)
-            val addedBit = listState.revokedIndices.add(cred.statusListIndex)
-            listState.allocatedIndices.add(cred.statusListIndex)
-            if (addedBit) {
-                dirtyLists.add(listState.id)
-            }
-            updatedCreds.add(updated)
+            slotsToRevoke.add(StatusListSlot(cred.statusListId, cred.statusListIndex))
+            updatedCreds.add(cred.copy(revokedAtEpochSeconds = nowEpoch))
             newlyRevokedCount += 1
         }
 
-        for (listId in dirtyLists) {
-            val listState = statusLists.getValue(listId)
-            listState.revision += 1L
-            listState.updatedAtEpochSeconds = maxOf(listState.updatedAtEpochSeconds, nowEpoch)
-            persistStatusListLocked(listState, isNew = false)
+        if (slotsToRevoke.isNotEmpty()) {
+            statusListStore.revokeSlots(slotsToRevoke)
         }
         for (updated in updatedCreds) {
             persistCredentialLocked(updated, isNew = false)
@@ -511,28 +432,17 @@ class IssuedCredentialStore private constructor(
     suspend fun revokeAndDeleteInstance(instanceId: String) = mutex.withLock {
         instances[instanceId]
             ?: throw WalletInstanceNotFoundException("Wallet instance '$instanceId' not found")
-        val nowEpoch = clock.now().epochSeconds
         val credIds = credentialsByInstance[instanceId]?.toList().orEmpty()
-        val dirtyLists = linkedSetOf<String>()
-
-        for (credId in credIds) {
-            val cred = credentials[credId] ?: continue
+        val slotsToRevoke = credIds.mapNotNull { credId ->
+            val cred = credentials[credId] ?: return@mapNotNull null
             if (cred.revokedAtEpochSeconds == null) {
-                val listState = statusLists[cred.statusListId]
-                    ?: throw IllegalStateException("Status list '${cred.statusListId}' missing for credential '$credId'")
-                val addedBit = listState.revokedIndices.add(cred.statusListIndex)
-                listState.allocatedIndices.add(cred.statusListIndex)
-                if (addedBit) {
-                    dirtyLists.add(listState.id)
-                }
+                StatusListSlot(cred.statusListId, cred.statusListIndex)
+            } else {
+                null
             }
         }
-
-        for (listId in dirtyLists) {
-            val listState = statusLists.getValue(listId)
-            listState.revision += 1L
-            listState.updatedAtEpochSeconds = maxOf(listState.updatedAtEpochSeconds, nowEpoch)
-            persistStatusListLocked(listState, isNew = false)
+        if (slotsToRevoke.isNotEmpty()) {
+            statusListStore.revokeSlots(slotsToRevoke)
         }
 
         for (credId in credIds) {
@@ -548,17 +458,26 @@ class IssuedCredentialStore private constructor(
      * Returns an immutable snapshot of [listId] for signing, or `null` if unknown.
      */
     suspend fun getStatusListSnapshot(listId: String): StatusListSnapshot? = mutex.withLock {
-        statusLists[listId]?.toSnapshot()
+        val snap = statusListStore.getStatusListSnapshot(listId) ?: return@withLock null
+        val format = if (snap.defaultFormat == StatusListTokenFormat.JWT) FORMAT_SDJWT else FORMAT_MDOC
+        StatusListSnapshot(
+            id = snap.id,
+            iacaRoot = snap.groupKey,
+            credentialFormat = format,
+            chunkIndex = snap.chunkIndex,
+            bitsPerItem = snap.bitsPerItem,
+            capacity = snap.capacity,
+            revision = snap.revision,
+            updatedAtEpochSeconds = snap.updatedAtEpochSeconds,
+            revokedIndices = snap.revokedIndices,
+        )
     }
 
     /**
      * Lists all status list IDs belonging to [iacaRoot] in deterministic chunk order.
      */
     suspend fun listStatusListIdsForRoot(iacaRoot: String): List<String> = mutex.withLock {
-        statusLists.values
-            .filter { it.iacaRoot == iacaRoot }
-            .sortedWith(compareBy({ it.credentialFormat }, { it.chunkIndex }))
-            .map { it.id }
+        statusListStore.listStatusListIdsForGroup(iacaRoot)
     }
 
     /**
@@ -700,58 +619,6 @@ class IssuedCredentialStore private constructor(
         )
     }
 
-    private fun getOrCreateActiveListLocked(
-        profile: IacaRootProfile,
-        format: String,
-        nowEpoch: Long,
-        createdListIds: MutableSet<String>,
-    ): MutableStatusListState {
-        val maxAllocated = maxOf(1, listCapacity / 2)
-        val existing = statusLists.values
-            .filter { it.iacaRoot == profile.id && it.credentialFormat == format }
-            .sortedBy { it.chunkIndex }
-        val active = existing.firstOrNull { it.allocatedIndices.size < maxAllocated }
-        if (active != null) {
-            return active
-        }
-        val nextChunk = (existing.maxOfOrNull { it.chunkIndex } ?: -1) + 1
-        val listId = "${profile.id}-$format-$nextChunk"
-        val created = MutableStatusListState(
-            id = listId,
-            iacaRoot = profile.id,
-            credentialFormat = format,
-            chunkIndex = nextChunk,
-            bitsPerItem = 1,
-            capacity = listCapacity,
-            revision = 1L,
-            createdAtEpochSeconds = nowEpoch,
-            updatedAtEpochSeconds = nowEpoch,
-            allocatedIndices = mutableSetOf(),
-            revokedIndices = mutableSetOf(),
-        )
-        statusLists[listId] = created
-        createdListIds.add(listId)
-        return created
-    }
-
-    private fun pickRandomUnusedIndex(state: MutableStatusListState): Int {
-        check(state.allocatedIndices.size < state.capacity) {
-            "Status list '${state.id}' is completely full"
-        }
-        repeat(64) {
-            val candidate = random.nextInt(state.capacity)
-            if (candidate !in state.allocatedIndices) {
-                return candidate
-            }
-        }
-        for (i in 0 until state.capacity) {
-            if (i !in state.allocatedIndices) {
-                return i
-            }
-        }
-        error("Status list '${state.id}' has no free slot")
-    }
-
     private fun generateUniqueCredentialIdLocked(): String {
         while (true) {
             val candidate = ByteString(random.nextBytes(12)).toBase64Url()
@@ -812,15 +679,6 @@ class IssuedCredentialStore private constructor(
         }
     }
 
-    private suspend fun persistStatusListLocked(state: MutableStatusListState, isNew: Boolean) {
-        val bytes = ByteString(json.encodeToString(StatusListRecord.serializer(), state.toRecord()).encodeToByteArray())
-        if (isNew) {
-            statusListsTable.insert(key = state.id, data = bytes)
-        } else {
-            statusListsTable.update(key = state.id, data = bytes)
-        }
-    }
-
     private suspend fun persistInstanceLocked(record: IssuedWalletInstanceRecord, isNew: Boolean) {
         val bytes = ByteString(json.encodeToString(IssuedWalletInstanceRecord.serializer(), record).encodeToByteArray())
         if (isNew) {
@@ -874,11 +732,6 @@ class IssuedCredentialStore private constructor(
 
         private val json = Json { ignoreUnknownKeys = true }
 
-        private val statusListsTableSpec = StorageTableSpec(
-            name = "issuer_status_lists",
-            supportPartitions = false,
-            supportExpiration = false,
-        )
         private val instancesTableSpec = StorageTableSpec(
             name = "issuer_wallet_instances",
             supportPartitions = false,
@@ -949,36 +802,15 @@ class IssuedCredentialStore private constructor(
             require(maxCredentials > 0) { "maxCredentials must be positive" }
             require(listCapacity >= 2) { "listCapacity must be at least 2" }
 
-            val statusListsTable = storage.getTable(statusListsTableSpec)
+            val statusListStore = StorageStatusListStore.create(
+                storage = storage,
+                tableName = "issuer_status_lists",
+                listCapacity = listCapacity,
+                clock = clock,
+                random = random,
+            )
             val instancesTable = storage.getTable(instancesTableSpec)
             val credentialsTable = storage.getTable(credentialsTableSpec)
-
-            val loadedLists = mutableMapOf<String, MutableStatusListState>()
-            for ((id, raw) in statusListsTable.enumerateWithData()) {
-                val rec = try {
-                    json.decodeFromString(StatusListRecord.serializer(), raw.toByteArray().decodeToString())
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    continue
-                }
-                val allocated = rec.allocatedIndices.toMutableSet()
-                val revoked = rec.revokedIndices.toMutableSet()
-                allocated.addAll(revoked)
-                loadedLists[id] = MutableStatusListState(
-                    id = rec.id,
-                    iacaRoot = rec.iacaRoot,
-                    credentialFormat = rec.credentialFormat,
-                    chunkIndex = rec.chunkIndex,
-                    bitsPerItem = rec.bitsPerItem,
-                    capacity = rec.capacity,
-                    revision = rec.revision,
-                    createdAtEpochSeconds = rec.createdAtEpochSeconds,
-                    updatedAtEpochSeconds = rec.updatedAtEpochSeconds,
-                    allocatedIndices = allocated,
-                    revokedIndices = revoked,
-                )
-            }
 
             val loadedInstances = mutableMapOf<String, IssuedWalletInstanceRecord>()
             for ((id, raw) in instancesTable.enumerateWithData()) {
@@ -1007,15 +839,13 @@ class IssuedCredentialStore private constructor(
             }
 
             return IssuedCredentialStore(
-                statusListsTable = statusListsTable,
+                statusListStore = statusListStore,
                 instancesTable = instancesTable,
                 credentialsTable = credentialsTable,
                 clock = clock,
                 random = random,
                 maxInstances = maxInstances,
                 maxCredentials = maxCredentials,
-                listCapacity = listCapacity,
-                statusLists = loadedLists,
                 instances = loadedInstances,
                 credentials = loadedCreds,
                 credentialsByInstance = byInstance,

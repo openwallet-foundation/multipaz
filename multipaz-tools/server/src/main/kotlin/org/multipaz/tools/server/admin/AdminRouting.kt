@@ -24,6 +24,7 @@ import kotlinx.serialization.json.Json
 import org.multipaz.tools.server.BoundedBodyResult
 import org.multipaz.tools.server.ErrorResponse
 import org.multipaz.tools.server.RateLimitExceededException
+import org.multipaz.issuer.openid4vci.IssuanceSessionStore
 import org.multipaz.tools.server.issuer.AdminIdentityDto
 import org.multipaz.tools.server.issuer.AdminIssuedCredentialDto
 import org.multipaz.tools.server.issuer.AdminIssuedCredentialTypeSummaryDto
@@ -32,7 +33,6 @@ import org.multipaz.tools.server.issuer.AdminWalletInstanceDto
 import org.multipaz.tools.server.issuer.DuplicateIdentityException
 import org.multipaz.tools.server.issuer.DuplicateWalletException
 import org.multipaz.tools.server.issuer.IdentityNotFoundException
-import org.multipaz.tools.server.issuer.IssuanceSessionStore
 import org.multipaz.tools.server.issuer.IssuedCredentialNotFoundException
 import org.multipaz.tools.server.issuer.IssuedCredentialStore
 import org.multipaz.tools.server.issuer.MpzPassArtifactStore

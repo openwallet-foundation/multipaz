@@ -20,7 +20,9 @@ import org.multipaz.crypto.RsaPublicKey
 import org.multipaz.crypto.SignatureVerificationException
 import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509CertChain
-import org.multipaz.crypto.X509CertChainValidationException
+import org.multipaz.issuer.openid4vci.VerifiedWallet
+import org.multipaz.issuer.openid4vci.WalletTrustVerifier
+import org.multipaz.issuer.openid4vci.X509WalletTrustVerifier
 import org.multipaz.storage.Storage
 import org.multipaz.storage.StorageTable
 import org.multipaz.storage.StorageTableSpec
@@ -147,7 +149,7 @@ private fun certSummary(cert: X509Cert): WalletCertSummaryDto {
 class TrustedWalletStore private constructor(
     private val table: StorageTable,
     private val clock: Clock,
-) {
+) : WalletTrustVerifier {
     private val mutex = Mutex()
     private val records = linkedMapOf<String, TrustedWalletRecord>()
 
@@ -274,6 +276,22 @@ class TrustedWalletStore private constructor(
         table.delete(key = key)
         records.remove(key)
     }
+
+    override suspend fun verifyWalletAttestation(
+        chain: X509CertChain,
+        atTime: Instant,
+    ): VerifiedWallet? = verifyWalletAttestationChain(chain, atTime)?.let {
+        VerifiedWallet(id = it.normalizedName, displayName = it.displayName)
+    }
+
+    override suspend fun verifyKeyAttestation(
+        chain: X509CertChain,
+        walletId: String,
+        atTime: Instant,
+    ): Boolean = verifyKeyAttestationChain(chain, walletId, atTime) != null
+
+    override suspend fun isWalletActive(walletId: String): Boolean =
+        getWallet(walletId) != null
 
     /**
      * Verifies a wallet attestation JWT certificate [chain] against all registered wallets'
@@ -421,45 +439,8 @@ class TrustedWalletStore private constructor(
          *
          * @throws IllegalArgumentException if [rawPem] is not a single valid X.509 certificate.
          */
-        suspend fun parseSingleX509Cert(rawPem: String, fieldName: String = "certificate"): X509Cert {
-            require(rawPem.length <= MAX_CERT_INPUT_CHARS) {
-                "$fieldName exceeds maximum allowed length"
-            }
-            val trimmed = rawPem.trim()
-            require(trimmed.isNotEmpty()) { "$fieldName is required" }
-            require(!trimmed.contains("PRIVATE KEY", ignoreCase = true)) {
-                "$fieldName must not contain private key material"
-            }
-            val nonEmptyLines = trimmed.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
-            require(
-                nonEmptyLines.size >= 3 &&
-                    nonEmptyLines.first() == "-----BEGIN CERTIFICATE-----" &&
-                    nonEmptyLines.last() == "-----END CERTIFICATE-----" &&
-                    nonEmptyLines.subList(1, nonEmptyLines.size - 1).none {
-                        it.startsWith("-----") || it.contains("-----BEGIN ") || it.contains("-----END ")
-                    },
-            ) {
-                "$fieldName must contain exactly one PEM CERTIFICATE block"
-            }
-            return try {
-                val cert = X509Cert.fromPem(trimmed)
-                // Access publicKey eagerly to reject unsupported/malformed SubjectPublicKeyInfo.
-                cert.publicKey
-                require(cert.validityNotAfter >= cert.validityNotBefore) {
-                    "validityNotAfter precedes validityNotBefore"
-                }
-                if (cert.subject == cert.issuer) {
-                    cert.verify(cert.publicKey)
-                }
-                cert
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: IllegalArgumentException) {
-                throw e
-            } catch (e: Exception) {
-                throw IllegalArgumentException("Invalid X.509 certificate in $fieldName: ${e.message}", e)
-            }
-        }
+        suspend fun parseSingleX509Cert(rawPem: String, fieldName: String = "certificate"): X509Cert =
+            X509WalletTrustVerifier.parseSingleX509Cert(rawPem, fieldName)
 
         /**
          * Parses a single X.509 certificate from either PEM text or base64-encoded DER bytes.
@@ -503,52 +484,7 @@ class TrustedWalletStore private constructor(
             chain: X509CertChain,
             trustedCert: X509Cert,
             atTime: Instant,
-        ): Boolean {
-            if (chain.certificates.isEmpty()) return false
-            if (atTime < trustedCert.validityNotBefore || atTime > trustedCert.validityNotAfter) {
-                return false
-            }
-            // Exact pinned leaf certificate match (for direct attestation signer cert registration).
-            if (chain.certificates.size == 1 && chain.certificates.first().encoded == trustedCert.encoded) {
-                val leaf = chain.certificates.first()
-                if (atTime < leaf.validityNotBefore || atTime > leaf.validityNotAfter) {
-                    return false
-                }
-                return try {
-                    if (leaf.subject == leaf.issuer) {
-                        leaf.verify(leaf.publicKey)
-                    }
-                    true
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: SignatureVerificationException) {
-                    false
-                } catch (_: IllegalArgumentException) {
-                    false
-                }
-            }
-            // Otherwise validate the presented chain up to trustedCert as a CA anchor.
-            val combined = if (chain.certificates.last().encoded == trustedCert.encoded) {
-                chain
-            } else {
-                X509CertChain(chain.certificates + trustedCert)
-            }
-            return try {
-                combined.validate(validateAt = atTime)
-                if (trustedCert.subject == trustedCert.issuer) {
-                    trustedCert.verify(trustedCert.publicKey)
-                }
-                true
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: X509CertChainValidationException) {
-                false
-            } catch (_: SignatureVerificationException) {
-                false
-            } catch (_: IllegalArgumentException) {
-                false
-            }
-        }
+        ): Boolean = X509WalletTrustVerifier.matchesTrustedCertificate(chain, trustedCert, atTime)
 
         /**
          * Creates a [TrustedWalletStore] backed by [storage].
