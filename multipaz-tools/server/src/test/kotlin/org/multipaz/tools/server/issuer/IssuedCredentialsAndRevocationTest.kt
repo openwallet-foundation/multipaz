@@ -2,6 +2,13 @@
 
 package org.multipaz.tools.server.issuer
 
+import org.multipaz.issuer.openid4vci.IssuanceSession
+import org.multipaz.issuer.openid4vci.IssuanceSessionStore
+import org.multipaz.issuer.openid4vci.IssuerNonceStore
+import org.multipaz.issuer.statuslist.StatusListHttpResult
+import org.multipaz.issuer.statuslist.StatusListService
+import org.multipaz.issuer.statuslist.StatusListSigner
+
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.HttpClientEngineBase
 import io.ktor.client.engine.HttpClientEngineCapability
@@ -846,7 +853,15 @@ class IssuedCredentialsAndRevocationTest {
         val keys = IssuerKeyService.create(storage, issuerBaseUrl = issuerBase, clock = clock)
         val sessions = IssuanceSessionStore.create(storage, clock = clock)
         val issuedStore = IssuedCredentialStore.create(storage, clock = clock)
-        val statusService = StatusListService(issuerBase, keys, issuedStore, clock = clock)
+        val statusService = StatusListService(
+            baseUrl = issuerBase,
+            signer = StatusListSigner { groupKey ->
+                val profile = IacaRootProfile.fromId(groupKey)!!
+                keys.getDsSigningKey(profile, profile.defaultDsAlgorithm)
+            },
+            store = issuedStore.statusListStore,
+            clock = clock,
+        )
 
         try {
             val nowEpoch = clock.now().epochSeconds
@@ -858,8 +873,7 @@ class IssuedCredentialsAndRevocationTest {
                     configurationId = "mDL",
                     scope = "mDL",
                     clientId = "client-race-a",
-                    walletName = "Race Wallet",
-                    identityId = "erika_mustermann",
+                    walletDisplayName = "Race Wallet",
                     expiresAtEpochSeconds = nowEpoch + 3600,
                 )
             }
@@ -947,7 +961,7 @@ class IssuedCredentialsAndRevocationTest {
                 override suspend fun execute(data: HttpRequestData): HttpResponseData {
                     val context = callContext()
                     val listId = URI(data.url.toString()).rawPath.substringAfterLast('/')
-                    val res = statusService.getStatusListHttpResponse(
+                    val res = statusService.getStatusList(
                         listId = listId,
                         acceptHeader = data.headers[HttpHeaders.Accept],
                         ifNoneMatchHeader = data.headers[HttpHeaders.IfNoneMatch],
@@ -957,7 +971,7 @@ class IssuedCredentialsAndRevocationTest {
                             statusCode = HttpStatusCode.OK,
                             requestTime = GMTDate(),
                             headers = headersOf(
-                                HttpHeaders.ContentType to listOf(res.contentType.toString()),
+                                HttpHeaders.ContentType to listOf(res.mediaType),
                                 HttpHeaders.ETag to listOf(res.etag),
                             ),
                             version = HttpProtocolVersion.HTTP_1_1,
@@ -1004,8 +1018,7 @@ class IssuedCredentialsAndRevocationTest {
                     configurationId = "mDL",
                     scope = "mDL",
                     clientId = "client-race-b",
-                    walletName = "Race Wallet",
-                    identityId = "erika_mustermann",
+                    walletDisplayName = "Race Wallet",
                     expiresAtEpochSeconds = nowEpoch + 3600,
                 )
             }

@@ -34,6 +34,7 @@ import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509CertChain
 import org.multipaz.crypto.X509KeyUsage
 import org.multipaz.crypto.secureZero
+import org.multipaz.issuer.openid4vci.OpaqueTokenCipher
 import org.multipaz.mdoc.util.MdocUtil
 import org.multipaz.storage.Storage
 import org.multipaz.storage.StorageTable
@@ -397,6 +398,12 @@ class IssuerKeyService private constructor(
     private val random: Random,
 ) : AutoCloseable {
     private val dsMutex = Mutex()
+    /** Reusable AEAD cipher sharing the persisted `opaque_secret_v1` key. */
+    val tokenCipher: OpaqueTokenCipher = OpaqueTokenCipher(
+        secretKey = secretKey,
+        clock = clock,
+        random = random,
+    )
     private val dsKeys = mutableMapOf<Pair<IacaRootProfile, Algorithm>, AsymmetricKey.X509CertifiedExplicit>(
         (IacaRootProfile.P384 to Algorithm.ESP256) to initialDsSigningKey,
     )
@@ -533,31 +540,7 @@ class IssuerKeyService private constructor(
         type: OpaqueCodeType,
         id: String,
         expiresIn: Duration,
-    ): String {
-        val idBytes = id.encodeToByteArray()
-        require(idBytes.size <= 255) { "Opaque token id exceeds 255 bytes" }
-        require(expiresIn > Duration.ZERO) { "Opaque token expiresIn must be positive" }
-        val expiration = clock.now() + expiresIn
-        val payload = ByteStringBuilder().apply {
-            append(type.tag)
-            append(idBytes.size.toByte())
-            append(idBytes)
-            append(Cbor.encode(Uint(expiration.epochSeconds.toULong())).toByteArray())
-        }.toByteString()
-        val iv = ByteString(random.nextBytes(GCM_IV_BYTES))
-        val aad = ByteString(byteArrayOf(type.tag))
-        val ciphertext = Crypto.encrypt(
-            algorithm = Algorithm.A256GCM,
-            key = secretKey,
-            nonce = iv,
-            messagePlaintext = payload,
-            aad = aad,
-        )
-        return ByteStringBuilder(GCM_IV_BYTES + ciphertext.size).apply {
-            append(iv.toByteArray())
-            append(ciphertext.toByteArray())
-        }.toByteString().toBase64Url()
-    }
+    ): String = tokenCipher.encrypt(type.tag, id, expiresIn)
 
     /**
      * Decrypts and validates an opaque token produced by [encryptOpaque].
@@ -568,59 +551,7 @@ class IssuerKeyService private constructor(
     suspend fun decryptOpaque(
         expectedType: OpaqueCodeType,
         code: String,
-    ): String {
-        require(code.isNotBlank() && code.length <= MAX_OPAQUE_CODE_LENGTH) {
-            "Malformed opaque token"
-        }
-        val combined = try {
-            code.fromBase64Url()
-        } catch (e: IllegalArgumentException) {
-            throw IllegalArgumentException("Malformed opaque token encoding", e)
-        }
-        if (combined.size <= GCM_IV_BYTES + 16) {
-            throw IllegalArgumentException("Opaque token too short")
-        }
-        val iv = combined.substring(0, GCM_IV_BYTES)
-        val ciphertext = combined.substring(GCM_IV_BYTES, combined.size)
-        val aad = ByteString(byteArrayOf(expectedType.tag))
-        val plaintext = try {
-            Crypto.decrypt(
-                algorithm = Algorithm.A256GCM,
-                key = secretKey,
-                nonce = iv,
-                messageCiphertext = ciphertext,
-                aad = aad,
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            throw IllegalArgumentException("Invalid opaque token", e)
-        }
-        val buf = plaintext.toByteArray()
-        if (buf.size < 3) {
-            throw IllegalArgumentException("Truncated opaque token payload")
-        }
-        if (buf[0] != expectedType.tag) {
-            throw IllegalArgumentException("Unexpected opaque token type")
-        }
-        val idLen = buf[1].toInt() and 0xFF
-        if (2 + idLen >= buf.size) {
-            throw IllegalArgumentException("Corrupt opaque token length")
-        }
-        val (endOffset, expItem) = try {
-            Cbor.decode(plaintext, 2 + idLen)
-        } catch (e: IllegalArgumentException) {
-            throw IllegalArgumentException("Corrupt opaque token expiration", e)
-        }
-        if (endOffset != buf.size || expItem !is Uint) {
-            throw IllegalArgumentException("Corrupt opaque token trailer")
-        }
-        val nowEpoch = clock.now().epochSeconds
-        if (expItem.value.toLong() < nowEpoch || expItem.value < 0UL) {
-            throw IllegalArgumentException("Opaque token expired")
-        }
-        return buf.copyOfRange(2, 2 + idLen).decodeToString()
-    }
+    ): String = tokenCipher.decrypt(expectedType.tag, code)
 
     override fun close() {
         for (dsKey in dsKeys.values) {
@@ -636,10 +567,7 @@ class IssuerKeyService private constructor(
             } catch (_: Exception) {
             }
         }
-        try {
-            secretKey.close()
-        } catch (_: Exception) {
-        }
+        tokenCipher.close()
     }
 
     companion object {

@@ -9,6 +9,7 @@ import org.multipaz.crypto.MlDsaPublicKey
 import org.multipaz.crypto.PublicKey
 import org.multipaz.crypto.RsaPublicKey
 import org.multipaz.device.AndroidKeystoreSecurityLevel
+import org.multipaz.issuer.openid4vci.ProofPolicy
 
 /**
  * Allowlisted OpenID4VCI `proof_signing_alg_values_supported` identifiers in canonical order.
@@ -131,6 +132,22 @@ data class ResolvedProofPolicy(
     fun toCanonicalSlug(): String = ProofPolicyCodec.encode(this)
 
     /**
+     * Converts this policy to the `:multipaz-issuer` [ProofPolicy] representation.
+     */
+    fun toLibraryPolicy(): ProofPolicy = ProofPolicy(
+        keyless = keyless,
+        acceptJwt = acceptJwt,
+        acceptAttestation = acceptAttestation,
+        acceptAndroidKeystoreAttestation = acceptAndroidKeystoreAttestation,
+        androidKeyMintSecurityLevel = androidKeyMintSecurityLevel,
+        androidRequireGmsAttestation = androidRequireGmsAttestation,
+        androidRequireVerifiedBootGreen = androidRequireVerifiedBootGreen,
+        keyAttestationKeyStorage = keyAttestationKeyStorage,
+        keyAttestationUserAuthentication = keyAttestationUserAuthentication,
+        proofSigningAlgorithms = proofSigningAlgorithms,
+    )
+
+    /**
      * Returns `true` when this policy equals the default policy for [defaultKeyless].
      */
     fun isDefaultFor(defaultKeyless: Boolean): Boolean =
@@ -167,6 +184,19 @@ data class ResolvedProofPolicy(
             if (defaultKeyless) keylessPolicy() else defaultKeyBound()
     }
 }
+
+internal fun ProofPolicy.toResolvedProofPolicy(): ResolvedProofPolicy = ResolvedProofPolicy(
+    keyless = keyless,
+    acceptJwt = acceptJwt,
+    acceptAttestation = acceptAttestation,
+    acceptAndroidKeystoreAttestation = acceptAndroidKeystoreAttestation,
+    androidKeyMintSecurityLevel = androidKeyMintSecurityLevel,
+    androidRequireGmsAttestation = androidRequireGmsAttestation,
+    androidRequireVerifiedBootGreen = androidRequireVerifiedBootGreen,
+    keyAttestationKeyStorage = keyAttestationKeyStorage,
+    keyAttestationUserAuthentication = keyAttestationUserAuthentication,
+    proofSigningAlgorithms = proofSigningAlgorithms,
+)
 
 internal fun AndroidKeystoreSecurityLevel.toWireName(): String = when (this) {
     AndroidKeystoreSecurityLevel.SOFTWARE -> "Software"

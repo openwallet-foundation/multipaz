@@ -1,15 +1,17 @@
-@file:OptIn(kotlin.time.ExperimentalTime::class)
+package org.multipaz.issuer.statuslist
 
-package org.multipaz.tools.server.issuer
-
-import io.ktor.http.ContentType
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.putJsonArray
+import org.multipaz.crypto.Algorithm
+import org.multipaz.crypto.AsymmetricKey
+import org.multipaz.crypto.Crypto
+import org.multipaz.issuer.openid4vci.validateHttpBaseUrl
 import org.multipaz.revocation.CompressedStatusList
+import org.multipaz.util.toHex
 import org.multipaz.util.zlibDeflate
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
@@ -17,67 +19,86 @@ import java.time.format.DateTimeFormatter
 import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 
 /**
- * Token wire formats served by `GET /issuer/status-list/{listId}`.
+ * Provides the X.509-certified signing key for a given status-list `groupKey`.
  */
-enum class StatusListTokenFormat(
-    val mediaType: String,
-    val contentType: ContentType,
-    val tag: String,
-) {
-    CWT(
-        mediaType = "application/statuslist+cwt",
-        contentType = ContentType("application", "statuslist+cwt"),
-        tag = "cwt",
-    ),
-    JWT(
-        mediaType = "application/statuslist+jwt",
-        contentType = ContentType("application", "statuslist+jwt"),
-        tag = "jwt",
-    ),
+fun interface StatusListSigner {
+    /**
+     * Returns the signing key matching [groupKey].
+     *
+     * @param groupKey Signing group / trust-root identifier stored on the status list.
+     * @return Certified signing key whose certificate chain anchors to the expected root.
+     */
+    suspend fun getSigningKey(groupKey: String): AsymmetricKey.X509Certified
 }
 
 /**
- * Result returned by [StatusListService.getStatusListHttpResponse].
+ * Result returned by [StatusListService.getStatusList].
  */
 sealed interface StatusListHttpResult {
+    /**
+     * Fresh or cached signed status-list token response (HTTP 200).
+     *
+     * @property bytes Signed `statuslist+cwt` or UTF-8 `statuslist+jwt` token bytes.
+     * @property mediaType Response MIME type (`application/statuslist+cwt` or `application/statuslist+jwt`).
+     * @property etag Strong ETag value identifying revision, format, signing certificate, and timestamp.
+     * @property lastModified RFC 1123 `Last-Modified` timestamp string.
+     */
     data class Ok(
         val bytes: ByteString,
-        val contentType: ContentType,
+        val mediaType: String,
         val etag: String,
         val lastModified: String,
     ) : StatusListHttpResult
 
+    /**
+     * Conditional cache hit matching `If-None-Match` (HTTP 304).
+     *
+     * @property etag Matching ETag value.
+     * @property lastModified RFC 1123 `Last-Modified` timestamp string.
+     */
     data class NotModified(
         val etag: String,
         val lastModified: String,
     ) : StatusListHttpResult
 
+    /** Requested status list ID does not exist (HTTP 404). */
     data object NotFound : StatusListHttpResult
 
+    /** Client `Accept` header excluded both `application/statuslist+cwt` and `application/statuslist+jwt` (HTTP 406). */
     data object NotAcceptable : StatusListHttpResult
 }
 
 /**
- * Builds, signs, caches, and serves IETF Token Status Lists (both `application/statuslist+cwt`
- * and `application/statuslist+jwt`) as well as revocation aggregation manifests per IACA root.
+ * Builds, signs, caches, and serves IETF Token Status Lists (`application/statuslist+cwt` and
+ * `application/statuslist+jwt`) and revocation aggregation manifests independently of OpenID4VCI.
  *
- * Each status list is signed by the DS key chaining to the exact same [IacaRootProfile] as the
- * credentials referencing it so verifiers (such as `CachingRevocationChecker`) validate trust
- * directly against the credential's trusted root.
+ * Signed tokens are cached per `(listId, format)` until the status list revision changes, the
+ * signing certificate rotates, or half of [ttl] has elapsed.
+ *
+ * @param baseUrl Base URL prefix used to build `status_list.uri` and `aggregation_uri` claims.
+ * @param signer Signing-key provider keyed by status-list `groupKey`.
+ * @param store Persistent [StatusListStore] holding allocation and revocation state.
+ * @param clock Clock source used for token timestamps and cache freshness.
+ * @param ttl Token validity duration (defaults to 15 minutes).
  */
 class StatusListService(
-    issuerBaseUrl: String,
-    private val keyService: IssuerKeyService,
-    private val store: IssuedCredentialStore,
+    baseUrl: String,
+    private val signer: StatusListSigner,
+    private val store: StatusListStore,
     private val clock: Clock = Clock.System,
     private val ttl: Duration = DEFAULT_TTL,
 ) {
-    private val normalizedBaseUrl = issuerBaseUrl.trimEnd('/')
+    private val normalizedBaseUrl = validateHttpBaseUrl(baseUrl, "baseUrl")
     private val cacheMutex = Mutex()
     private val tokenCache = mutableMapOf<Pair<String, StatusListTokenFormat>, CachedSignedToken>()
+
+    init {
+        require(ttl >= 2.seconds) { "StatusListService ttl must be at least 2 seconds" }
+    }
 
     private data class CachedSignedToken(
         val revision: Long,
@@ -89,29 +110,39 @@ class StatusListService(
         val bytes: ByteString,
     )
 
-    /** Returns the canonical `status_list.uri` embedded in credentials and token `sub` claims. */
+    /**
+     * Returns the canonical `status_list.uri` for [listId].
+     *
+     * @param listId Status list identifier.
+     * @return Full HTTP(S) URI pointing to `/status-list/{listId}`.
+     */
     fun statusListUri(listId: String): String = "$normalizedBaseUrl/status-list/$listId"
 
-    /** Returns the canonical `aggregation_uri` for [iacaRoot]. */
-    fun aggregationUri(iacaRoot: IacaRootProfile): String =
-        "$normalizedBaseUrl/status-list/aggregation/${iacaRoot.id}"
+    /**
+     * Returns the canonical `aggregation_uri` for [groupKey].
+     *
+     * @param groupKey Signing group / trust-root identifier.
+     * @return Full HTTP(S) URI pointing to `/status-list/aggregation/{groupKey}`.
+     */
+    fun aggregationUri(groupKey: String): String = "$normalizedBaseUrl/status-list/aggregation/$groupKey"
 
     /**
-     * Resolves an HTTP request for `GET /issuer/status-list/{listId}` honoring `Accept` content
-     * negotiation and `If-None-Match` conditional caching.
+     * Resolves a status-list GET request honoring RFC 9110 `Accept` content negotiation and
+     * weak ETag `If-None-Match` conditional caching.
+     *
+     * @param listId Status list identifier.
+     * @param acceptHeader Optional HTTP `Accept` request header value.
+     * @param ifNoneMatchHeader Optional HTTP `If-None-Match` request header value.
+     * @return [StatusListHttpResult] representing 200, 304, 404, or 406.
      */
-    suspend fun getStatusListHttpResponse(
+    suspend fun getStatusList(
         listId: String,
         acceptHeader: String?,
         ifNoneMatchHeader: String?,
     ): StatusListHttpResult {
         val snapshot = store.getStatusListSnapshot(listId) ?: return StatusListHttpResult.NotFound
-        val defaultFormat = if (snapshot.credentialFormat == IssuedCredentialStore.FORMAT_SDJWT) {
-            StatusListTokenFormat.JWT
-        } else {
-            StatusListTokenFormat.CWT
-        }
-        val format = negotiateFormat(acceptHeader, defaultFormat) ?: return StatusListHttpResult.NotAcceptable
+        val format = negotiateFormat(acceptHeader, snapshot.defaultFormat)
+            ?: return StatusListHttpResult.NotAcceptable
         val cached = getOrSignToken(snapshot, format)
         return if (matchesIfNoneMatch(ifNoneMatchHeader, cached.etag)) {
             StatusListHttpResult.NotModified(
@@ -121,7 +152,7 @@ class StatusListService(
         } else {
             StatusListHttpResult.Ok(
                 bytes = cached.bytes,
-                contentType = format.contentType,
+                mediaType = format.mediaType,
                 etag = cached.etag,
                 lastModified = cached.lastModified,
             )
@@ -129,10 +160,14 @@ class StatusListService(
     }
 
     /**
-     * Builds the revocation aggregation manifest JSON for [profile].
+     * Builds the Token Status List aggregation manifest JSON listing all status-list URIs in
+     * [groupKey].
+     *
+     * @param groupKey Signing group / trust-root identifier.
+     * @return JSON string containing `{"status_lists": [...]}`.
      */
-    suspend fun buildAggregationManifestJson(profile: IacaRootProfile): String {
-        val listIds = store.listStatusListIdsForRoot(profile.id)
+    suspend fun buildAggregationManifestJson(groupKey: String): String {
+        val listIds = store.listStatusListIdsForGroup(groupKey)
         return buildJsonObject {
             putJsonArray("status_lists") {
                 for (id in listIds) {
@@ -146,13 +181,11 @@ class StatusListService(
         snapshot: StatusListSnapshot,
         format: StatusListTokenFormat,
     ): CachedSignedToken {
-        val iacaProfile = IacaRootProfile.fromId(snapshot.iacaRoot)
-            ?: error("Unknown IACA root '${snapshot.iacaRoot}' on status list '${snapshot.id}'")
-        val dsKey = keyService.getDsSigningKey(
-            iacaProfile = iacaProfile,
-            dsAlgorithm = iacaProfile.defaultDsAlgorithm,
-        )
-        val certFingerprint = computeCertSha256Fingerprint(dsKey.certChain.certificates.first())
+        val signingKey = signer.getSigningKey(snapshot.groupKey)
+        val certFingerprint = Crypto.digest(
+            Algorithm.SHA256,
+            signingKey.certChain.certificates.first().encoded,
+        ).toHex()
         val cacheKey = snapshot.id to format
         val ttlSeconds = ttl.inWholeSeconds.coerceAtLeast(2L)
         val halfTtlSeconds = ttlSeconds / 2L
@@ -170,7 +203,6 @@ class StatusListService(
                 return@withLock existing
             }
 
-            // Pack 1-bit LSB-first array and compress using the injected clock for deterministic tokens.
             val packedBytes = packOneBitStatusList(snapshot.capacity, snapshot.revokedIndices)
             val compressedBytes = ByteString(packedBytes).zlibDeflate(9)
             val creationInstant = Instant.fromEpochSeconds(nowEpoch, 0)
@@ -180,14 +212,14 @@ class StatusListService(
                 compressedStatusList = compressedBytes,
                 creationTime = creationInstant,
                 expirationTime = expirationInstant,
-                aggregationUri = aggregationUri(iacaProfile),
+                aggregationUri = aggregationUri(snapshot.groupKey),
             )
             val subject = statusListUri(snapshot.id)
             val signedBytes = when (format) {
-                StatusListTokenFormat.CWT -> compressed.serializeAsCwt(dsKey, subject)
-                StatusListTokenFormat.JWT -> ByteString(compressed.serializeAsJwt(dsKey, subject).encodeToByteArray())
+                StatusListTokenFormat.CWT -> compressed.serializeAsCwt(signingKey, subject)
+                StatusListTokenFormat.JWT -> ByteString(compressed.serializeAsJwt(signingKey, subject).encodeToByteArray())
             }
-            val certFp8 = certFingerprint.replace(":", "").take(8)
+            val certFp8 = certFingerprint.take(8)
             val etag = "\"v${snapshot.revision}-${format.tag}-$certFp8-$nowEpoch\""
             val lastModified = formatRfc1123(nowEpoch)
             val created = CachedSignedToken(
@@ -205,6 +237,7 @@ class StatusListService(
     }
 
     companion object {
+        /** Default validity duration for signed status-list tokens. */
         val DEFAULT_TTL: Duration = 15.minutes
 
         internal fun packOneBitStatusList(capacity: Int, revokedIndices: List<Int>): ByteArray {
@@ -225,14 +258,10 @@ class StatusListService(
             return DateTimeFormatter.RFC_1123_DATE_TIME.format(zdt)
         }
 
-        /**
-         * RFC 9110 §13.1.2 weak ETag comparison for `If-None-Match`.
-         */
         internal fun matchesIfNoneMatch(header: String?, currentEtag: String): Boolean {
             if (header.isNullOrBlank()) return false
             val target = stripWeakPrefix(currentEtag.trim())
-            val candidates = header.split(',')
-            for (raw in candidates) {
+            for (raw in header.split(',')) {
                 val trimmed = raw.trim()
                 if (trimmed == "*") return true
                 if (trimmed.isNotEmpty() && stripWeakPrefix(trimmed) == target) {
@@ -245,10 +274,6 @@ class StatusListService(
         private fun stripWeakPrefix(tag: String): String =
             if (tag.startsWith("W/", ignoreCase = false)) tag.substring(2) else tag
 
-        /**
-         * RFC 9110 §12.5.1 `Accept` negotiation between `application/statuslist+cwt` and
-         * `application/statuslist+jwt`. Returns `null` when both are explicitly excluded (`406`).
-         */
         internal fun negotiateFormat(
             acceptHeader: String?,
             defaultFormat: StatusListTokenFormat,
