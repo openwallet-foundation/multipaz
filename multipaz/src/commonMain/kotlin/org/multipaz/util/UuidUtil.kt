@@ -17,6 +17,7 @@ fun Uuid.toByteString(): ByteString = ByteString(toByteArray())
  * @return the decoded [Uuid].
  * @throws IllegalArgumentException if [encodedUuid] is not exactly [Uuid.SIZE_BYTES] bytes long.
  */
+@Throws(IllegalArgumentException::class)
 fun Uuid.Companion.fromByteString(encodedUuid: ByteString): Uuid {
     require(encodedUuid.size == Uuid.SIZE_BYTES) {
         "Expected ${Uuid.SIZE_BYTES} bytes for a UUID, got ${encodedUuid.size}"
