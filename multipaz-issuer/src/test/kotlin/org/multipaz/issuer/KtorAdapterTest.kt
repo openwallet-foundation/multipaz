@@ -25,8 +25,13 @@ import org.multipaz.crypto.Crypto
 import org.multipaz.crypto.EcCurve
 import org.multipaz.crypto.X500Name
 import org.multipaz.crypto.X509CertChain
+import org.multipaz.issuer.identifierlist.IdentifierAllocationRequest
+import org.multipaz.issuer.identifierlist.IdentifierListService
+import org.multipaz.issuer.identifierlist.StorageIdentifierListStore
+import org.multipaz.issuer.ktor.IdentifierListKtorConfig
 import org.multipaz.issuer.ktor.OpenId4VciKtorConfig
 import org.multipaz.issuer.ktor.StatusListKtorConfig
+import org.multipaz.issuer.ktor.configureIdentifierLists
 import org.multipaz.issuer.ktor.configureOpenId4Vci
 import org.multipaz.issuer.ktor.configureStatusLists
 import org.multipaz.issuer.openid4vci.CredentialMintResult
@@ -55,11 +60,18 @@ import kotlin.time.Instant
 
 class KtorAdapterTest {
 
+    private data class BuiltKtorTestEnv(
+        val server: OpenId4VciServer,
+        val statusService: StatusListService,
+        val identifierListService: IdentifierListService,
+        val wallet: TestWalletIdentity,
+    )
+
     private suspend fun buildServer(
         baseUrl: String,
         withProfiles: Boolean,
         clock: MutableTestClock,
-    ): Triple<OpenId4VciServer, StatusListService, TestWalletIdentity> {
+    ): BuiltKtorTestEnv {
         ensureBc()
         val storage = EphemeralStorage(clock = clock)
         val wallet = createTestWallet("ktorWallet", clock.current)
@@ -119,14 +131,18 @@ class KtorAdapterTest {
         )
         val dsKey = AsymmetricKey.X509CertifiedExplicit(X509CertChain(listOf(dsCert, iacaCert)), dsPriv, Algorithm.ESP256)
         val statusService = StatusListService(baseUrl, { dsKey }, statusStore, clock = clock)
-        return Triple(server, statusService, wallet)
+        val idStore = StorageIdentifierListStore.create(storage, clock = clock)
+        idStore.allocateIdentifiers(listOf(IdentifierAllocationRequest("default")))
+        val identifierListService = IdentifierListService(baseUrl, { dsKey }, idStore, clock = clock)
+        return BuiltKtorTestEnv(server, statusService, identifierListService, wallet)
     }
 
     @Test
     fun rootAndSubpathMountedKtorRoutesWorkAndEnforceLimits() = testApplication {
         val clock = MutableTestClock(Instant.fromEpochSeconds(1_760_000_000L))
-        val (subServer, statusService, wallet) = buildServer("https://tools.multipaz.org/issuer", withProfiles = true, clock = clock)
+        val (subServer, statusService, identifierListService, wallet) = buildServer("https://tools.multipaz.org/issuer", withProfiles = true, clock = clock)
         var statusListCalls = 0
+        var idListCalls = 0
         application {
             routing {
                 configureOpenId4Vci(
@@ -140,6 +156,17 @@ class KtorAdapterTest {
                         rateLimiter = {
                             statusListCalls += 1
                             statusListCalls <= 2
+                        },
+                        groupKeyValidator = { it == "default" },
+                    ),
+                )
+                configureIdentifierLists(
+                    identifierListService,
+                    basePath = "/issuer",
+                    config = IdentifierListKtorConfig(
+                        rateLimiter = {
+                            idListCalls += 1
+                            idListCalls <= 3
                         },
                         groupKeyValidator = { it == "default" },
                     ),
@@ -224,16 +251,51 @@ class KtorAdapterTest {
         assertEquals(HttpStatusCode.NotFound, client.get("/issuer/status-list/aggregation/unknown").status)
         // Third call exceeds rate limit (limit=2).
         assertEquals(HttpStatusCode.TooManyRequests, client.get("/issuer/status-list/default-cwt-0").status)
+
+        // Identifier list works, negotiates Accept, validates group key, and enforces rate limit.
+        val idOk = client.get("/issuer/identifier-list/default-mdoc-0")
+        assertEquals(HttpStatusCode.OK, idOk.status)
+        assertEquals("application/identifierlist+cwt", idOk.contentType()?.withoutParameters()?.toString())
+        assertTrue(idOk.bodyAsBytes().isNotEmpty())
+        assertEquals(HttpStatusCode.NotFound, client.get("/issuer/identifier-list/missing-0").status)
+        assertEquals(
+            HttpStatusCode.NotAcceptable,
+            client.get("/issuer/identifier-list/default-mdoc-0") {
+                header(HttpHeaders.Accept, "text/plain")
+            }.status,
+        )
+        // Fourth call exceeds rate limit (limit=3).
+        assertEquals(HttpStatusCode.TooManyRequests, client.get("/issuer/identifier-list/aggregation/default").status)
+    }
+
+    @Test
+    fun identifierListAggregationEndpointValidatesGroupKey() = testApplication {
+        val clock = MutableTestClock(Instant.fromEpochSeconds(1_760_000_000L))
+        val (_, _, identifierListService, _) = buildServer("https://tools.multipaz.org/issuer", withProfiles = false, clock = clock)
+        application {
+            routing {
+                configureIdentifierLists(
+                    identifierListService,
+                    basePath = "/issuer",
+                    config = IdentifierListKtorConfig(groupKeyValidator = { it == "default" }),
+                )
+            }
+        }
+        val aggOk = client.get("/issuer/identifier-list/aggregation/default")
+        assertEquals(HttpStatusCode.OK, aggOk.status)
+        assertTrue(aggOk.bodyAsText().contains("https://tools.multipaz.org/issuer/identifier-list/default-mdoc-0"))
+        assertEquals(HttpStatusCode.NotFound, client.get("/issuer/identifier-list/aggregation/unknown").status)
     }
 
     @Test
     fun rootMountedIssuerOnRealNettyEngine() = runBlocking {
         val clock = MutableTestClock(Instant.fromEpochSeconds(1_760_000_000L))
-        val (rootServer, statusService, _) = buildServer("https://issuer.example.com", withProfiles = false, clock = clock)
+        val (rootServer, statusService, identifierListService, _) = buildServer("https://issuer.example.com", withProfiles = false, clock = clock)
         val engine = embeddedServer(Netty, host = "127.0.0.1", port = 0) {
             routing {
                 configureOpenId4Vci(rootServer)
                 configureStatusLists(statusService)
+                configureIdentifierLists(identifierListService)
             }
         }.start(wait = false)
         try {
@@ -258,6 +320,12 @@ class KtorAdapterTest {
             assertEquals(200, slConn.responseCode)
             assertEquals("application/statuslist+cwt", slConn.contentType)
             assertTrue(slConn.inputStream.use { it.readBytes() }.isNotEmpty())
+
+            val idConn = java.net.URI("http://127.0.0.1:$port/identifier-list/default-mdoc-0").toURL()
+                .openConnection() as java.net.HttpURLConnection
+            assertEquals(200, idConn.responseCode)
+            assertEquals("application/identifierlist+cwt", idConn.contentType)
+            assertTrue(idConn.inputStream.use { it.readBytes() }.isNotEmpty())
         } finally {
             engine.stop(gracePeriodMillis = 100, timeoutMillis = 1_000)
         }

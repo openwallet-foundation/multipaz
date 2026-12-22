@@ -388,6 +388,13 @@ val IssuerAuthorizeComponent: FC<Props> = FC {
                     compact = true
                 }
 
+                // Separate Revocation Options section
+                RevocationOptionsComponent {
+                    draft = matchedDraft
+                    onDraftChanged = { currentDraft = it }
+                    compact = true
+                }
+
                 if (errorMsg != null) {
                     div {
                         css {

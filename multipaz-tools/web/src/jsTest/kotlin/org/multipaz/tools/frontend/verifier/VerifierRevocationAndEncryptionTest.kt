@@ -1132,6 +1132,34 @@ class VerifierRevocationAndEncryptionTest {
         assertTrue(noticeByUri["https://issuer.example/in-progress"]!!.reason.contains("in progress or failed"))
         assertTrue(noticeByUri["https://issuer.example/agg-not-prefetched"]!!.reason.contains("Prefetch Aggregated Lists"))
         assertTrue(noticeByUri["https://issuer.example/prefetched-missing"]!!.reason.contains("during prefetch"))
+
+        // 8. RevocationStatus.Combined exposes both URIs and embedded certificates for display/collection.
+        val combinedStatusUri = "https://issuer.example/status/combined"
+        val combinedIdUri = "https://issuer.example/idlist/combined"
+        val combined = RevocationStatus.Combined(
+            statusList = RevocationStatus.StatusList(idx = 3, uri = combinedStatusUri, certificate = dsCert),
+            identifierList = RevocationStatus.IdentifierList(id = ByteString(1, 2, 3, 4), uri = combinedIdUri, certificate = dsCert),
+        )
+        assertEquals(listOf(combinedStatusUri, combinedIdUri), revocationStatusUris(combined))
+        assertEquals(listOf(dsCert, dsCert), revocationStatusEmbeddedCerts(combined))
+        val combinedCol = collectRevocationArtifactsForDisplay(
+            references = listOf(
+                RevocationArtifactReference(
+                    sourceLabel = "Combined Doc",
+                    statusUri = combinedStatusUri,
+                    additionalStatusUris = listOf(combinedIdUri),
+                    embeddedCertificate = dsCert,
+                    additionalEmbeddedCertificates = listOf(dsCert),
+                    liveState = LiveRevocationCheckState(
+                        result = RevocationCheckResult(RevocationCheckState.VALID, isTrusted = true),
+                    ),
+                ),
+            ),
+            store = storeFull,
+        )
+        val combinedMissing = combinedCol.uncapturedUris.map { it.uri }.toSet()
+        assertTrue(combinedStatusUri in combinedMissing, "Expected status URI tracked in uncaptured list")
+        assertTrue(combinedIdUri in combinedMissing, "Expected identifier-list URI tracked in uncaptured list")
     }
 
     @Test

@@ -155,6 +155,7 @@ private val SecurityHeaders = createApplicationPlugin("SecurityHeaders") {
             requestPath == "/issuer/iaca.der" ||
             requestPath == "/issuer/signing_certificate" ||
             requestPath.startsWith("/issuer/status-list/") ||
+            requestPath.startsWith("/issuer/identifier-list/") ||
             (!requestPath.startsWith("/api/") && !requestPath.startsWith("/s/"))
         ) {
             call.response.headers.append(HttpHeaders.CacheControl, "no-cache")

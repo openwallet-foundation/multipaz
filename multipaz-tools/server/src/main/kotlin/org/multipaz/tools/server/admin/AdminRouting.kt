@@ -33,6 +33,7 @@ import org.multipaz.tools.server.issuer.AdminWalletInstanceDto
 import org.multipaz.tools.server.issuer.DuplicateIdentityException
 import org.multipaz.tools.server.issuer.DuplicateWalletException
 import org.multipaz.tools.server.issuer.IdentityNotFoundException
+import org.multipaz.tools.server.issuer.CredentialNotRevocableException
 import org.multipaz.tools.server.issuer.IssuedCredentialNotFoundException
 import org.multipaz.tools.server.issuer.IssuedCredentialStore
 import org.multipaz.tools.server.issuer.MpzPassArtifactStore
@@ -510,6 +511,8 @@ fun Route.configureAdminEndpoints(
             call.respondAdminError(HttpStatusCode.Unauthorized, e.message ?: "Authentication required")
         } catch (e: IssuedCredentialNotFoundException) {
             call.respondAdminError(HttpStatusCode.NotFound, e.message ?: "Issued credential not found")
+        } catch (e: CredentialNotRevocableException) {
+            call.respondAdminError(HttpStatusCode.BadRequest, e.message ?: "Issued credential cannot be revoked")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

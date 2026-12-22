@@ -1,14 +1,36 @@
 package org.multipaz.mdoc.mso
 
+import kotlinx.coroutines.test.runTest
+import kotlinx.io.bytestring.ByteString
+import org.multipaz.asn1.ASN1Integer
+import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.Cbor
 import org.multipaz.cbor.Tagged
+import org.multipaz.cbor.Tstr
+import org.multipaz.cbor.buildCborMap
+import org.multipaz.cbor.putCborMap
 import org.multipaz.cose.CoseSign1
+import org.multipaz.crypto.Algorithm
+import org.multipaz.crypto.AsymmetricKey
+import org.multipaz.crypto.Crypto
+import org.multipaz.crypto.EcCurve
+import org.multipaz.crypto.X500Name
+import org.multipaz.crypto.buildX509Cert
 import org.multipaz.revocation.RevocationStatus
+import org.multipaz.testUtilSetupCryptoProvider
 import org.multipaz.util.fromHex
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertIs
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.days
 
 class RevocationStatusTest {
+    @BeforeTest
+    fun setup() = testUtilSetupCryptoProvider()
+
     @Test
     fun statusList() {
         // This is an example mdoc from
@@ -63,5 +85,104 @@ class RevocationStatusTest {
         val revocationStatus = mso.revocationStatus as RevocationStatus.StatusList
         assertEquals("https://example.com/statuslists/1", revocationStatus.uri)
         assertEquals(412, revocationStatus.idx)
+    }
+
+    @Test
+    fun combinedRoundTripAndFailClosedParsing() = runTest {
+        val now = Clock.System.now()
+        val key = Crypto.createEcPrivateKey(EcCurve.P256)
+        val cert = buildX509Cert(
+            publicKey = key.publicKey,
+            signingKey = AsymmetricKey.anonymous(key, Algorithm.ES256),
+            serialNumber = ASN1Integer(1),
+            subject = X500Name.fromName("CN=Status Signer,C=US"),
+            issuer = X500Name.fromName("CN=Status Signer,C=US"),
+            validFrom = now - 1.days,
+            validUntil = now + 30.days,
+        ) {}
+        val idBytes = ByteString(0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08)
+
+        // Round-trip without certificates.
+        val combinedNoCert = RevocationStatus.Combined(
+            statusList = RevocationStatus.StatusList(idx = 42, uri = "https://issuer.example/status/1", certificate = null),
+            identifierList = RevocationStatus.IdentifierList(id = idBytes, uri = "https://issuer.example/idlist/1", certificate = null),
+        )
+        val decodedNoCert = RevocationStatus.fromDataItem(combinedNoCert.toDataItem())
+        assertEquals(combinedNoCert, decodedNoCert)
+        assertFailsWith<NotImplementedError> { combinedNoCert.toJson() }
+
+        // Round-trip with optional certificates.
+        val combinedWithCert = RevocationStatus.Combined(
+            statusList = RevocationStatus.StatusList(idx = 7, uri = "https://issuer.example/status/2", certificate = cert),
+            identifierList = RevocationStatus.IdentifierList(id = idBytes, uri = "https://issuer.example/idlist/2", certificate = cert),
+        )
+        val decodedWithCert = RevocationStatus.fromDataItem(combinedWithCert.toDataItem())
+        assertEquals(combinedWithCert, decodedWithCert)
+
+        // Non-map input fails closed to UnknownCbor.
+        assertIs<RevocationStatus.UnknownCbor>(RevocationStatus.fromDataItem(Tstr("bad")))
+
+        // Valid status_list + malformed identifier_list fails closed to UnknownCbor.
+        val badIdSibling = buildCborMap {
+            putCborMap("status_list") {
+                put("idx", 1)
+                put("uri", "https://issuer.example/status/1")
+            }
+            putCborMap("identifier_list") {
+                put("id", "not-a-bstr")
+                put("uri", "https://issuer.example/idlist/1")
+            }
+        }
+        assertIs<RevocationStatus.UnknownCbor>(RevocationStatus.fromDataItem(badIdSibling))
+
+        // Valid status_list + identifier_list with invalid X.509 cert fails closed to UnknownCbor.
+        val badIdCert = buildCborMap {
+            putCborMap("status_list") {
+                put("idx", 1)
+                put("uri", "https://issuer.example/status/1")
+            }
+            putCborMap("identifier_list") {
+                put("id", idBytes)
+                put("uri", "https://issuer.example/idlist/1")
+                put("certificate", Bstr(ByteString(0x00, 0x01, 0x02)))
+            }
+        }
+        assertIs<RevocationStatus.UnknownCbor>(RevocationStatus.fromDataItem(badIdCert))
+
+        // Valid identifier_list + malformed status_list fails closed to UnknownCbor.
+        val badStatusSibling = buildCborMap {
+            putCborMap("status_list") {
+                put("idx", "not-an-int")
+                put("uri", "https://issuer.example/status/1")
+            }
+            putCborMap("identifier_list") {
+                put("id", idBytes)
+                put("uri", "https://issuer.example/idlist/1")
+            }
+        }
+        assertIs<RevocationStatus.UnknownCbor>(RevocationStatus.fromDataItem(badStatusSibling))
+
+        // Valid identifier_list + status_list with invalid X.509 cert fails closed to UnknownCbor.
+        val badStatusCert = buildCborMap {
+            putCborMap("status_list") {
+                put("idx", 1)
+                put("uri", "https://issuer.example/status/1")
+                put("certificate", Bstr(ByteString(0xde.toByte(), 0xad.toByte(), 0xbe.toByte(), 0xef.toByte())))
+            }
+            putCborMap("identifier_list") {
+                put("id", idBytes)
+                put("uri", "https://issuer.example/idlist/1")
+            }
+        }
+        assertIs<RevocationStatus.UnknownCbor>(RevocationStatus.fromDataItem(badStatusCert))
+
+        // idx > Int.MAX_VALUE fails closed to UnknownCbor.
+        val overflowIdx = buildCborMap {
+            putCborMap("status_list") {
+                put("idx", Int.MAX_VALUE.toLong() + 1L)
+                put("uri", "https://issuer.example/status/1")
+            }
+        }
+        assertIs<RevocationStatus.UnknownCbor>(RevocationStatus.fromDataItem(overflowIdx))
     }
 }

@@ -32,8 +32,10 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.multipaz.crypto.Algorithm
 import org.multipaz.crypto.secureZero
+import org.multipaz.issuer.ktor.IdentifierListKtorConfig
 import org.multipaz.issuer.ktor.OpenId4VciKtorConfig
 import org.multipaz.issuer.ktor.StatusListKtorConfig
+import org.multipaz.issuer.ktor.configureIdentifierLists
 import org.multipaz.issuer.ktor.configureOpenId4Vci
 import org.multipaz.issuer.ktor.configureStatusLists
 import org.multipaz.provisioning.CredentialFormat
@@ -203,7 +205,26 @@ fun Route.configureIssuerEndpoints(
                 clientIpResolver = { call ->
                     resolveClientIp(
                         remoteHost = call.request.origin.remoteHost,
-                        xForwardedFor = call.request.headers["X-Forwarded-For"],
+                        xForwardedFor = call.request.headers.getAll("X-Forwarded-For")?.joinToString(","),
+                        trustedProxies = trustedProxies,
+                    )
+                },
+                rateLimiter = statusListRateLimiter::tryAcquire,
+                groupKeyValidator = { IacaRootProfile.fromId(it) != null },
+            ),
+        )
+    }
+
+    // ISO/IEC 18013-5 Identifier List endpoints (delegated to :multipaz-issuer).
+    service.identifierListService?.let { identifierListService ->
+        configureIdentifierLists(
+            service = identifierListService,
+            basePath = "/issuer",
+            config = IdentifierListKtorConfig(
+                clientIpResolver = { call ->
+                    resolveClientIp(
+                        remoteHost = call.request.origin.remoteHost,
+                        xForwardedFor = call.request.headers.getAll("X-Forwarded-For")?.joinToString(","),
                         trustedProxies = trustedProxies,
                     )
                 },

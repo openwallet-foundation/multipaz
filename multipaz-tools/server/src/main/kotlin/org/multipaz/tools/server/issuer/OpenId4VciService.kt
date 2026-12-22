@@ -32,6 +32,8 @@ import org.multipaz.issuer.openid4vci.OpenId4VciServer
 import org.multipaz.issuer.openid4vci.PreAuthorizedOfferRequest
 import org.multipaz.issuer.openid4vci.PreAuthorizedTxCodeSpec
 import org.multipaz.issuer.openid4vci.ProofPolicyResolver
+import org.multipaz.issuer.identifierlist.IdentifierListService
+import org.multipaz.issuer.identifierlist.IdentifierListSigner
 import org.multipaz.issuer.statuslist.StatusListService
 import org.multipaz.issuer.statuslist.StatusListSigner
 import org.multipaz.mdoc.issuersigned.IssuerNamespaces
@@ -43,6 +45,7 @@ import org.multipaz.revocation.RevocationStatus
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.parseToJsonElementBounded
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.toHex
 import org.slf4j.LoggerFactory
 import kotlin.random.Random
 import kotlin.time.Clock
@@ -210,6 +213,26 @@ class OpenId4VciService(
 ) {
     private val normalizedBaseUrl = issuerBaseUrl.trimEnd('/')
 
+    /** Decoupled ISO Identifier List service backing `GET /issuer/identifier-list/{listId}`, or `null` when tracking is disabled. */
+    val identifierListService: IdentifierListService? = issuedCredentialStore?.let { store ->
+        IdentifierListService(
+            baseUrl = normalizedBaseUrl,
+            signer = IdentifierListSigner { groupKey ->
+                val profile = IacaRootProfile.fromId(groupKey)
+                    ?: error("Unknown IACA root '$groupKey' on identifier list")
+                keyService.getDsSigningKey(
+                    iacaProfile = profile,
+                    dsAlgorithm = profile.defaultDsAlgorithm,
+                )
+            },
+            store = store.identifierListStore,
+            clock = clock,
+            aggregationUriProvider = { groupKey ->
+                "$normalizedBaseUrl/status-list/aggregation/$groupKey"
+            },
+        )
+    }
+
     /** Decoupled status-list token service backing `GET /issuer/status-list/{listId}`, or `null` when tracking is disabled. */
     val statusListService: StatusListService? = issuedCredentialStore?.let { store ->
         StatusListService(
@@ -224,6 +247,9 @@ class OpenId4VciService(
             },
             store = store.statusListStore,
             clock = clock,
+            extraListUrisProvider = { groupKey ->
+                identifierListService?.listIdentifierListUrisForGroup(groupKey).orEmpty()
+            },
         )
     }
 
@@ -540,23 +566,30 @@ class OpenId4VciService(
         }
         val trackingStore = issuedCredentialStore
         val statusSvc = statusListService
-        val allocatedSlots: List<AllocatedStatusSlot?> = if (trackingStore != null && statusSvc != null) {
-            trackingStore.allocateSlots(profiles.map { it.iacaRoot to formatKind })
-        } else {
-            List(req.authenticationKeys.size) { null }
-        }
+        val idListSvc = identifierListService
+        val revOpts = resolvedDraft.revocationOptions
+        val allocatedStatusSlots: List<AllocatedStatusSlot?> =
+            if (revOpts.useStatusList && trackingStore != null && statusSvc != null) {
+                trackingStore.allocateSlots(profiles.map { it.iacaRoot to formatKind })
+            } else {
+                List(req.authenticationKeys.size) { null }
+            }
+        val allocatedIdSlots: List<AllocatedIdentifierSlot?> =
+            if (revOpts.useIdentifierList && formatKind == IssuedCredentialStore.FORMAT_MDOC &&
+                trackingStore != null && idListSvc != null
+            ) {
+                trackingStore.allocateIdentifierSlots(profiles.map { it.iacaRoot })
+            } else {
+                List(req.authenticationKeys.size) { null }
+            }
         val mintedList = req.authenticationKeys.mapIndexed { idx, key ->
             val profile = profiles[idx]
-            val slot = allocatedSlots[idx]
-            val revocationStatus = if (slot != null && statusSvc != null) {
-                RevocationStatus.StatusList(
-                    idx = slot.index,
-                    uri = statusSvc.statusListUri(slot.listId),
-                    certificate = null,
-                )
-            } else {
-                null
-            }
+            val revocationStatus = buildRevocationStatus(
+                statusSlot = allocatedStatusSlots[idx],
+                statusService = statusSvc,
+                identifierSlot = allocatedIdSlots[idx],
+                identifierService = idListSvc,
+            )
             val signingKey = keyService.getDsSigningKey(
                 iacaProfile = profile.iacaRoot,
                 dsAlgorithm = profile.issuerSigningAlgorithm,
@@ -579,7 +612,7 @@ class OpenId4VciService(
             logger.warn("Failed to render custom card art for '$configId'", e)
             null
         }
-        if (trackingStore != null && statusSvc != null) {
+        if (trackingStore != null) {
             val clientKeyThumbprint = req.session.clientAttestationJwk?.let { jwkStr ->
                 PublicKey.fromJwk(Json.parseToJsonElementBounded(jwkStr).jsonObject)
                     .toJwkThumbprint(Algorithm.SHA256)
@@ -588,7 +621,8 @@ class OpenId4VciService(
             val sanitizedIp = IssuedCredentialStore.sanitizeClientIp(req.clientIp)
             val entries = mintedList.mapIndexed { idx, minted ->
                 val profile = profiles[idx]
-                val slot = allocatedSlots[idx]!!
+                val statusSlot = allocatedStatusSlots[idx]
+                val idSlot = allocatedIdSlots[idx]
                 NewIssuedCredentialEntry(
                     iacaRoot = profile.iacaRoot,
                     issuerSigningAlg = profile.issuerSigningAlgorithm.name,
@@ -600,8 +634,10 @@ class OpenId4VciService(
                     issuedAtEpochSeconds = minted.creation.epochSeconds,
                     expiresAtEpochSeconds = minted.expiration.epochSeconds,
                     isRefresh = req.isRefresh,
-                    statusListId = slot.listId,
-                    statusListIndex = slot.index,
+                    statusListId = statusSlot?.listId,
+                    statusListIndex = statusSlot?.index,
+                    identifierListId = idSlot?.listId,
+                    identifierListIdentifierHex = idSlot?.identifier?.toHex(),
                 )
             }
             try {
@@ -618,7 +654,7 @@ class OpenId4VciService(
                     cardTitle = renderedDisplay?.title ?: factory.name,
                     clientIp = sanitizedIp,
                     issuedCredentials = entries,
-                    isSessionRevoked = { sessionStore.getSession(req.session.id)?.revoked == true },
+                    isSessionRevoked = { sessionStore.getSession(req.session.id)?.revoked != false },
                 )
             } catch (_: WalletInstanceRevokedException) {
                 throw OpenId4VciException(401, "invalid_token", "Issuance session has been revoked")
@@ -688,11 +724,22 @@ class OpenId4VciService(
         }
         val trackingStore = issuedCredentialStore
         val statusSvc = statusListService
-        val allocatedSlots: List<AllocatedStatusSlot?> = if (trackingStore != null && statusSvc != null) {
-            trackingStore.allocateSlots(profiles.map { it.iacaRoot to formatKind })
-        } else {
-            List(req.credentialCount) { null }
-        }
+        val idListSvc = identifierListService
+        val revOpts = resolvedDraft.revocationOptions
+        val allocatedStatusSlots: List<AllocatedStatusSlot?> =
+            if (revOpts.useStatusList && trackingStore != null && statusSvc != null) {
+                trackingStore.allocateSlots(profiles.map { it.iacaRoot to formatKind })
+            } else {
+                List(req.credentialCount) { null }
+            }
+        val allocatedIdSlots: List<AllocatedIdentifierSlot?> =
+            if (revOpts.useIdentifierList && formatKind == IssuedCredentialStore.FORMAT_MDOC &&
+                trackingStore != null && idListSvc != null
+            ) {
+                trackingStore.allocateIdentifierSlots(profiles.map { it.iacaRoot })
+            } else {
+                List(req.credentialCount) { null }
+            }
 
         val ephemeralPrivateKeys = mutableListOf<PrivateKey>()
         val isoMdocList = mutableListOf<MpzPassIsoMdoc>()
@@ -703,16 +750,12 @@ class OpenId4VciService(
         try {
             for (idx in 0 until req.credentialCount) {
                 val profile = profiles[idx]
-                val slot = allocatedSlots[idx]
-                val revocationStatus = if (slot != null && statusSvc != null) {
-                    RevocationStatus.StatusList(
-                        idx = slot.index,
-                        uri = statusSvc.statusListUri(slot.listId),
-                        certificate = null,
-                    )
-                } else {
-                    null
-                }
+                val revocationStatus = buildRevocationStatus(
+                    statusSlot = allocatedStatusSlots[idx],
+                    statusService = statusSvc,
+                    identifierSlot = allocatedIdSlots[idx],
+                    identifierService = idListSvc,
+                )
                 val devicePrivKey = if (effectiveKeyless) {
                     null
                 } else {
@@ -812,11 +855,12 @@ class OpenId4VciService(
             passBytes.fill(0)
         }
 
-        if (trackingStore != null && statusSvc != null) {
+        if (trackingStore != null) {
             val sanitizedIp = IssuedCredentialStore.sanitizeClientIp(clientIp)
             val entries = mintedList.mapIndexed { idx, minted ->
                 val profile = profiles[idx]
-                val slot = allocatedSlots[idx]!!
+                val statusSlot = allocatedStatusSlots[idx]
+                val idSlot = allocatedIdSlots[idx]
                 NewIssuedCredentialEntry(
                     iacaRoot = profile.iacaRoot,
                     issuerSigningAlg = profile.issuerSigningAlgorithm.name,
@@ -828,8 +872,10 @@ class OpenId4VciService(
                     issuedAtEpochSeconds = minted.creation.epochSeconds,
                     expiresAtEpochSeconds = minted.expiration.epochSeconds,
                     isRefresh = false,
-                    statusListId = slot.listId,
-                    statusListIndex = slot.index,
+                    statusListId = statusSlot?.listId,
+                    statusListIndex = statusSlot?.index,
+                    identifierListId = idSlot?.listId,
+                    identifierListIdentifierHex = idSlot?.identifier?.toHex(),
                 )
             }
             try {
@@ -977,6 +1023,38 @@ class OpenId4VciService(
                 error = error,
                 description = errorDescription,
             )
+
+        private fun buildRevocationStatus(
+            statusSlot: AllocatedStatusSlot?,
+            statusService: StatusListService?,
+            identifierSlot: AllocatedIdentifierSlot?,
+            identifierService: IdentifierListService?,
+        ): RevocationStatus? {
+            val statusRef = if (statusSlot != null && statusService != null) {
+                RevocationStatus.StatusList(
+                    idx = statusSlot.index,
+                    uri = statusService.statusListUri(statusSlot.listId),
+                    certificate = null,
+                )
+            } else {
+                null
+            }
+            val identifierRef = if (identifierSlot != null && identifierService != null) {
+                RevocationStatus.IdentifierList(
+                    id = identifierSlot.identifier,
+                    uri = identifierService.identifierListUri(identifierSlot.listId),
+                    certificate = null,
+                )
+            } else {
+                null
+            }
+            return when {
+                statusRef != null && identifierRef != null -> RevocationStatus.Combined(statusRef, identifierRef)
+                statusRef != null -> statusRef
+                identifierRef != null -> identifierRef
+                else -> null
+            }
+        }
 
         private fun parseTxKind(txKind: String, txPrompt: String?): Triple<Boolean, Int, String>? {
             val kind = txKind.trim().lowercase()

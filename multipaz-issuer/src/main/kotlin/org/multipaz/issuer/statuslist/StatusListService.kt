@@ -84,6 +84,8 @@ sealed interface StatusListHttpResult {
  * @param store Persistent [StatusListStore] holding allocation and revocation state.
  * @param clock Clock source used for token timestamps and cache freshness.
  * @param ttl Token validity duration (defaults to 15 minutes).
+ * @param extraListUrisProvider Optional provider returning additional revocation list URIs (such as
+ *   ISO Identifier List URIs) to include alongside status lists in [buildAggregationManifestJson].
  */
 class StatusListService(
     baseUrl: String,
@@ -91,6 +93,7 @@ class StatusListService(
     private val store: StatusListStore,
     private val clock: Clock = Clock.System,
     private val ttl: Duration = DEFAULT_TTL,
+    private val extraListUrisProvider: (suspend (groupKey: String) -> List<String>)? = null,
 ) {
     private val normalizedBaseUrl = validateHttpBaseUrl(baseUrl, "baseUrl")
     private val cacheMutex = Mutex()
@@ -161,17 +164,22 @@ class StatusListService(
 
     /**
      * Builds the Token Status List aggregation manifest JSON listing all status-list URIs in
-     * [groupKey].
+     * [groupKey] plus any distinct extra URIs returned by `extraListUrisProvider`.
      *
      * @param groupKey Signing group / trust-root identifier.
      * @return JSON string containing `{"status_lists": [...]}`.
      */
     suspend fun buildAggregationManifestJson(groupKey: String): String {
-        val listIds = store.listStatusListIdsForGroup(groupKey)
+        val statusUris = store.listStatusListIdsForGroup(groupKey).map(::statusListUri)
+        val extraUris = extraListUrisProvider?.invoke(groupKey).orEmpty()
+        val combined = LinkedHashSet<String>(statusUris.size + extraUris.size).apply {
+            addAll(statusUris)
+            addAll(extraUris)
+        }
         return buildJsonObject {
             putJsonArray("status_lists") {
-                for (id in listIds) {
-                    add(statusListUri(id))
+                for (uri in combined) {
+                    add(uri)
                 }
             }
         }.toString()

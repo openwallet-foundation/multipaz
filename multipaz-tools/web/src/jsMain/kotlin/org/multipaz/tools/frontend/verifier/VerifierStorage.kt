@@ -592,7 +592,7 @@ class VerifierRuntime private constructor(
         aggregationResult: RevocationAggregationResult? = null,
     ): Map<String, RevocationFetchedArtifact> {
         val uris = buildSet {
-            revocationStatusUri(revocationStatus)?.let { add(it) }
+            revocationStatusUris(revocationStatus).forEach { add(it) }
             issuerAggregationUri?.takeIf { it.isNotBlank() }?.let { add(it) }
             checkResult?.aggregationUri?.takeIf { it.isNotBlank() }?.let { add(it) }
             prevState?.issuerAggregationUri?.takeIf { it.isNotBlank() }?.let { add(it) }

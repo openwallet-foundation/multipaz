@@ -1785,13 +1785,17 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                 }
                 val state = revocationStates["clear-$idx"]
                 if (rs != null || state != null) {
+                    val statusUris = revocationStatusUris(rs)
+                    val embeddedCerts = revocationStatusEmbeddedCerts(rs)
                     add(
                         RevocationArtifactReference(
                             sourceLabel = "Document #${idx + 1} (${doc.docType})",
-                            statusUri = revocationStatusUri(rs),
+                            statusUri = statusUris.firstOrNull(),
+                            additionalStatusUris = statusUris.drop(1),
                             aggregationUri = state?.result?.aggregationUri ?: state?.issuerAggregationUri,
                             prefetchedListUris = state?.aggregationResult?.listUris.orEmpty(),
-                            embeddedCertificate = revocationStatusEmbeddedCert(rs),
+                            embeddedCertificate = embeddedCerts.firstOrNull(),
+                            additionalEmbeddedCertificates = embeddedCerts.drop(1),
                             liveState = state,
                         )
                     )
@@ -1802,13 +1806,17 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                 val rs = st?.revocationStatus
                 val state = revocationStates["other-$idx"]
                 if (rs != null || state != null) {
+                    val statusUris = revocationStatusUris(rs)
+                    val embeddedCerts = revocationStatusEmbeddedCerts(rs)
                     add(
                         RevocationArtifactReference(
                             sourceLabel = "OtherDocument #${idx + 1} (${other.docFormat})",
-                            statusUri = revocationStatusUri(rs),
+                            statusUri = statusUris.firstOrNull(),
+                            additionalStatusUris = statusUris.drop(1),
                             aggregationUri = state?.result?.aggregationUri ?: state?.issuerAggregationUri,
                             prefetchedListUris = state?.aggregationResult?.listUris.orEmpty(),
-                            embeddedCertificate = revocationStatusEmbeddedCert(rs),
+                            embeddedCertificate = embeddedCerts.firstOrNull(),
+                            additionalEmbeddedCertificates = embeddedCerts.drop(1),
                             liveState = state,
                         )
                     )
@@ -1825,13 +1833,17 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                     }
                     val state = revocationStates["enc-$blockIdx-doc-$j"]
                     if (rs != null || state != null) {
+                        val statusUris = revocationStatusUris(rs)
+                        val embeddedCerts = revocationStatusEmbeddedCerts(rs)
                         add(
                             RevocationArtifactReference(
                                 sourceLabel = "Encrypted #${blockIdx + 1} Doc #${j + 1} (${doc.docType})",
-                                statusUri = revocationStatusUri(rs),
+                                statusUri = statusUris.firstOrNull(),
+                                additionalStatusUris = statusUris.drop(1),
                                 aggregationUri = state?.result?.aggregationUri ?: state?.issuerAggregationUri,
                                 prefetchedListUris = state?.aggregationResult?.listUris.orEmpty(),
-                                embeddedCertificate = revocationStatusEmbeddedCert(rs),
+                                embeddedCertificate = embeddedCerts.firstOrNull(),
+                                additionalEmbeddedCertificates = embeddedCerts.drop(1),
                                 liveState = state,
                             )
                         )
@@ -1842,13 +1854,17 @@ val ResultViewerPanel: FC<ResultViewerPanelProps> = FC { props ->
                     val rs = st?.revocationStatus
                     val state = revocationStates["enc-$blockIdx-other-$j"]
                     if (rs != null || state != null) {
+                        val statusUris = revocationStatusUris(rs)
+                        val embeddedCerts = revocationStatusEmbeddedCerts(rs)
                         add(
                             RevocationArtifactReference(
                                 sourceLabel = "Encrypted #${blockIdx + 1} Other #${j + 1} (${other.docFormat})",
-                                statusUri = revocationStatusUri(rs),
+                                statusUri = statusUris.firstOrNull(),
+                                additionalStatusUris = statusUris.drop(1),
                                 aggregationUri = state?.result?.aggregationUri ?: state?.issuerAggregationUri,
                                 prefetchedListUris = state?.aggregationResult?.listUris.orEmpty(),
-                                embeddedCertificate = revocationStatusEmbeddedCert(rs),
+                                embeddedCertificate = embeddedCerts.firstOrNull(),
+                                additionalEmbeddedCertificates = embeddedCerts.drop(1),
                                 liveState = state,
                             )
                         )

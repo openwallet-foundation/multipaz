@@ -161,6 +161,20 @@ data class CredentialCryptoOptionsDto(
 )
 
 @Serializable
+data class CredentialRevocationOptionsDto(
+    @SerialName("use_status_list") val useStatusList: Boolean = true,
+    @SerialName("use_identifier_list") val useIdentifierList: Boolean = false,
+) {
+    companion object {
+        fun defaultForFormat(format: String): CredentialRevocationOptionsDto =
+            CredentialRevocationOptionsDto(
+                useStatusList = format != "mso_mdoc",
+                useIdentifierList = format == "mso_mdoc",
+            )
+    }
+}
+
+@Serializable
 data class IssuerInfoDto(
     @SerialName("issuer_url") val issuerUrl: String,
     @SerialName("credential_issuer_metadata_url") val credentialIssuerMetadataUrl: String,
@@ -257,6 +271,7 @@ data class CredentialClaimsDraft(
     @SerialName("key_authorizations") val keyAuthorizations: KeyAuthorizationsDto? = null,
     @SerialName("supports_keyless") val supportsKeyless: Boolean = true,
     @SerialName("proof_policy") val proofPolicy: ProofPolicyDto? = null,
+    @SerialName("revocation_options") val revocationOptions: CredentialRevocationOptionsDto? = null,
 )
 
 @Serializable
