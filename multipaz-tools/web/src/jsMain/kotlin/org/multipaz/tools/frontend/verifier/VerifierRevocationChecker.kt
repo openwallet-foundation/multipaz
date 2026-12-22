@@ -110,9 +110,11 @@ internal data class RevocationFetchedArtifact(
 internal data class RevocationArtifactReference(
     val sourceLabel: String,
     val statusUri: String? = null,
+    val additionalStatusUris: List<String> = emptyList(),
     val aggregationUri: String? = null,
     val prefetchedListUris: List<String> = emptyList(),
     val embeddedCertificate: X509Cert? = null,
+    val additionalEmbeddedCertificates: List<X509Cert> = emptyList(),
     val liveState: LiveRevocationCheckState? = null,
 )
 
@@ -416,17 +418,25 @@ internal fun extractTrustedIssuerAggregationUri(trustResult: TrustResult?): Stri
     }
 }
 
-internal fun revocationStatusUri(status: RevocationStatus?): String? = when (status) {
-    is RevocationStatus.StatusList -> status.uri
-    is RevocationStatus.IdentifierList -> status.uri
-    else -> null
+internal fun revocationStatusUris(status: RevocationStatus?): List<String> = when (status) {
+    is RevocationStatus.StatusList -> listOf(status.uri)
+    is RevocationStatus.IdentifierList -> listOf(status.uri)
+    is RevocationStatus.Combined -> listOf(status.statusList.uri, status.identifierList.uri).distinct()
+    else -> emptyList()
 }
 
-internal fun revocationStatusEmbeddedCert(status: RevocationStatus?): X509Cert? = when (status) {
-    is RevocationStatus.StatusList -> status.certificate
-    is RevocationStatus.IdentifierList -> status.certificate
-    else -> null
+internal fun revocationStatusUri(status: RevocationStatus?): String? =
+    revocationStatusUris(status).firstOrNull()
+
+internal fun revocationStatusEmbeddedCerts(status: RevocationStatus?): List<X509Cert> = when (status) {
+    is RevocationStatus.StatusList -> listOfNotNull(status.certificate)
+    is RevocationStatus.IdentifierList -> listOfNotNull(status.certificate)
+    is RevocationStatus.Combined -> listOfNotNull(status.statusList.certificate, status.identifierList.certificate)
+    else -> emptyList()
 }
+
+internal fun revocationStatusEmbeddedCert(status: RevocationStatus?): X509Cert? =
+    revocationStatusEmbeddedCerts(status).firstOrNull()
 
 internal fun isCompactJwsToken(text: String): Boolean =
     COMPACT_JWS_REGEX.matches(text.trim())
@@ -1007,6 +1017,9 @@ internal fun collectRevocationArtifactsForDisplay(
 
     for (ref in references) {
         trackUri(ref, ref.statusUri, RevocationUriRole.STATUS_LIST)
+        for (extraUri in ref.additionalStatusUris) {
+            trackUri(ref, extraUri, RevocationUriRole.STATUS_LIST)
+        }
         val aggUri = ref.aggregationUri ?: ref.liveState?.result?.aggregationUri ?: ref.liveState?.issuerAggregationUri
         trackUri(ref, aggUri, RevocationUriRole.AGGREGATION_MANIFEST)
         val listUris = if (ref.prefetchedListUris.isNotEmpty()) {
@@ -1025,7 +1038,11 @@ internal fun collectRevocationArtifactsForDisplay(
                 itemsByKey[uri]?.second?.add(ref.sourceLabel)
             }
         }
-        ref.embeddedCertificate?.let { cert ->
+        val certs = buildList {
+            ref.embeddedCertificate?.let(::add)
+            addAll(ref.additionalEmbeddedCertificates)
+        }
+        for (cert in certs) {
             val certKey = "embedded-cert:${cert.encoded.toHex()}"
             val existing = itemsByKey[certKey]
             if (existing != null) {

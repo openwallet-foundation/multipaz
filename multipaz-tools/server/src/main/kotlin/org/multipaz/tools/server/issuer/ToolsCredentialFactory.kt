@@ -599,6 +599,7 @@ class MdlCredentialFactory : ToolsCredentialFactory {
             keyAuthorizations = KnownMdocTransactions.defaultKeyAuthorizations(supportsPortraitEquivalence),
             supportsKeyless = supportsKeyless,
             proofPolicy = effectiveProofPolicy.toDto(),
+            revocationOptions = CredentialRevocationOptionsDto.defaultForFormat(format.formatId),
         )
     }
 
@@ -795,6 +796,7 @@ class PhotoIdCredentialFactory : ToolsCredentialFactory {
             },
             supportsKeyless = supportsKeyless,
             proofPolicy = effectiveProofPolicy.toDto(),
+            revocationOptions = CredentialRevocationOptionsDto.defaultForFormat(format.formatId),
         )
     }
 
@@ -955,6 +957,7 @@ class MdocPidCredentialFactory : ToolsCredentialFactory {
             },
             supportsKeyless = supportsKeyless,
             proofPolicy = effectiveProofPolicy.toDto(),
+            revocationOptions = CredentialRevocationOptionsDto.defaultForFormat(format.formatId),
         )
     }
 
@@ -1076,6 +1079,7 @@ class SdJwtPidCredentialFactory : ToolsCredentialFactory {
             ),
             supportsKeyless = supportsKeyless,
             proofPolicy = effectiveProofPolicy.toDto(),
+            revocationOptions = CredentialRevocationOptionsDto.defaultForFormat(format.formatId),
         )
     }
 
@@ -1213,6 +1217,7 @@ class AgeVerificationCredentialFactory : ToolsCredentialFactory {
             },
             supportsKeyless = supportsKeyless,
             proofPolicy = effectiveProofPolicy.toDto(),
+            revocationOptions = CredentialRevocationOptionsDto.defaultForFormat(format.formatId),
         )
     }
 
@@ -1394,6 +1399,7 @@ class UtopiaMovieTicketMdocCredentialFactory : ToolsCredentialFactory {
             },
             supportsKeyless = supportsKeyless,
             proofPolicy = effectiveProofPolicy.toDto(),
+            revocationOptions = CredentialRevocationOptionsDto.defaultForFormat(format.formatId),
         )
     }
 
@@ -1453,6 +1459,7 @@ class UtopiaMovieTicketSdJwtCredentialFactory : ToolsCredentialFactory {
             groups = listOf(ClaimNamespaceGroupDto("claims", "SD-JWT Claims", fields)),
             supportsKeyless = supportsKeyless,
             proofPolicy = effectiveProofPolicy.toDto(),
+            revocationOptions = CredentialRevocationOptionsDto.defaultForFormat(format.formatId),
         )
     }
 
@@ -1563,6 +1570,7 @@ class LoyaltyCredentialFactory : ToolsCredentialFactory {
             },
             supportsKeyless = supportsKeyless,
             proofPolicy = effectiveProofPolicy.toDto(),
+            revocationOptions = CredentialRevocationOptionsDto.defaultForFormat(format.formatId),
         )
     }
 
@@ -1678,6 +1686,7 @@ class PaymentScaMdocCredentialFactory : ToolsCredentialFactory {
             },
             supportsKeyless = supportsKeyless,
             proofPolicy = effectiveProofPolicy.toDto(),
+            revocationOptions = CredentialRevocationOptionsDto.defaultForFormat(format.formatId),
         )
     }
 
@@ -1764,6 +1773,7 @@ class PaymentScaSdJwtCredentialFactory : ToolsCredentialFactory {
             groups = listOf(ClaimNamespaceGroupDto("claims", "SD-JWT Claims", fields)),
             supportsKeyless = supportsKeyless,
             proofPolicy = effectiveProofPolicy.toDto(),
+            revocationOptions = CredentialRevocationOptionsDto.defaultForFormat(format.formatId),
         )
     }
 

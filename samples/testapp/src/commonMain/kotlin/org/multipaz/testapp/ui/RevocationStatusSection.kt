@@ -109,6 +109,28 @@ private fun RevocationCheckSection(
                     color = MaterialTheme.colorScheme.secondary
                 )
             }
+            is RevocationStatus.Combined -> {
+                Text(
+                    text = "Status List Index: ${status.statusList.idx}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+                Text(
+                    text = "Status List Url: ${status.statusList.uri}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+                Text(
+                    text = "Identifier: ${status.identifierList.id.toHex()}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+                Text(
+                    text = "Identifier List Url: ${status.identifierList.uri}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+            }
             else -> Text("Unknown revocation data format")
         }
         Text(

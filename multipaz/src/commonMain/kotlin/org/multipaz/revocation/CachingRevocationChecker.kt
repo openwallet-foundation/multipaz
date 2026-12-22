@@ -132,6 +132,8 @@ class CachingRevocationChecker(
                 checkStatusList(revocationStatus, issuerCert, onlyTrusted, atTime, bypassCache, preferJwt)
             is RevocationStatus.IdentifierList ->
                 checkIdentifierList(revocationStatus, issuerCert, onlyTrusted, atTime, bypassCache)
+            is RevocationStatus.Combined ->
+                checkCombined(revocationStatus, issuerCert, onlyTrusted, atTime, bypassCache, preferJwt)
             is RevocationStatus.Unknown -> RevocationCheckResult(
                 state = RevocationCheckState.UNKNOWN,
                 isTrusted = false,
@@ -694,6 +696,58 @@ class CachingRevocationChecker(
         } catch (_: IllegalArgumentException) {
             null
         }
+
+    private suspend fun checkCombined(
+        status: RevocationStatus.Combined,
+        issuerCert: X509Cert?,
+        onlyTrusted: Boolean,
+        atTime: Instant,
+        bypassCache: Boolean,
+        preferJwt: Boolean,
+    ): RevocationCheckResult {
+        val statusRes = checkStatusList(status.statusList, issuerCert, onlyTrusted, atTime, bypassCache, preferJwt)
+        val idRes = checkIdentifierList(status.identifierList, issuerCert, onlyTrusted, atTime, bypassCache)
+        val aggUri = statusRes.aggregationUri ?: idRes.aggregationUri
+        return when {
+            statusRes.state == RevocationCheckState.INVALID || idRes.state == RevocationCheckState.INVALID -> {
+                val trusted = (statusRes.state == RevocationCheckState.INVALID && statusRes.isTrusted) ||
+                    (idRes.state == RevocationCheckState.INVALID && idRes.isTrusted)
+                val err = listOfNotNull(
+                    statusRes.error.takeIf { statusRes.state == RevocationCheckState.INVALID },
+                    idRes.error.takeIf { idRes.state == RevocationCheckState.INVALID },
+                    statusRes.error,
+                    idRes.error,
+                ).firstOrNull()
+                RevocationCheckResult(RevocationCheckState.INVALID, trusted, err, aggUri)
+            }
+            statusRes.state == RevocationCheckState.SUSPENDED || idRes.state == RevocationCheckState.SUSPENDED -> {
+                val trusted = (statusRes.state == RevocationCheckState.SUSPENDED && statusRes.isTrusted) ||
+                    (idRes.state == RevocationCheckState.SUSPENDED && idRes.isTrusted)
+                val err = listOfNotNull(
+                    statusRes.error.takeIf { statusRes.state == RevocationCheckState.SUSPENDED },
+                    idRes.error.takeIf { idRes.state == RevocationCheckState.SUSPENDED },
+                    statusRes.error,
+                    idRes.error,
+                ).firstOrNull()
+                RevocationCheckResult(RevocationCheckState.SUSPENDED, trusted, err, aggUri)
+            }
+            statusRes.state == RevocationCheckState.UNKNOWN || idRes.state == RevocationCheckState.UNKNOWN -> {
+                val err = listOfNotNull(
+                    statusRes.error.takeIf { statusRes.state == RevocationCheckState.UNKNOWN },
+                    idRes.error.takeIf { idRes.state == RevocationCheckState.UNKNOWN },
+                    statusRes.error,
+                    idRes.error,
+                ).firstOrNull()
+                RevocationCheckResult(RevocationCheckState.UNKNOWN, false, err, aggUri)
+            }
+            else -> RevocationCheckResult(
+                state = RevocationCheckState.VALID,
+                isTrusted = statusRes.isTrusted && idRes.isTrusted,
+                error = statusRes.error ?: idRes.error,
+                aggregationUri = aggUri,
+            )
+        }
+    }
 
     private suspend fun checkStatusList(
         status: RevocationStatus.StatusList,

@@ -1218,6 +1218,13 @@ val IssuerComponent: FC<Props> = FC {
                                     generatedMpzPass = null
                                 }
                             }
+                            RevocationOptionsComponent {
+                                draft = matchedDraft
+                                onDraftChanged = {
+                                    currentDraft = it
+                                    generatedMpzPass = null
+                                }
+                            }
                         }
 
                         if (activeFlowTab == "mpzpass") {

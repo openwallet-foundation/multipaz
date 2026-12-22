@@ -61,6 +61,7 @@ import org.multipaz.crypto.X500Name
 import org.multipaz.crypto.X509Cert
 import org.multipaz.crypto.X509CertChain
 import org.multipaz.mdoc.mso.MobileSecurityObject
+import org.multipaz.mpzpass.MpzPass
 import org.multipaz.provisioning.CredentialKeyAttestation
 import org.multipaz.provisioning.openid4vci.OpenID4VCIBackendUtil
 import org.multipaz.revocation.CachingRevocationChecker
@@ -74,6 +75,7 @@ import org.multipaz.tools.server.admin.configureAdminEndpoints
 import org.multipaz.tools.server.resolveClientIp
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.toHex
 import org.multipaz.webtoken.buildJwt
 import java.net.URI
 import java.net.URLDecoder
@@ -87,6 +89,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.days
@@ -312,11 +315,11 @@ class IssuedCredentialsAndRevocationTest {
         return resp.status to creds
     }
 
-    private fun decodeMdocStatusList(b64IssuerSigned: String): RevocationStatus.StatusList {
+    private fun decodeMdocRevocationStatus(b64IssuerSigned: String): RevocationStatus? {
         val issuerSigned = Cbor.decode(b64IssuerSigned.fromBase64Url()) as CborMap
         val issuerAuth = issuerSigned["issuerAuth"].asCoseSign1
         val mso = MobileSecurityObject.fromDataItem(Cbor.decode(issuerAuth.payload!!).asTaggedEncodedCbor)
-        return assertIs<RevocationStatus.StatusList>(mso.revocationStatus)
+        return mso.revocationStatus
     }
 
     @OptIn(InternalAPI::class)
@@ -409,7 +412,12 @@ class IssuedCredentialsAndRevocationTest {
 
                 // 1. Issue mDL batch of 3 across all 3 IACA roots (p384, mldsa65, pqt).
                 val mdlBase = registry.byId.getValue("mDL").buildDraft(erika, sor, clock.now())
+                assertEquals(
+                    CredentialRevocationOptionsDto(useStatusList = false, useIdentifierList = true),
+                    mdlBase.revocationOptions,
+                )
                 val mdlDraft = mdlBase.copy(
+                    revocationOptions = CredentialRevocationOptionsDto(useStatusList = true, useIdentifierList = true),
                     cryptoOptions = CredentialCryptoOptionsDto(
                         profiles = listOf(
                             CredentialSigningProfileDto("p384", "ESP256", "SHA256", "legacy"),
@@ -428,13 +436,14 @@ class IssuedCredentialsAndRevocationTest {
                 assertEquals(HttpStatusCode.OK, mdlStatus)
                 assertEquals(3, mdlCreds.size)
 
-                val mdlStatuses = mdlCreds.map { decodeMdocStatusList(it) }
+                val mdlStatuses = mdlCreds.map { assertIs<RevocationStatus.Combined>(decodeMdocRevocationStatus(it)) }
                 val roots = listOf(IacaRootProfile.P384, IacaRootProfile.ML_DSA_65, IacaRootProfile.PQT)
                 for (i in 0..2) {
-                    val st = mdlStatuses[i]
-                    assertTrue(st.uri.startsWith("$issuerBase/status-list/${roots[i].id}-mdoc-"))
+                    val combined = mdlStatuses[i]
+                    assertTrue(combined.statusList.uri.startsWith("$issuerBase/status-list/${roots[i].id}-mdoc-"))
+                    assertTrue(combined.identifierList.uri.startsWith("$issuerBase/identifier-list/${roots[i].id}-mdoc-"))
                     val res = checker.check(
-                        revocationStatus = st,
+                        revocationStatus = combined,
                         issuerCert = keys.getIacaCert(roots[i]),
                         onlyTrusted = true,
                         atTime = clock.now(),
@@ -443,8 +452,8 @@ class IssuedCredentialsAndRevocationTest {
                     assertTrue(res.isTrusted)
                 }
 
-                // 2. Conditional GET with ETag -> 304 Not Modified.
-                val listPath0 = URI(mdlStatuses[0].uri).rawPath
+                // 2. Conditional GET with ETag -> 304 Not Modified (both status-list and identifier-list).
+                val listPath0 = URI(mdlStatuses[0].statusList.uri).rawPath
                 val firstGet = client.get(listPath0) { header(HttpHeaders.Accept, "application/statuslist+cwt") }
                 assertEquals(HttpStatusCode.OK, firstGet.status)
                 val firstEtag = assertNotNull(firstGet.headers[HttpHeaders.ETag])
@@ -454,6 +463,23 @@ class IssuedCredentialsAndRevocationTest {
                     header(HttpHeaders.IfNoneMatch, firstEtag)
                 }
                 assertEquals(HttpStatusCode.NotModified, notMod.status)
+
+                val idListPath0 = URI(mdlStatuses[0].identifierList.uri).rawPath
+                val firstIdGet = client.get(idListPath0) { header(HttpHeaders.Accept, "application/identifierlist+cwt") }
+                assertEquals(HttpStatusCode.OK, firstIdGet.status)
+                val firstIdEtag = assertNotNull(firstIdGet.headers[HttpHeaders.ETag])
+                assertEquals("application/identifierlist+cwt", firstIdGet.contentType()?.withoutParameters()?.toString())
+                assertEquals(
+                    HttpStatusCode.NotModified,
+                    client.get(idListPath0) {
+                        header(HttpHeaders.Accept, "application/identifierlist+cwt")
+                        header(HttpHeaders.IfNoneMatch, firstIdEtag)
+                    }.status,
+                )
+                assertEquals(
+                    HttpStatusCode.NotAcceptable,
+                    client.get(idListPath0) { header(HttpHeaders.Accept, "application/statuslist+jwt") }.status,
+                )
 
                 // 3. Accept negotiation & 406.
                 val asJwt = client.get(listPath0) { header(HttpHeaders.Accept, "application/statuslist+jwt") }
@@ -523,9 +549,14 @@ class IssuedCredentialsAndRevocationTest {
                         bypassCache = true,
                     )
                     assertTrue(aggResult.failedUris.isEmpty(), "Aggregation prefetch failed for $root: ${aggResult.failedUris}")
-                    assertEquals(2, aggResult.fetchedUris.size)
+                    // 2 status lists (mDL + SD-JWT) + 1 identifier list (mDL).
+                    assertEquals(3, aggResult.fetchedUris.size)
+                    val idAggResp = client.get("/issuer/identifier-list/aggregation/${root.id}")
+                    assertEquals(HttpStatusCode.OK, idAggResp.status)
+                    assertTrue(idAggResp.bodyAsText().contains("/identifier-list/${root.id}-mdoc-"))
                 }
                 assertEquals(HttpStatusCode.NotFound, client.get("/issuer/status-list/aggregation/unknown").status)
+                assertEquals(HttpStatusCode.NotFound, client.get("/issuer/identifier-list/aggregation/unknown").status)
 
                 // 6. Admin revokes one mDL credential (p384). ETag changes & CachingRevocationChecker sees INVALID immediately!
                 val instancesResp = client.get("/api/admin/issued-credentials/types/mDL/instances") {
@@ -554,7 +585,7 @@ class IssuedCredentialsAndRevocationTest {
                 assertEquals("revoked", revokedDto.status)
                 assertNotNull(revokedDto.revokedAtEpochSeconds)
 
-                // Conditional re-check WITHOUT bypassCache detects revocation immediately via ETag change.
+                // Conditional re-check WITHOUT bypassCache detects revocation immediately via ETag change on BOTH lists.
                 val afterRevokeP384 = checker.check(
                     revocationStatus = mdlStatuses[0],
                     issuerCert = keys.getIacaCert(IacaRootProfile.P384),
@@ -564,6 +595,18 @@ class IssuedCredentialsAndRevocationTest {
                 )
                 assertEquals(RevocationCheckState.INVALID, afterRevokeP384.state)
                 assertTrue(afterRevokeP384.isTrusted)
+                assertEquals(
+                    RevocationCheckState.INVALID,
+                    checker.check(mdlStatuses[0].statusList, keys.getIacaCert(IacaRootProfile.P384), onlyTrusted = true, atTime = clock.now(), bypassCache = false).state,
+                )
+                assertEquals(
+                    RevocationCheckState.INVALID,
+                    checker.check(mdlStatuses[0].identifierList, keys.getIacaCert(IacaRootProfile.P384), onlyTrusted = true, atTime = clock.now(), bypassCache = false).state,
+                )
+                val idEtagAfterRevoke = assertNotNull(
+                    client.get(idListPath0) { header(HttpHeaders.Accept, "application/identifierlist+cwt") }.headers[HttpHeaders.ETag]
+                )
+                assertNotEquals(firstIdEtag, idEtagAfterRevoke)
 
                 // Other roots in the same batch remain VALID.
                 for (i in 1..2) {
@@ -627,7 +670,7 @@ class IssuedCredentialsAndRevocationTest {
                     client, wallet, refreshedAccess, "mDL", batchSize = 1, xForwardedFor = "198.51.100.42", now = clock.now()
                 )
                 assertEquals(HttpStatusCode.OK, refStatus)
-                val refreshedStatusList = decodeMdocStatusList(refCreds.single())
+                val refreshedStatusList = assertIs<RevocationStatus.Combined>(decodeMdocRevocationStatus(refCreds.single()))
 
                 val detailAfterRefresh = json.decodeFromString(
                     AdminWalletInstanceDetailDto.serializer(),
@@ -1132,7 +1175,8 @@ class IssuedCredentialsAndRevocationTest {
                 val (accessToken, refreshToken) = redeemPreauthOfferForTokens(client, wallet, offer.offerUri, clock.now())
                 val (credStatus, creds) = requestBatchCredentials(client, wallet, accessToken, "mDL", batchSize = 1, now = clock.now())
                 assertEquals(HttpStatusCode.OK, credStatus)
-                val statusRef = decodeMdocStatusList(creds.single())
+                // Default ISO mdoc revocation uses Identifier List only.
+                val statusRef = assertIs<RevocationStatus.IdentifierList>(decodeMdocRevocationStatus(creds.single()))
                 val inst = issuedStore.listInstancesForType("mDL").single()
 
                 // Auth, CSRF, and ID validation checks.
@@ -1164,9 +1208,12 @@ class IssuedCredentialsAndRevocationTest {
                     }.status,
                 )
 
-                // Allocate an in-flight slot before deleting the instance.
+                // Allocate an in-flight status-list and identifier-list slot before deleting the instance.
                 val inFlightSlot = issuedStore.allocateSlots(
                     listOf(IacaRootProfile.P384 to IssuedCredentialStore.FORMAT_MDOC)
+                ).single()
+                val inFlightIdSlot = issuedStore.allocateIdentifierSlots(
+                    listOf(IacaRootProfile.P384)
                 ).single()
 
                 val deleteResp = client.delete("/api/admin/issued-credentials/instances/${inst.instanceId}") {
@@ -1233,6 +1280,8 @@ class IssuedCredentialsAndRevocationTest {
                                 isRefresh = true,
                                 statusListId = inFlightSlot.listId,
                                 statusListIndex = inFlightSlot.index,
+                                identifierListId = inFlightIdSlot.listId,
+                                identifierListIdentifierHex = inFlightIdSlot.identifier.toHex(),
                             )
                         ),
                         isSessionRevoked = { sessions.getSession(inst.instanceId)?.revoked == true },
@@ -1240,7 +1289,7 @@ class IssuedCredentialsAndRevocationTest {
                 }
                 assertTrue(issuedStore.listInstancesForType("mDL").isEmpty())
 
-                // Reopen SQLite and verify revoked bit survives deletion & restart.
+                // Reopen SQLite and verify revoked bits survive deletion & restart.
                 val checker = createBridgeChecker(client)
                 val checkIssued = checker.check(
                     revocationStatus = statusRef,
@@ -1251,10 +1300,13 @@ class IssuedCredentialsAndRevocationTest {
                 )
                 assertEquals(RevocationCheckState.INVALID, checkIssued.state)
                 val restartedIssued = IssuedCredentialStore.create(openIssuerDatabase(dbPath), clock = clock)
-                val listId = URI(statusRef.uri).rawPath.substringAfterLast('/')
-                val restartedSnap = assertNotNull(restartedIssued.getStatusListSnapshot(listId))
-                assertTrue(statusRef.idx in restartedSnap.revokedIndices)
+                val restartedSnap = assertNotNull(restartedIssued.getStatusListSnapshot(inFlightSlot.listId))
                 assertTrue(inFlightSlot.index in restartedSnap.revokedIndices)
+                val idListId = URI(statusRef.uri).rawPath.substringAfterLast('/')
+                val restartedIdSnap = assertNotNull(restartedIssued.identifierListStore.getIdentifierListSnapshot(idListId))
+                assertTrue(statusRef.id in restartedIdSnap.revokedIdentifiers)
+                val inFlightIdSnap = assertNotNull(restartedIssued.identifierListStore.getIdentifierListSnapshot(inFlightIdSlot.listId))
+                assertTrue(inFlightIdSlot.identifier in inFlightIdSnap.revokedIdentifiers)
                 assertTrue(restartedIssued.listInstancesForType("mDL").isEmpty())
             }
         } finally {
@@ -1396,6 +1448,198 @@ class IssuedCredentialsAndRevocationTest {
                 assertEquals("", inst.holderName)
             }
         } finally {
+            keys.close()
+            dir.toFile().deleteRecursively()
+        }
+    }
+
+    @Test
+    fun revocationOptionsModesAcrossFlowsMpzPassAndAdmin() = runTest {
+        val dir = Files.createTempDirectory("multipaz-revocation-modes")
+        val dbPath = dir.resolve("issuer.db").toString()
+        val clock = MutableClock(Instant.fromEpochSeconds(Clock.System.now().epochSeconds))
+        val storage = openIssuerDatabase(dbPath)
+        val keys = IssuerKeyService.create(storage, issuerBaseUrl = issuerBase, clock = clock)
+        val wallets = TrustedWalletStore.create(storage, defaultResourcePath = null)
+        val sor = SystemOfRecordStore.create(storage)
+        val sessions = IssuanceSessionStore.create(storage, clock = clock)
+        val issuedStore = IssuedCredentialStore.create(storage, clock = clock)
+        val registry = ToolsCredentialFactoryRegistry()
+        val service = OpenId4VciService(
+            issuerBaseUrl = issuerBase,
+            keyService = keys,
+            walletStore = wallets,
+            systemOfRecordStore = sor,
+            sessionStore = sessions,
+            nonceStore = IssuerNonceStore(clock = clock),
+            registry = registry,
+            issuedCredentialStore = issuedStore,
+            clock = clock,
+        )
+        val auth = AdminAuthService(keys, adminPassword = adminPassword, clock = clock)
+
+        try {
+            val wallet = createWalletKeys("Modes Wallet", "client-modes-1")
+            wallets.addWallet(
+                wallet.name,
+                wallet.walletAttKey.certChain.certificates.first().toPem(),
+                wallet.keyAttKey.certChain.certificates.first().toPem(),
+            )
+            val erika = assertNotNull(sor.getIdentity("erika_mustermann"))
+            val mdlBase = registry.byId.getValue("mDL").buildDraft(erika, sor, clock.now())
+            val sdBase = registry.byId.getValue("pid_sd_jwt").buildDraft(erika, sor, clock.now())
+            assertEquals(
+                CredentialRevocationOptionsDto(useStatusList = false, useIdentifierList = true),
+                mdlBase.revocationOptions,
+            )
+            assertEquals(
+                CredentialRevocationOptionsDto(useStatusList = true, useIdentifierList = false),
+                sdBase.revocationOptions,
+            )
+
+            testApplication {
+                application {
+                    routing {
+                        configureIssuerEndpoints(service = service)
+                        configureAdminEndpoints(
+                            authService = auth,
+                            walletStore = wallets,
+                            systemOfRecordStore = sor,
+                            trustedProxies = emptySet(),
+                            issuedCredentialStore = issuedStore,
+                            sessionStore = sessions,
+                            registry = registry,
+                            issuerBaseUrl = issuerBase,
+                        )
+                    }
+                }
+                val adminCookie = loginAdmin(client)
+                val checker = createBridgeChecker(client)
+
+                // Helper to issue one mDL credential with specific revocationOptions via Pre-Auth.
+                suspend fun issueMdlPreAuth(opts: CredentialRevocationOptionsDto): Pair<RevocationStatus?, String> {
+                    val offer = service.createPreauthorizedOffer(
+                        PreauthorizedOfferRequestDto("mDL", erika.id, draft = mdlBase.copy(revocationOptions = opts))
+                    )
+                    val (accessToken, refreshToken) = redeemPreauthOfferForTokens(client, wallet, offer.offerUri, clock.now())
+                    val (status, creds) = requestBatchCredentials(client, wallet, accessToken, "mDL", batchSize = 1, now = clock.now())
+                    assertEquals(HttpStatusCode.OK, status)
+                    return decodeMdocRevocationStatus(creds.single()) to refreshToken
+                }
+
+                // 1. NONE mode: no revocation status embedded, persisted, admin revoke returns 400, revoke-all leaves it unrevoked.
+                val (noneStatus, noneRefresh) = issueMdlPreAuth(CredentialRevocationOptionsDto(false, false))
+                assertNull(noneStatus)
+                val noneInst = issuedStore.listInstancesForType("mDL").single()
+                val noneCred = issuedStore.getInstanceDetail(noneInst.instanceId, issuerBase).credentials.single()
+                assertNull(noneCred.statusListId)
+                assertNull(noneCred.identifierListId)
+                val badRevoke = client.post("/api/admin/issued-credentials/${noneCred.id}/revoke") {
+                    header(HttpHeaders.Cookie, adminCookie)
+                    header(AdminAuthService.CSRF_HEADER_NAME, AdminAuthService.CSRF_HEADER_VALUE)
+                }
+                assertEquals(HttpStatusCode.BadRequest, badRevoke.status)
+                // MSO refresh also preserves NONE mode.
+                val (attCh, asDn) = fetchChallenge(client)
+                val refAtt = buildWalletAttestation(wallet, clock.now())
+                val refPop = buildClientPop(wallet, attCh, clock.now())
+                val refDpop = buildDPoP(wallet, "$issuerBase/token", asDn, now = clock.now())
+                val refResp = client.submitForm(
+                    url = "/issuer/token",
+                    formParameters = Parameters.build {
+                        append("grant_type", "refresh_token")
+                        append("refresh_token", noneRefresh)
+                        append("client_id", wallet.clientId)
+                    },
+                ) {
+                    header("OAuth-Client-Attestation", refAtt)
+                    header("OAuth-Client-Attestation-PoP", refPop)
+                    header("DPoP", refDpop)
+                }
+                assertEquals(HttpStatusCode.OK, refResp.status)
+                val refAccess = json.parseToJsonElement(refResp.bodyAsText()).jsonObject["access_token"]!!.jsonPrimitive.content
+                val (refSt, refCreds) = requestBatchCredentials(client, wallet, refAccess, "mDL", batchSize = 1, now = clock.now())
+                assertEquals(HttpStatusCode.OK, refSt)
+                assertNull(decodeMdocRevocationStatus(refCreds.single()))
+                // Revoke-all sets revokedAllAtEpochSeconds while leaving unrevocable creds unrevoked.
+                val revokeAllResp = client.post("/api/admin/issued-credentials/instances/${noneInst.instanceId}/revoke-all") {
+                    header(HttpHeaders.Cookie, adminCookie)
+                    header(AdminAuthService.CSRF_HEADER_NAME, AdminAuthService.CSRF_HEADER_VALUE)
+                }
+                assertEquals(HttpStatusCode.OK, revokeAllResp.status)
+                val noneDetailAfter = json.decodeFromString(AdminWalletInstanceDetailDto.serializer(), revokeAllResp.bodyAsText())
+                assertNotNull(noneDetailAfter.instance.revokedAllAtEpochSeconds)
+                assertEquals(0, noneDetailAfter.instance.revokedCredentials)
+
+                // 2. STATUS_LIST only.
+                val (slOnlyStatus, _) = issueMdlPreAuth(CredentialRevocationOptionsDto(true, false))
+                assertIs<RevocationStatus.StatusList>(slOnlyStatus)
+
+                // 3. IDENTIFIER_LIST only (Pre-Auth + revoke flips IdentifierList to INVALID).
+                val (idOnlyStatus, _) = issueMdlPreAuth(CredentialRevocationOptionsDto(false, true))
+                val idOnly = assertIs<RevocationStatus.IdentifierList>(idOnlyStatus)
+                assertEquals(
+                    RevocationCheckState.VALID,
+                    checker.check(idOnly, keys.getIacaCert(IacaRootProfile.P384), onlyTrusted = true, atTime = clock.now()).state,
+                )
+                val idInst = issuedStore.listInstancesForType("mDL").first {
+                    issuedStore.getInstanceDetail(it.instanceId, issuerBase).credentials.any { c ->
+                        c.statusListId == null && c.identifierListId != null
+                    }
+                }
+                val idCred = issuedStore.getInstanceDetail(idInst.instanceId, issuerBase).credentials.single()
+                assertEquals(
+                    HttpStatusCode.OK,
+                    client.post("/api/admin/issued-credentials/${idCred.id}/revoke") {
+                        header(HttpHeaders.Cookie, adminCookie)
+                        header(AdminAuthService.CSRF_HEADER_NAME, AdminAuthService.CSRF_HEADER_VALUE)
+                    }.status,
+                )
+                assertEquals(
+                    RevocationCheckState.INVALID,
+                    checker.check(idOnly, keys.getIacaCert(IacaRootProfile.P384), onlyTrusted = true, atTime = clock.now(), bypassCache = false).state,
+                )
+
+                // 4. MpzPass honors all 4 modes.
+                suspend fun generateMpzPassMsoRevocation(opts: CredentialRevocationOptionsDto): RevocationStatus? {
+                    val res = service.generateMpzPass(
+                        MpzPassGenerateRequestDto(
+                            configurationId = "mDL",
+                            identityId = erika.id,
+                            draft = mdlBase.copy(revocationOptions = opts),
+                        )
+                    )
+                    val bytes = client.get("/issuer/mpzpass/${res.token}.mpzpass").bodyAsBytes()
+                    val pass = MpzPass.fromDataItem(Cbor.decode(ByteString(bytes)))
+                    return MobileSecurityObject.fromDataItem(Cbor.decode(pass.isoMdoc.single().issuerAuth.payload!!).asTaggedEncodedCbor).revocationStatus
+                }
+                assertNull(generateMpzPassMsoRevocation(CredentialRevocationOptionsDto(false, false)))
+                assertIs<RevocationStatus.StatusList>(generateMpzPassMsoRevocation(CredentialRevocationOptionsDto(true, false)))
+                assertIs<RevocationStatus.IdentifierList>(generateMpzPassMsoRevocation(CredentialRevocationOptionsDto(false, true)))
+                assertIs<RevocationStatus.Combined>(generateMpzPassMsoRevocation(CredentialRevocationOptionsDto(true, true)))
+
+                // 5. SD-JWT VC rejects use_identifier_list=true.
+                assertFailsWith<IllegalArgumentException> {
+                    service.createPreauthorizedOffer(
+                        PreauthorizedOfferRequestDto(
+                            "pid_sd_jwt",
+                            erika.id,
+                            draft = sdBase.copy(revocationOptions = CredentialRevocationOptionsDto(true, true)),
+                        )
+                    )
+                }
+                assertFailsWith<IllegalArgumentException> {
+                    service.generateMpzPass(
+                        MpzPassGenerateRequestDto(
+                            configurationId = "pid_sd_jwt",
+                            identityId = erika.id,
+                            draft = sdBase.copy(revocationOptions = CredentialRevocationOptionsDto(false, true)),
+                        )
+                    )
+                }
+            }
+        } finally {
+            auth.close()
             keys.close()
             dir.toFile().deleteRecursively()
         }

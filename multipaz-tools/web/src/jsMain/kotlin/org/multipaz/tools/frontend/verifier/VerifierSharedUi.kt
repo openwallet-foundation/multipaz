@@ -1013,6 +1013,28 @@ internal fun ChildrenBuilder.renderRevocationStatusSection(
                     }
                 }
             }
+            is RevocationStatus.Combined -> {
+                span {
+                    css { fontSize = 11.px; fontFamily = FontFamily.monospace; color = Color(VerifierColors.SLATE_100); wordBreak = WordBreak.breakAll }
+                    +"Token Status List • idx=${revocationStatus.statusList.idx} • uri=${revocationStatus.statusList.uri}"
+                }
+                revocationStatus.statusList.certificate?.let { cert ->
+                    span {
+                        css { fontSize = 10.px; color = Color(VerifierColors.SLATE_400) }
+                        +"Embedded status signing certificate: ${cert.subject.commonName ?: cert.subject.name}"
+                    }
+                }
+                span {
+                    css { fontSize = 11.px; fontFamily = FontFamily.monospace; color = Color(VerifierColors.SLATE_100); wordBreak = WordBreak.breakAll }
+                    +"ISO Identifier List • id=${revocationStatus.identifierList.id.toHex()} • uri=${revocationStatus.identifierList.uri}"
+                }
+                revocationStatus.identifierList.certificate?.let { cert ->
+                    span {
+                        css { fontSize = 10.px; color = Color(VerifierColors.SLATE_400) }
+                        +"Embedded identifier list signing certificate: ${cert.subject.commonName ?: cert.subject.name}"
+                    }
+                }
+            }
             is RevocationStatus.Unknown -> {
                 span {
                     css { fontSize = 11.px; color = Color(VerifierColors.AMBER_400) }

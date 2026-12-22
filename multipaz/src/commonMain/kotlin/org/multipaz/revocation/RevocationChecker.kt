@@ -23,8 +23,8 @@ interface RevocationChecker {
      * [RevocationCheckState.UNKNOWN] and the underlying exception in [RevocationCheckResult.error].
      * Standard coroutine [CancellationException]s are preserved and rethrown.
      *
-     * @param revocationStatus The revocation status object (StatusList or IdentifierList) extracted
-     *  from the presentation.
+     * @param revocationStatus The revocation status object (StatusList, IdentifierList, or
+     *  Combined) extracted from the presentation.
      * @param issuerCert The top-level certificate chain of the issuer / document signer (e.g. AICA
      *  certificate for ISO mdoc credentials); it is used for signature verification unless it is
      *  included in the [revocationStatus] (uncommon); if this is `null`, and certificate in the

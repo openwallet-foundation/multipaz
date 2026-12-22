@@ -10,6 +10,9 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.multipaz.crypto.Crypto
+import org.multipaz.issuer.identifierlist.IdentifierAllocationRequest
+import org.multipaz.issuer.identifierlist.IdentifierListEntry
+import org.multipaz.issuer.identifierlist.StorageIdentifierListStore
 import org.multipaz.issuer.statuslist.StatusListSlot
 import org.multipaz.issuer.statuslist.StatusListTokenFormat
 import org.multipaz.issuer.statuslist.StatusSlotAllocationRequest
@@ -17,7 +20,9 @@ import org.multipaz.issuer.statuslist.StorageStatusListStore
 import org.multipaz.storage.Storage
 import org.multipaz.storage.StorageTable
 import org.multipaz.storage.StorageTableSpec
+import org.multipaz.util.fromHex
 import org.multipaz.util.toBase64Url
+import org.multipaz.util.toHex
 import kotlin.random.Random
 import kotlin.time.Clock
 
@@ -38,11 +43,24 @@ class WalletInstanceNotFoundException(message: String) : NoSuchElementException(
 class WalletInstanceRevokedException(message: String) : IllegalStateException(message)
 
 /**
+ * Thrown when attempting to individually revoke a credential issued without any revocation list.
+ */
+class CredentialNotRevocableException(message: String) : IllegalArgumentException(message)
+
+/**
  * Allocated status-list slot assigned to a single minted credential.
  */
 data class AllocatedStatusSlot(
     val listId: String,
     val index: Int,
+)
+
+/**
+ * Allocated identifier-list entry assigned to a single minted ISO mdoc credential.
+ */
+data class AllocatedIdentifierSlot(
+    val listId: String,
+    val identifier: ByteString,
 )
 
 /**
@@ -72,8 +90,10 @@ data class NewIssuedCredentialEntry(
     val issuedAtEpochSeconds: Long,
     val expiresAtEpochSeconds: Long,
     val isRefresh: Boolean,
-    val statusListId: String,
-    val statusListIndex: Int,
+    val statusListId: String? = null,
+    val statusListIndex: Int? = null,
+    val identifierListId: String? = null,
+    val identifierListIdentifierHex: String? = null,
 )
 
 /**
@@ -126,8 +146,10 @@ data class IssuedCredentialRecord(
     @SerialName("issued_at_epoch_seconds") val issuedAtEpochSeconds: Long,
     @SerialName("expires_at_epoch_seconds") val expiresAtEpochSeconds: Long,
     @SerialName("is_refresh") val isRefresh: Boolean,
-    @SerialName("status_list_id") val statusListId: String,
-    @SerialName("status_list_index") val statusListIndex: Int,
+    @SerialName("status_list_id") val statusListId: String? = null,
+    @SerialName("status_list_index") val statusListIndex: Int? = null,
+    @SerialName("identifier_list_id") val identifierListId: String? = null,
+    @SerialName("identifier_list_identifier_hex") val identifierListIdentifierHex: String? = null,
     @SerialName("revoked_at_epoch_seconds") val revokedAtEpochSeconds: Long? = null,
 )
 
@@ -192,9 +214,12 @@ data class AdminIssuedCredentialDto(
     @SerialName("issued_at_epoch_seconds") val issuedAtEpochSeconds: Long,
     @SerialName("expires_at_epoch_seconds") val expiresAtEpochSeconds: Long,
     @SerialName("is_refresh") val isRefresh: Boolean,
-    @SerialName("status_list_id") val statusListId: String,
-    @SerialName("status_list_uri") val statusListUri: String,
-    @SerialName("status_list_index") val statusListIndex: Int,
+    @SerialName("status_list_id") val statusListId: String? = null,
+    @SerialName("status_list_uri") val statusListUri: String? = null,
+    @SerialName("status_list_index") val statusListIndex: Int? = null,
+    @SerialName("identifier_list_id") val identifierListId: String? = null,
+    @SerialName("identifier_list_uri") val identifierListUri: String? = null,
+    @SerialName("identifier_list_identifier_hex") val identifierListIdentifierHex: String? = null,
     val status: String,
     @SerialName("revoked_at_epoch_seconds") val revokedAtEpochSeconds: Long? = null,
 )
@@ -216,6 +241,8 @@ data class AdminWalletInstanceDetailDto(
 class IssuedCredentialStore private constructor(
     /** Underlying decoupled status-list store backing `StatusListService`. */
     val statusListStore: StorageStatusListStore,
+    /** Underlying decoupled identifier-list store backing `IdentifierListService`. */
+    val identifierListStore: StorageIdentifierListStore,
     private val instancesTable: StorageTable,
     private val credentialsTable: StorageTable,
     private val clock: Clock,
@@ -251,6 +278,25 @@ class IssuedCredentialStore private constructor(
     }
 
     /**
+     * Allocates unique random identifiers in the active identifier-list chunk(s) for each
+     * [IacaRootProfile] in [requests].
+     */
+    suspend fun allocateIdentifierSlots(
+        requests: List<IacaRootProfile>,
+    ): List<AllocatedIdentifierSlot> = mutex.withLock {
+        if (requests.isEmpty()) return@withLock emptyList()
+        val libRequests = requests.map { profile ->
+            IdentifierAllocationRequest(
+                groupKey = profile.id,
+                listKeySuffix = FORMAT_MDOC,
+            )
+        }
+        identifierListStore.allocateIdentifiers(libRequests).map {
+            AllocatedIdentifierSlot(listId = it.listId, identifier = it.identifier)
+        }
+    }
+
+    /**
      * Upserts the wallet instance record and inserts all newly minted credential records,
      * applying bounded retention without ever clearing allocated or revoked status-list bits.
      */
@@ -278,14 +324,28 @@ class IssuedCredentialStore private constructor(
         // lock ordering is strictly IssuedCredentialStore.mutex -> StorageStatusListStore.mutex / IssuanceSessionStore.mutex.
         if (existingInstance?.revokedAllAtEpochSeconds != null || isSessionRevoked()) {
             val validSlots = issuedCredentials.mapNotNull { entry ->
-                if (statusListStore.getStatusListSnapshot(entry.statusListId) != null) {
-                    StatusListSlot(listId = entry.statusListId, index = entry.statusListIndex)
+                val listId = entry.statusListId
+                val index = entry.statusListIndex
+                if (listId != null && index != null && statusListStore.getStatusListSnapshot(listId) != null) {
+                    StatusListSlot(listId = listId, index = index)
                 } else {
                     null
                 }
             }
             if (validSlots.isNotEmpty()) {
                 statusListStore.revokeSlots(validSlots)
+            }
+            val validIdEntries = issuedCredentials.mapNotNull { entry ->
+                val listId = entry.identifierListId
+                val hex = entry.identifierListIdentifierHex
+                if (listId != null && !hex.isNullOrBlank() && identifierListStore.getIdentifierListSnapshot(listId) != null) {
+                    IdentifierListEntry(listId = listId, identifier = hex.fromHex())
+                } else {
+                    null
+                }
+            }
+            if (validIdEntries.isNotEmpty()) {
+                identifierListStore.revokeIdentifiers(validIdEntries)
             }
             throw WalletInstanceRevokedException("Issuance session '$instanceId' has been revoked")
         }
@@ -338,6 +398,8 @@ class IssuedCredentialStore private constructor(
                 isRefresh = entry.isRefresh,
                 statusListId = entry.statusListId,
                 statusListIndex = entry.statusListIndex,
+                identifierListId = entry.identifierListId,
+                identifierListIdentifierHex = entry.identifierListIdentifierHex,
                 revokedAtEpochSeconds = null,
             )
             persistCredentialLocked(record, isNew = true)
@@ -358,14 +420,34 @@ class IssuedCredentialStore private constructor(
             ?: throw IssuedCredentialNotFoundException("Issued credential '$credentialId' not found")
         val nowEpoch = clock.now().epochSeconds
         val normalizedBase = issuerBaseUrl.trimEnd('/')
+        val statusSlot = if (current.statusListId != null && current.statusListIndex != null) {
+            StatusListSlot(current.statusListId, current.statusListIndex)
+        } else {
+            null
+        }
+        val idEntry = if (current.identifierListId != null && !current.identifierListIdentifierHex.isNullOrBlank()) {
+            IdentifierListEntry(current.identifierListId, current.identifierListIdentifierHex.fromHex())
+        } else {
+            null
+        }
+        if (statusSlot == null && idEntry == null) {
+            throw CredentialNotRevocableException(
+                "Issued credential '${current.id}' was issued without a revocation list and cannot be revoked individually"
+            )
+        }
         if (current.revokedAtEpochSeconds != null) {
             return@withLock RevokeCredentialResult(
                 credential = current.toAdminDto(normalizedBase, nowEpoch),
                 newlyRevoked = false,
             )
         }
+        if (statusSlot != null) {
+            statusListStore.revokeSlots(listOf(statusSlot))
+        }
+        if (idEntry != null) {
+            identifierListStore.revokeIdentifiers(listOf(idEntry))
+        }
         val updatedCred = current.copy(revokedAtEpochSeconds = nowEpoch)
-        statusListStore.revokeSlots(listOf(StatusListSlot(current.statusListId, current.statusListIndex)))
         persistCredentialLocked(updatedCred, isNew = false)
         credentials[credentialId] = updatedCred
         RevokeCredentialResult(
@@ -375,8 +457,11 @@ class IssuedCredentialStore private constructor(
     }
 
     /**
-     * Permanently revokes all issued credentials belonging to [instanceId] across every affected
-     * status list and marks the instance as revoked-all.
+     * Permanently revokes all revocable issued credentials belonging to [instanceId] across every
+     * affected status list and identifier list and marks the instance as revoked-all.
+     *
+     * Credentials issued without any revocation list are left unrevoked because they carry no
+     * list pointer.
      */
     suspend fun revokeAllForInstance(
         instanceId: String,
@@ -388,19 +473,35 @@ class IssuedCredentialStore private constructor(
         val normalizedBase = issuerBaseUrl.trimEnd('/')
         val credIds = credentialsByInstance[instanceId]?.toList().orEmpty()
         val slotsToRevoke = mutableListOf<StatusListSlot>()
+        val idEntriesToRevoke = mutableListOf<IdentifierListEntry>()
         val updatedCreds = mutableListOf<IssuedCredentialRecord>()
         var newlyRevokedCount = 0
 
         for (credId in credIds) {
             val cred = credentials[credId] ?: continue
             if (cred.revokedAtEpochSeconds != null) continue
-            slotsToRevoke.add(StatusListSlot(cred.statusListId, cred.statusListIndex))
+            val statusSlot = if (cred.statusListId != null && cred.statusListIndex != null) {
+                StatusListSlot(cred.statusListId, cred.statusListIndex)
+            } else {
+                null
+            }
+            val idEntry = if (cred.identifierListId != null && !cred.identifierListIdentifierHex.isNullOrBlank()) {
+                IdentifierListEntry(cred.identifierListId, cred.identifierListIdentifierHex.fromHex())
+            } else {
+                null
+            }
+            if (statusSlot == null && idEntry == null) continue
+            if (statusSlot != null) slotsToRevoke.add(statusSlot)
+            if (idEntry != null) idEntriesToRevoke.add(idEntry)
             updatedCreds.add(cred.copy(revokedAtEpochSeconds = nowEpoch))
             newlyRevokedCount += 1
         }
 
         if (slotsToRevoke.isNotEmpty()) {
             statusListStore.revokeSlots(slotsToRevoke)
+        }
+        if (idEntriesToRevoke.isNotEmpty()) {
+            identifierListStore.revokeIdentifiers(idEntriesToRevoke)
         }
         for (updated in updatedCreds) {
             persistCredentialLocked(updated, isNew = false)
@@ -423,9 +524,9 @@ class IssuedCredentialStore private constructor(
     }
 
     /**
-     * Permanently revokes every non-revoked credential belonging to [instanceId] in the
-     * underlying status lists (preserving all allocated and revoked bits forever), then deletes
-     * the wallet instance and its credential history records from storage.
+     * Permanently revokes every non-revoked revocable credential belonging to [instanceId] in the
+     * underlying status and identifier lists (preserving all allocated and revoked entries forever),
+     * then deletes the wallet instance and its credential history records from storage.
      *
      * @throws WalletInstanceNotFoundException if [instanceId] does not exist.
      */
@@ -433,16 +534,25 @@ class IssuedCredentialStore private constructor(
         instances[instanceId]
             ?: throw WalletInstanceNotFoundException("Wallet instance '$instanceId' not found")
         val credIds = credentialsByInstance[instanceId]?.toList().orEmpty()
-        val slotsToRevoke = credIds.mapNotNull { credId ->
-            val cred = credentials[credId] ?: return@mapNotNull null
-            if (cred.revokedAtEpochSeconds == null) {
-                StatusListSlot(cred.statusListId, cred.statusListIndex)
-            } else {
-                null
+        val slotsToRevoke = mutableListOf<StatusListSlot>()
+        val idEntriesToRevoke = mutableListOf<IdentifierListEntry>()
+        for (credId in credIds) {
+            val cred = credentials[credId] ?: continue
+            if (cred.revokedAtEpochSeconds != null) continue
+            if (cred.statusListId != null && cred.statusListIndex != null) {
+                slotsToRevoke.add(StatusListSlot(cred.statusListId, cred.statusListIndex))
+            }
+            if (cred.identifierListId != null && !cred.identifierListIdentifierHex.isNullOrBlank()) {
+                idEntriesToRevoke.add(
+                    IdentifierListEntry(cred.identifierListId, cred.identifierListIdentifierHex.fromHex())
+                )
             }
         }
         if (slotsToRevoke.isNotEmpty()) {
             statusListStore.revokeSlots(slotsToRevoke)
+        }
+        if (idEntriesToRevoke.isNotEmpty()) {
+            identifierListStore.revokeIdentifiers(idEntriesToRevoke)
         }
 
         for (credId in credIds) {
@@ -714,8 +824,11 @@ class IssuedCredentialStore private constructor(
         expiresAtEpochSeconds = expiresAtEpochSeconds,
         isRefresh = isRefresh,
         statusListId = statusListId,
-        statusListUri = "$normalizedBaseUrl/status-list/$statusListId",
+        statusListUri = statusListId?.let { "$normalizedBaseUrl/status-list/$it" },
         statusListIndex = statusListIndex,
+        identifierListId = identifierListId,
+        identifierListUri = identifierListId?.let { "$normalizedBaseUrl/identifier-list/$it" },
+        identifierListIdentifierHex = identifierListIdentifierHex,
         status = classifyCredentialStatus(this, nowEpoch),
         revokedAtEpochSeconds = revokedAtEpochSeconds,
     )
@@ -809,6 +922,13 @@ class IssuedCredentialStore private constructor(
                 clock = clock,
                 random = random,
             )
+            val identifierListStore = StorageIdentifierListStore.create(
+                storage = storage,
+                tableName = "issuer_identifier_lists",
+                listCapacity = listCapacity,
+                clock = clock,
+                random = random,
+            )
             val instancesTable = storage.getTable(instancesTableSpec)
             val credentialsTable = storage.getTable(credentialsTableSpec)
 
@@ -840,6 +960,7 @@ class IssuedCredentialStore private constructor(
 
             return IssuedCredentialStore(
                 statusListStore = statusListStore,
+                identifierListStore = identifierListStore,
                 instancesTable = instancesTable,
                 credentialsTable = credentialsTable,
                 clock = clock,

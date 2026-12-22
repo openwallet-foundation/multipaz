@@ -1,5 +1,6 @@
 package org.multipaz.revocation
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -12,6 +13,7 @@ import kotlinx.serialization.json.putJsonObject
 import org.multipaz.cbor.Bstr
 import org.multipaz.cbor.CborMap
 import org.multipaz.cbor.DataItem
+import org.multipaz.cbor.MapBuilder
 import org.multipaz.cbor.Tstr
 import org.multipaz.cbor.Uint
 import org.multipaz.cbor.buildCborMap
@@ -21,9 +23,10 @@ import org.multipaz.crypto.X509Cert
 /**
  * Data that describes how validity/revocation status of a credential can be obtained.
  *
- * SD-JWT revocation status if present should be [RevocationStatus.StatusList], ISO mdoc
- * revocation status if present can be either [RevocationStatus.StatusList] or
- * [RevocationStatus.IdentifierList]. Also, if the revocation status cannot be parsed it will
+ * SD-JWT revocation status if present should be [RevocationStatus.StatusList]. ISO mdoc
+ * revocation status if present can be [RevocationStatus.StatusList],
+ * [RevocationStatus.IdentifierList], or [RevocationStatus.Combined] (carrying both mechanisms in
+ * the same MSO `status` map). Also, if the revocation status cannot be parsed it will
  * be [RevocationStatus.Unknown]. This simply means that the current version of the library
  * does not know how to parse it, not that the credential is invalid. An application should
  * make its own determination in such cases.
@@ -55,11 +58,7 @@ sealed class RevocationStatus {
         val certificate: X509Cert?
     ): RevocationStatus() {
         override fun toDataItem(): DataItem = buildCborMap {
-            putCborMap("status_list") {
-                put("idx", idx)
-                put("uri", uri)
-                certificate?.let { put("certificate", certificate.toDataItem()) }
-            }
+            putStatusListEntry(this@StatusList)
         }
 
         override fun toJson() = buildJsonObject {
@@ -89,11 +88,7 @@ sealed class RevocationStatus {
         val certificate: X509Cert?
     ): RevocationStatus() {
         override fun toDataItem(): DataItem = buildCborMap {
-            putCborMap("identifier_list") {
-                put("id", id)
-                put("uri", uri)
-                certificate?.let { put("certificate", certificate.toDataItem()) }
-            }
+            putIdentifierListEntry(this@IdentifierList)
         }
 
         /**
@@ -101,6 +96,30 @@ sealed class RevocationStatus {
          * status format and it cannot be encoded as JSON.
          */
         override fun toJson() = throw NotImplementedError("IdentifierList.toJson")
+    }
+
+    /**
+     * Combined ISO mdoc revocation status containing both an IETF Token Status List
+     * (`status_list`) and an ISO/IEC 18013-5 Identifier List (`identifier_list`) inside the same
+     * MSO `status` map.
+     *
+     * @property statusList Token Status List reference (`status_list`).
+     * @property identifierList ISO Identifier List reference (`identifier_list`).
+     */
+    data class Combined(
+        val statusList: StatusList,
+        val identifierList: IdentifierList,
+    ): RevocationStatus() {
+        override fun toDataItem(): DataItem = buildCborMap {
+            putStatusListEntry(statusList)
+            putIdentifierListEntry(identifierList)
+        }
+
+        /**
+         * Must not be called, [RevocationStatus.Combined] contains an ISO-mdoc-specific
+         * [IdentifierList] entry and cannot be encoded as JSON.
+         */
+        override fun toJson() = throw NotImplementedError("Combined.toJson")
     }
 
     /** Revocation status that is present in the credential, but cannot be parsed by the library. */
@@ -148,36 +167,71 @@ sealed class RevocationStatus {
          * @return parsed [RevocationStatus], or [UnknownCbor] if the format is not recognized.
          */
         fun fromDataItem(dataItem: DataItem): RevocationStatus {
-            if (dataItem.hasKey("status_list")) {
-                val map = dataItem["status_list"]
-                if (map is CborMap && map.hasKey("idx") && map.hasKey("uri")) {
-                    val idx = map["idx"]
-                    val uri = map["uri"]
-                    val certificate = if (map.hasKey("certificate") ) {
-                        map["certificate"] as? Bstr
-                    } else {
-                        null
-                    }
-                    if (idx is Uint && uri is Tstr) {
-                        return StatusList(idx.value.toInt(), uri.value, certificate?.asX509Cert)
-                    }
-                }
-            } else if (dataItem.hasKey("identifier_list")) {
-                val map = dataItem["identifier_list"]
-                if (map is CborMap && map.hasKey("id") && map.hasKey("uri")) {
-                    val id = map["id"]
-                    val uri = map["uri"]
-                    val certificate = if (map.hasKey("certificate") ) {
-                        map["certificate"] as? Bstr
-                    } else {
-                        null
-                    }
-                    if (id is Bstr && uri is Tstr) {
-                        return IdentifierList(id.value, uri.value, certificate?.asX509Cert)
-                    }
-                }
+            if (dataItem !is CborMap) {
+                return UnknownCbor(dataItem)
             }
-            return UnknownCbor(dataItem)
+            val statusList = if (dataItem.hasKey("status_list")) {
+                parseStatusListEntry(dataItem["status_list"]) ?: return UnknownCbor(dataItem)
+            } else {
+                null
+            }
+            val identifierList = if (dataItem.hasKey("identifier_list")) {
+                parseIdentifierListEntry(dataItem["identifier_list"]) ?: return UnknownCbor(dataItem)
+            } else {
+                null
+            }
+            return when {
+                statusList != null && identifierList != null -> Combined(statusList, identifierList)
+                statusList != null -> statusList
+                identifierList != null -> identifierList
+                else -> UnknownCbor(dataItem)
+            }
+        }
+
+        private fun parseStatusListEntry(item: DataItem): StatusList? {
+            if (item !is CborMap || !item.hasKey("idx") || !item.hasKey("uri")) {
+                return null
+            }
+            val idx = item["idx"]
+            val uri = item["uri"]
+            if (idx !is Uint || idx.value > Int.MAX_VALUE.toULong() || uri !is Tstr) {
+                return null
+            }
+            val cert = if (item.hasKey("certificate")) {
+                parseOptionalCertificate(item["certificate"]) ?: return null
+            } else {
+                null
+            }
+            return StatusList(idx.value.toInt(), uri.value, cert)
+        }
+
+        private fun parseIdentifierListEntry(item: DataItem): IdentifierList? {
+            if (item !is CborMap || !item.hasKey("id") || !item.hasKey("uri")) {
+                return null
+            }
+            val id = item["id"]
+            val uri = item["uri"]
+            if (id !is Bstr || uri !is Tstr) {
+                return null
+            }
+            val cert = if (item.hasKey("certificate")) {
+                parseOptionalCertificate(item["certificate"]) ?: return null
+            } else {
+                null
+            }
+            return IdentifierList(id.value, uri.value, cert)
+        }
+
+        private fun parseOptionalCertificate(item: DataItem): X509Cert? {
+            val bstr = item as? Bstr ?: return null
+            return try {
+                // X509Cert.fromDataItem parses lazily; validate structure eagerly so malformed certs fail closed.
+                bstr.asX509Cert.also { it.validateStructure() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
         }
 
         /**
@@ -199,5 +253,21 @@ sealed class RevocationStatus {
             }
             return UnknownJson(json)
         }
+    }
+}
+
+private fun MapBuilder<*>.putStatusListEntry(statusList: RevocationStatus.StatusList) {
+    putCborMap("status_list") {
+        put("idx", statusList.idx)
+        put("uri", statusList.uri)
+        statusList.certificate?.let { put("certificate", it.toDataItem()) }
+    }
+}
+
+private fun MapBuilder<*>.putIdentifierListEntry(identifierList: RevocationStatus.IdentifierList) {
+    putCborMap("identifier_list") {
+        put("id", identifierList.id)
+        put("uri", identifierList.uri)
+        identifierList.certificate?.let { put("certificate", it.toDataItem()) }
     }
 }

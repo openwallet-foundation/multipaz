@@ -38,8 +38,8 @@ import org.multipaz.tools.frontend.verifier.renderRevocationArtifactsDiagnosticS
 import org.multipaz.tools.frontend.verifier.renderRevocationArtifactsRawSection
 import org.multipaz.tools.frontend.verifier.renderRevocationStatusSection
 import org.multipaz.tools.frontend.verifier.renderTrustBadge
-import org.multipaz.tools.frontend.verifier.revocationStatusEmbeddedCert
-import org.multipaz.tools.frontend.verifier.revocationStatusUri
+import org.multipaz.tools.frontend.verifier.revocationStatusEmbeddedCerts
+import org.multipaz.tools.frontend.verifier.revocationStatusUris
 import org.multipaz.trustmanagement.TrustResult
 import org.multipaz.util.fromBase64Url
 import org.multipaz.util.toBase64
@@ -1010,12 +1010,16 @@ val OpenId4VpResultViewerPanel: FC<OpenId4VpResultViewerPanelProps> = FC { props
                             is MdocVerifiedPresentation -> vp.docType
                             is JsonVerifiedPresentation -> vp.vct
                         }
+                        val statusUris = revocationStatusUris(rs)
+                        val embeddedCerts = revocationStatusEmbeddedCerts(rs)
                         RevocationArtifactReference(
                             sourceLabel = "Credential #${idx + 1} ($docTitle)",
-                            statusUri = revocationStatusUri(rs),
+                            statusUri = statusUris.firstOrNull(),
+                            additionalStatusUris = statusUris.drop(1),
                             aggregationUri = state?.result?.aggregationUri ?: state?.issuerAggregationUri,
                             prefetchedListUris = state?.aggregationResult?.listUris.orEmpty(),
-                            embeddedCertificate = revocationStatusEmbeddedCert(rs),
+                            embeddedCertificate = embeddedCerts.firstOrNull(),
+                            additionalEmbeddedCertificates = embeddedCerts.drop(1),
                             liveState = state,
                         )
                     } else {

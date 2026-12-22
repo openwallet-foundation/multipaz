@@ -931,29 +931,66 @@ val IssuedCredentialsTabComponent: FC<IssuedCredentialsTabProps> = FC { props ->
                                                         css { display = Display.flex; alignItems = AlignItems.center; gap = 10.px; flexWrap = FlexWrap.wrap; fontSize = 11.px; color = Color("#cbd5e1") }
                                                         val coseNote = if (cred.useLegacyCoseAlg) " (legacy COSE)" else ""
                                                         span { +"IACA: ${cred.iacaRoot} · ${cred.issuerSigningAlg}$coseNote · ${cred.digestAlg}" }
-                                                        if (isSafeStatusListHref(cred.statusListUri)) {
-                                                            a {
-                                                                href = cred.statusListUri
-                                                                target = "_blank".unsafeCast<web.window.WindowTarget>()
-                                                                rel = "noopener noreferrer"
-                                                                css {
-                                                                    color = Color("#60a5fa")
-                                                                    fontFamily = FontFamily.monospace
-                                                                    textDecoration = None.none
-                                                                    hover { textDecoration = TextDecoration.underline }
+                                                        val statusUri = cred.statusListUri
+                                                        val statusId = cred.statusListId
+                                                        val statusIdx = cred.statusListIndex
+                                                        val idListUri = cred.identifierListUri
+                                                        val idListId = cred.identifierListId
+                                                        val idHex = cred.identifierListIdentifierHex
+                                                        val hasStatusList = statusId != null && statusIdx != null
+                                                        val hasIdList = idListId != null && !idHex.isNullOrBlank()
+                                                        if (hasStatusList) {
+                                                            if (statusUri != null && isSafeStatusListHref(statusUri)) {
+                                                                a {
+                                                                    href = statusUri
+                                                                    target = "_blank".unsafeCast<web.window.WindowTarget>()
+                                                                    rel = "noopener noreferrer"
+                                                                    css {
+                                                                        color = Color("#60a5fa")
+                                                                        fontFamily = FontFamily.monospace
+                                                                        textDecoration = None.none
+                                                                        hover { textDecoration = TextDecoration.underline }
+                                                                    }
+                                                                    +"$statusId #$statusIdx"
                                                                 }
-                                                                +"${cred.statusListId} #${cred.statusListIndex}"
+                                                            } else {
+                                                                code {
+                                                                    css { fontFamily = FontFamily.monospace; color = Color("#94a3b8") }
+                                                                    +"$statusId #$statusIdx"
+                                                                }
                                                             }
-                                                        } else {
-                                                            code {
-                                                                css { fontFamily = FontFamily.monospace; color = Color("#94a3b8") }
-                                                                +"${cred.statusListId} #${cred.statusListIndex}"
+                                                        }
+                                                        if (hasIdList) {
+                                                            val shortHex = if (idHex!!.length > 12) "${idHex.take(12)}…" else idHex
+                                                            if (idListUri != null && isSafeStatusListHref(idListUri)) {
+                                                                a {
+                                                                    href = idListUri
+                                                                    target = "_blank".unsafeCast<web.window.WindowTarget>()
+                                                                    rel = "noopener noreferrer"
+                                                                    css {
+                                                                        color = Color("#60a5fa")
+                                                                        fontFamily = FontFamily.monospace
+                                                                        textDecoration = None.none
+                                                                        hover { textDecoration = TextDecoration.underline }
+                                                                    }
+                                                                    +"$idListId ($shortHex)"
+                                                                }
+                                                            } else {
+                                                                code {
+                                                                    css { fontFamily = FontFamily.monospace; color = Color("#94a3b8") }
+                                                                    +"$idListId ($shortHex)"
+                                                                }
                                                             }
+                                                        }
+                                                        if (!hasStatusList && !hasIdList) {
+                                                            renderPill("No revocation list", "#0f172a", "#94a3b8", "#334155")
                                                         }
                                                     }
                                                 }
 
-                                                if (!isRevoked) {
+                                                val isRevocable = (cred.statusListId != null && cred.statusListIndex != null) ||
+                                                    (cred.identifierListId != null && !cred.identifierListIdentifierHex.isNullOrBlank())
+                                                if (!isRevoked && isRevocable) {
                                                     div {
                                                         css { display = Display.flex; gap = 6.px; alignItems = AlignItems.center }
                                                         if (confirmRevokeCredId == cred.id) {

@@ -529,8 +529,9 @@ val AboutArchitectureComponent: FC<AboutArchitectureProps> = FC { props ->
                     title = "3. Verifiers — Credential Revocation Fetch Proxy (Opt-in)",
                     badge = "Verifier Revocation Check",
                     triggers = "Used only when a user or automated revocation check in /verifier or /verifier-openid4vp " +
-                        "requests fetching a remote X.509 CRL, OAuth Status List Token, or revocation aggregation " +
-                        "list that browsers cannot fetch directly under connect-src 'self' or external CORS rules.",
+                        "requests fetching a remote X.509 CRL, OAuth Status List Token, ISO/IEC 18013-5 Identifier " +
+                        "List, or revocation aggregation list that browsers cannot fetch directly under connect-src " +
+                        "'self' or external CORS rules.",
                     endpoints = listOf("POST /api/verifier/revocation-fetch"),
                     dataAndRetention = "SSRF-hardened HTTPS-only GET proxy (blocks private/loopback/metadata IPs, " +
                         "pins validated peer IPs, disables redirects, caps response size at 2 MiB, and rate-limits " +
@@ -611,8 +612,8 @@ val AboutArchitectureComponent: FC<AboutArchitectureProps> = FC { props ->
                     badge = "Issuer Tools",
                     triggers = "Used when wallets or developers discover OpenID4VCI metadata, run Authorization " +
                         "Code or Pre-authorized Offer issuance flows, mint portable Multipaz Pass (.mpzpass) " +
-                        "files, preview JPEG2000 portraits, customize " +
-                        "credential data elements, or fetch IETF Token Status Lists and aggregation manifests.",
+                        "files, preview JPEG2000 portraits, customize credential data elements, or fetch ISO/IEC " +
+                        "18013-5 Identifier Lists, IETF Token Status Lists, and aggregation manifests.",
                     endpoints = listOf(
                         "GET /.well-known/openid-credential-issuer/issuer",
                         "GET /.well-known/openid-credential-issuer/issuer/p/{profile}",
@@ -631,6 +632,8 @@ val AboutArchitectureComponent: FC<AboutArchitectureProps> = FC { props ->
                         "GET /issuer/signing_certificate",
                         "GET /issuer/status-list/{listId}",
                         "GET /issuer/status-list/aggregation/{root}",
+                        "GET /issuer/identifier-list/{listId}",
+                        "GET /issuer/identifier-list/aggregation/{root}",
                         "GET /issuer/assets/{name}",
                         "GET /api/issuer/info",
                         "GET /api/issuer/identities",
@@ -656,17 +659,20 @@ val AboutArchitectureComponent: FC<AboutArchitectureProps> = FC { props ->
                         "MSO keyAuthorizations (defaulting to ISO 18013-5 & OpenID4VP transactions plus CHV_1 " +
                         "for portrait-equivalence credentials), trusted wallet " +
                         "X.509 certificates, active issuance sessions, issued wallet instances, per-credential " +
-                        "metadata (including wallet IP addresses resolved behind TRUSTED_PROXIES), and permanent " +
-                        "IETF Token Status List (CWT/JWT) revocation state in server SQLite (ISSUER_DB_PATH, " +
-                        "owner-only 0600 permissions). Status lists and aggregation manifests are served with " +
-                        "strong ETags and Cache-Control: no-cache. Personalized credential card artwork is " +
-                        "rendered server-side on demand (rate-limited at /api/issuer/card-art-preview with " +
-                        "Cache-Control: no-store) and returned inline as JPEG data URIs in /issuer/credential " +
+                        "metadata (including wallet IP addresses resolved behind TRUSTED_PROXIES), per-issuance " +
+                        "revocation options (defaulting ISO mdoc credentials to ISO Identifier List only and SD-JWT " +
+                        "VC to Token Status List only, with optional combined or unrevocable modes), and permanent " +
+                        "IETF Token Status List (CWT/JWT) and ISO/IEC 18013-5 Identifier List (CWT) revocation state " +
+                        "in server SQLite (ISSUER_DB_PATH, table issuer_identifier_lists for identifier lists, " +
+                        "owner-only 0600 permissions). Status lists, identifier lists, and unified aggregation " +
+                        "manifests are served with strong ETags and Cache-Control: no-cache. Personalized credential " +
+                        "card artwork is rendered server-side on demand (rate-limited at /api/issuer/card-art-preview " +
+                        "with Cache-Control: no-store) and returned inline as JPEG data URIs in /issuer/credential " +
                         "display metadata. PAR sessions expire after 5 minutes, pre-authorized offers after " +
                         "20 hours, and refresh sessions after 365 days. Generated .mpzpass archives (which " +
                         "embed deviceKeyPrivate when key-bound) live strictly in bounded RAM for 15 minutes " +
                         "with Cache-Control: no-store, bearer token log redaction, zeroing on expiry/eviction/" +
-                        "admin revocation, and status-list revocation tracking under flow_type=mpzpass. " +
+                        "admin revocation, and status/identifier-list revocation tracking under flow_type=mpzpass. " +
                         "/issuer/authorize strips query " +
                         "parameters from access logs and responds with Cache-Control: no-store. Nonces and " +
                         "JWT jti replay caches live in bounded RAM.",
@@ -708,7 +714,7 @@ val AboutArchitectureComponent: FC<AboutArchitectureProps> = FC { props ->
                         "(resolved via TRUSTED_PROXIES), and trigger permanent one-way revocation of individual " +
                         "credentials, revoke all credentials for an instance, or revoke and delete an instance " +
                         "(which revokes all active credentials, invalidates its refresh session, and removes the " +
-                        "admin record while retaining revoked status-list bits).",
+                        "admin record while retaining revoked status-list bits and identifier-list entries).",
                 )
                 renderServerCard(
                     title = "10. Static Assets, Health Check, Typography & Local Browser Storage",

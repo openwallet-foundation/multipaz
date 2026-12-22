@@ -2242,4 +2242,234 @@ class IssuerAndAdminUiTest {
             window.history.replaceState(null, "", originalUrl)
         }
     }
+
+    @Test
+    fun revocationOptionsComponentHandlesDefaultsBadgesAndSdJwtConstraint() = runTest {
+        val mdocDraft = sampleDraft()
+        var latestMdoc = mdocDraft
+        val container = document.createElement("div")
+        document.body!!.appendChild(container)
+        val root = createRoot(container.unsafeCast<Element>())
+        try {
+            fun renderMdoc(d: CredentialClaimsDraft) {
+                root.render(
+                    RevocationOptionsComponent.create {
+                        draft = d
+                        onDraftChanged = { updated ->
+                            latestMdoc = updated
+                            renderMdoc(updated)
+                        }
+                    }
+                )
+            }
+            renderMdoc(mdocDraft)
+            awaitBrowserTick(60)
+            assertTrue("Identifier List" in container.textContent.orEmpty())
+            assertTrue("Status + Identifier List" !in container.textContent.orEmpty())
+            assertTrue("Modified" !in container.textContent.orEmpty())
+
+            // Check Token Status List -> Status + Identifier List + Modified badge.
+            val slCb = assertNotNull(findCheckboxByLabelText(container, "Token Status List"))
+            val idCb = assertNotNull(findCheckboxByLabelText(container, "ISO Identifier List"))
+            assertFalse(slCb.checked)
+            assertFalse(idCb.disabled)
+            assertTrue(idCb.checked)
+            slCb.click()
+            awaitBrowserTick(60)
+            assertEquals(CredentialRevocationOptionsDto(useStatusList = true, useIdentifierList = true), latestMdoc.revocationOptions)
+            assertTrue("Status + Identifier List" in container.textContent.orEmpty())
+            assertTrue("Modified" in container.textContent.orEmpty())
+
+            // Uncheck Identifier List -> Token Status List badge.
+            assertNotNull(findCheckboxByLabelText(container, "ISO Identifier List")).click()
+            awaitBrowserTick(60)
+            assertEquals(CredentialRevocationOptionsDto(useStatusList = true, useIdentifierList = false), latestMdoc.revocationOptions)
+            assertTrue("Token Status List" in container.textContent.orEmpty())
+
+            // Uncheck Status List -> None (Unrevocable) + warning.
+            assertNotNull(findCheckboxByLabelText(container, "Token Status List")).click()
+            awaitBrowserTick(60)
+            assertEquals(CredentialRevocationOptionsDto(useStatusList = false, useIdentifierList = false), latestMdoc.revocationOptions)
+            assertTrue("None (Unrevocable)" in container.textContent.orEmpty())
+            assertTrue("cannot be revoked individually" in container.textContent.orEmpty())
+
+            // SD-JWT VC forces Identifier List disabled and unchecked.
+            val sdDraft = mdocDraft.copy(
+                configurationId = "pid_sd_jwt",
+                format = "dc+sd-jwt",
+                revocationOptions = CredentialRevocationOptionsDto(useStatusList = true, useIdentifierList = true),
+            )
+            assertEquals(
+                CredentialRevocationOptionsDto(useStatusList = true, useIdentifierList = false),
+                effectiveRevocationOptions(sdDraft),
+            )
+            root.render(RevocationOptionsComponent.create { draft = sdDraft; onDraftChanged = {} })
+            awaitBrowserTick(60)
+            val sdIdCb = assertNotNull(findCheckboxByLabelText(container, "ISO Identifier List"))
+            assertTrue(sdIdCb.disabled, "Identifier List checkbox must be disabled for SD-JWT VC")
+            assertFalse(sdIdCb.checked, "Identifier List checkbox must be unchecked for SD-JWT VC")
+            assertTrue("ISO mdoc only" in container.textContent.orEmpty())
+        } finally {
+            root.unmount()
+            container.remove()
+        }
+    }
+
+    @Test
+    fun issuedCredentialsTabRendersCombinedSingleAndUnrevocableCredentials() = runTest {
+        val json = testJson()
+        val types = listOf(
+            AdminIssuedCredentialTypeSummaryDto(
+                configurationId = "mDL",
+                name = "Driver license",
+                format = "mso_mdoc",
+                docTypeOrVct = "org.iso.18013.5.1.mDL",
+                logoUrl = "",
+                instanceCount = 1,
+                totalCredentials = 3,
+                activeCredentials = 3,
+                revokedCredentials = 0,
+                expiredCredentials = 0,
+                lastIssuedAtEpochSeconds = 1_766_000_000L,
+            ),
+        )
+        val instance = AdminWalletInstanceDto(
+            instanceId = "inst-rev-modes",
+            configurationId = "mDL",
+            format = "mso_mdoc",
+            walletName = "Modes Wallet",
+            clientId = "client-modes",
+            clientKeyThumbprint = "abc123",
+            flowType = "pre_authorized",
+            identityId = "erika_mustermann",
+            holderName = "Erika Mustermann",
+            cardTitle = "Driver license",
+            createdAtEpochSeconds = 1_765_999_000L,
+            lastIssuedAtEpochSeconds = 1_766_000_000L,
+            lastClientIp = "198.51.100.1",
+            clientIps = listOf("198.51.100.1"),
+            totalCredentials = 3,
+            activeCredentials = 3,
+            revokedCredentials = 0,
+            expiredCredentials = 0,
+            revokedAllAtEpochSeconds = null,
+        )
+        val creds = listOf(
+            AdminIssuedCredentialDto(
+                id = "cred-both",
+                instanceId = "inst-rev-modes",
+                configurationId = "mDL",
+                format = "mso_mdoc",
+                iacaRoot = "p384",
+                issuerSigningAlg = "ESP256",
+                useLegacyCoseAlg = true,
+                digestAlg = "SHA256",
+                clientIp = "198.51.100.1",
+                issuedAtEpochSeconds = 1_766_000_000L,
+                expiresAtEpochSeconds = 1_768_592_000L,
+                isRefresh = false,
+                statusListId = "p384-mdoc-0",
+                statusListUri = "https://tools.multipaz.org/issuer/status-list/p384-mdoc-0",
+                statusListIndex = 1,
+                identifierListId = "p384-mdoc-0",
+                identifierListUri = "https://tools.multipaz.org/issuer/identifier-list/p384-mdoc-0",
+                identifierListIdentifierHex = "0102030405060708090a0b0c0d0e0f10",
+                status = "valid",
+                revokedAtEpochSeconds = null,
+            ),
+            AdminIssuedCredentialDto(
+                id = "cred-id-only",
+                instanceId = "inst-rev-modes",
+                configurationId = "mDL",
+                format = "mso_mdoc",
+                iacaRoot = "p384",
+                issuerSigningAlg = "ESP256",
+                useLegacyCoseAlg = true,
+                digestAlg = "SHA256",
+                clientIp = "198.51.100.1",
+                issuedAtEpochSeconds = 1_766_000_000L,
+                expiresAtEpochSeconds = 1_768_592_000L,
+                isRefresh = false,
+                statusListId = null,
+                statusListUri = null,
+                statusListIndex = null,
+                identifierListId = "p384-mdoc-1",
+                identifierListUri = "https://tools.multipaz.org/issuer/identifier-list/p384-mdoc-1",
+                identifierListIdentifierHex = "deadbeefcafebabe",
+                status = "valid",
+                revokedAtEpochSeconds = null,
+            ),
+            AdminIssuedCredentialDto(
+                id = "cred-none",
+                instanceId = "inst-rev-modes",
+                configurationId = "mDL",
+                format = "mso_mdoc",
+                iacaRoot = "p384",
+                issuerSigningAlg = "ESP256",
+                useLegacyCoseAlg = true,
+                digestAlg = "SHA256",
+                clientIp = "198.51.100.1",
+                issuedAtEpochSeconds = 1_766_000_000L,
+                expiresAtEpochSeconds = 1_768_592_000L,
+                isRefresh = false,
+                statusListId = null,
+                statusListUri = null,
+                statusListIndex = null,
+                status = "valid",
+                revokedAtEpochSeconds = null,
+            ),
+        )
+        val originalFetch = installFetchStub(
+            mapOf(
+                "/api/admin/status" to json.encodeToString(
+                    AdminStatusDto.serializer(),
+                    AdminStatusDto(enabled = true, authenticated = true, expiresAtEpochSeconds = 2_000_000_000L),
+                ),
+                "/api/admin/wallets" to "[]",
+                "/api/admin/identities" to "[]",
+                "/api/admin/issued-credentials/types/mDL/instances" to json.encodeToString(
+                    ListSerializer(AdminWalletInstanceDto.serializer()),
+                    listOf(instance),
+                ),
+                "/api/admin/issued-credentials/types" to json.encodeToString(
+                    ListSerializer(AdminIssuedCredentialTypeSummaryDto.serializer()),
+                    types,
+                ),
+                "/api/admin/issued-credentials/instances/inst-rev-modes" to json.encodeToString(
+                    AdminWalletInstanceDetailDto.serializer(),
+                    AdminWalletInstanceDetailDto(instance = instance, credentials = creds),
+                ),
+            )
+        )
+        val container = document.createElement("div")
+        document.body!!.appendChild(container)
+        val root = createRoot(container.unsafeCast<Element>())
+        try {
+            root.render(ServerAdminComponent.create { key = "rev-modes-admin" })
+            awaitBrowserTick(120)
+            findClickableByText(container, "button", "Issued Credentials (3)")!!.click()
+            awaitBrowserTick(100)
+            findClickableByText(container, "button", "Driver license")!!.click()
+            awaitBrowserTick(100)
+            findClickableByText(container, "button", "Show 3 credentials")!!.click()
+            awaitBrowserTick(100)
+
+            val text = container.textContent.orEmpty()
+            assertTrue("p384-mdoc-0 #1" in text, "Missing status list ref: $text")
+            assertTrue("p384-mdoc-0 (010203040506…)" in text, "Missing combined identifier list ref: $text")
+            assertTrue("p384-mdoc-1 (deadbeefcafe…)" in text, "Missing identifier-only ref: $text")
+            assertTrue("No revocation list" in text, "Missing unrevocable pill: $text")
+
+            // Only the 2 revocable credentials show an individual Revoke button.
+            val revokeButtons = container.querySelectorAll("button")
+            val singleRevokeCount = (0 until revokeButtons.length)
+                .map { revokeButtons.item(it)!!.unsafeCast<web.html.HTMLButtonElement>() }
+                .count { it.textContent?.trim() == "Revoke" }
+            assertEquals(2, singleRevokeCount, "Expected Revoke buttons only on the 2 revocable credentials")
+        } finally {
+            root.unmount()
+            container.remove()
+            window.asDynamic().fetch = originalFetch
+        }
+    }
 }

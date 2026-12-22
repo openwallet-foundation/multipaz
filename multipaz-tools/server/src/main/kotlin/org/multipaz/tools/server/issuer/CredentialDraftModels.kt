@@ -137,6 +137,50 @@ data class ResolvedCryptoOptions(
 }
 
 /**
+ * Per-issuance revocation mechanisms embedded in minted credentials.
+ *
+ * ISO mdoc credentials default to [useIdentifierList] = `true` and [useStatusList] = `false`;
+ * SD-JWT VC credentials only support [useStatusList] and default to [useStatusList] = `true`,
+ * [useIdentifierList] = `false`.
+ */
+@Serializable
+data class CredentialRevocationOptionsDto(
+    @SerialName("use_status_list") val useStatusList: Boolean = true,
+    @SerialName("use_identifier_list") val useIdentifierList: Boolean = false,
+) {
+    companion object {
+        fun defaultForFormat(format: String): CredentialRevocationOptionsDto =
+            CredentialRevocationOptionsDto(
+                useStatusList = format != "mso_mdoc",
+                useIdentifierList = format == "mso_mdoc",
+            )
+    }
+}
+
+/**
+ * Validated revocation options for one issuance session.
+ */
+data class ResolvedRevocationOptions(
+    val useStatusList: Boolean = true,
+    val useIdentifierList: Boolean = false,
+) {
+    val hasAny: Boolean get() = useStatusList || useIdentifierList
+
+    fun toDto(): CredentialRevocationOptionsDto = CredentialRevocationOptionsDto(
+        useStatusList = useStatusList,
+        useIdentifierList = useIdentifierList,
+    )
+
+    companion object {
+        fun defaultForFormat(format: String): ResolvedRevocationOptions =
+            ResolvedRevocationOptions(
+                useStatusList = format != "mso_mdoc",
+                useIdentifierList = format == "mso_mdoc",
+            )
+    }
+}
+
+/**
  * Dropdown option for enum-typed credential claims.
  */
 @Serializable
@@ -224,6 +268,7 @@ data class CredentialClaimsDraft(
     @SerialName("key_authorizations") val keyAuthorizations: KeyAuthorizationsDto? = null,
     @SerialName("supports_keyless") val supportsKeyless: Boolean = true,
     @SerialName("proof_policy") val proofPolicy: ProofPolicyDto? = null,
+    @SerialName("revocation_options") val revocationOptions: CredentialRevocationOptionsDto? = null,
 )
 
 /**
@@ -243,6 +288,7 @@ data class ResolvedCredentialDraft(
     val cryptoOptions: ResolvedCryptoOptions = ResolvedCryptoOptions(),
     val keyAuthorizations: ResolvedKeyAuthorizations = ResolvedKeyAuthorizations(),
     val proofPolicy: ResolvedProofPolicy = ResolvedProofPolicy.defaultKeyBound(),
+    val revocationOptions: ResolvedRevocationOptions = ResolvedRevocationOptions(),
 )
 
 internal fun DocumentAttributeType.toFieldSpec(): Pair<String, List<EnumOptionDto>?> = when (this) {
@@ -620,6 +666,10 @@ suspend fun validateAndResolveDraft(
         defaultKeyAuth = effectiveDefaultKeyAuth,
         submittedKeyAuth = submittedKeyAuthForValidation,
     )
+    val resolvedRevocation = validateAndResolveRevocationOptions(
+        format = baseDraft.format,
+        options = submittedDraft?.revocationOptions ?: baseDraft.revocationOptions,
+    )
     val updatedDraft = baseDraft.copy(
         derivedAgeAutoSync = workingAutoSync,
         derivedAgeSourceBirthDate = submittedDraft?.derivedAgeSourceBirthDate ?: baseDraft.derivedAgeSourceBirthDate,
@@ -630,6 +680,7 @@ suspend fun validateAndResolveDraft(
         keyAuthorizations = normalizedKeyAuthDto,
         supportsKeyless = baseDraft.supportsKeyless,
         proofPolicy = resolvedProofPolicy.toDto(),
+        revocationOptions = resolvedRevocation.toDto(),
     )
     return ResolvedCredentialDraft(
         base = updatedDraft,
@@ -637,6 +688,23 @@ suspend fun validateAndResolveDraft(
         cryptoOptions = resolvedCrypto,
         keyAuthorizations = resolvedKeyAuth,
         proofPolicy = resolvedProofPolicy,
+        revocationOptions = resolvedRevocation,
+    )
+}
+
+internal fun validateAndResolveRevocationOptions(
+    format: String,
+    options: CredentialRevocationOptionsDto?,
+): ResolvedRevocationOptions {
+    val effective = options ?: CredentialRevocationOptionsDto.defaultForFormat(format)
+    if (format != "mso_mdoc" && effective.useIdentifierList) {
+        throw IllegalArgumentException(
+            "Identifier list revocation is only supported for ISO mdoc credentials"
+        )
+    }
+    return ResolvedRevocationOptions(
+        useStatusList = effective.useStatusList,
+        useIdentifierList = effective.useIdentifierList,
     )
 }
 

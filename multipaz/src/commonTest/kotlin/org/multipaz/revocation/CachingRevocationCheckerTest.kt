@@ -1159,4 +1159,231 @@ class CachingRevocationCheckerTest {
             bareClient.close()
         }
     }
+
+    @Test
+    fun combinedRevocationChecksFailClosedAcrossAllStates() = runTest {
+        val trustedDsKey = createTestDsKey()
+        val trustedRoot = trustedDsKey.certChain.certificates.last()
+        val untrustedDsKey = createTestDsKey()
+        val now = Instant.fromEpochSeconds(Clock.System.now().epochSeconds)
+
+        val statusUri = "https://issuer.example/status/combined"
+        val idUri = "https://issuer.example/idlist/combined"
+        val unknownStatusUri = "https://issuer.example/status/missing"
+        val unknownIdUri = "https://issuer.example/idlist/missing"
+        val untrustedStatusUri = "https://issuer.example/status/untrusted"
+        val untrustedIdUri = "https://issuer.example/idlist/untrusted"
+
+        val validIdx = 0
+        val invalidIdx = 1
+        val suspendedIdx = 2
+        val validId = "01020304".fromHex()
+        val invalidId = "deadbeef".fromHex()
+
+        val statusBuilder = StatusList.Builder(2).apply {
+            addStatus(validIdx, 0)
+            addStatus(invalidIdx, 1)
+            addStatus(suspendedIdx, 2)
+        }
+        val statusCwt = statusBuilder.build().compress().serializeAsCwt(trustedDsKey, statusUri)
+        val untrustedStatusCwt = statusBuilder.build().compress().serializeAsCwt(untrustedDsKey, untrustedStatusUri)
+        val idCwt = IdentifierList(setOf(invalidId), creationTime = now, expirationTime = now + 1.hours)
+            .serializeAsCwt(trustedDsKey, idUri)
+        val untrustedIdCwt = IdentifierList(setOf(invalidId), creationTime = now, expirationTime = now + 1.hours)
+            .serializeAsCwt(untrustedDsKey, untrustedIdUri)
+
+        val engine = MockEngine { req ->
+            when (req.url.toString()) {
+                statusUri -> respond(
+                    content = statusCwt.toByteArray(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/statuslist+cwt"),
+                )
+                untrustedStatusUri -> respond(
+                    content = untrustedStatusCwt.toByteArray(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/statuslist+cwt"),
+                )
+                idUri -> respond(
+                    content = idCwt.toByteArray(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/identifierlist+cwt"),
+                )
+                untrustedIdUri -> respond(
+                    content = untrustedIdCwt.toByteArray(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, "application/identifierlist+cwt"),
+                )
+                else -> respond(content = "missing", status = HttpStatusCode.NotFound)
+            }
+        }
+        val checker = CachingRevocationChecker(EphemeralStorage(), HttpClient(engine))
+
+        // VALID + VALID (both trusted) -> VALID, trusted=true.
+        val bothValid = checker.check(
+            revocationStatus = RevocationStatus.Combined(
+                statusList = RevocationStatus.StatusList(validIdx, statusUri, null),
+                identifierList = RevocationStatus.IdentifierList(validId, idUri, null),
+            ),
+            issuerCert = trustedRoot,
+            onlyTrusted = true,
+            atTime = now,
+            preferJwt = false,
+        )
+        assertEquals(RevocationCheckState.VALID, bothValid.state)
+        assertTrue(bothValid.isTrusted)
+
+        // VALID + VALID (one untrusted with onlyTrusted=false) -> VALID, trusted=false.
+        val oneUntrusted = checker.check(
+            revocationStatus = RevocationStatus.Combined(
+                statusList = RevocationStatus.StatusList(validIdx, statusUri, null),
+                identifierList = RevocationStatus.IdentifierList(validId, untrustedIdUri, null),
+            ),
+            issuerCert = trustedRoot,
+            onlyTrusted = false,
+            atTime = now,
+            preferJwt = false,
+        )
+        assertEquals(RevocationCheckState.VALID, oneUntrusted.state)
+        assertFalse(oneUntrusted.isTrusted)
+
+        val statusUntrusted = checker.check(
+            revocationStatus = RevocationStatus.Combined(
+                statusList = RevocationStatus.StatusList(validIdx, untrustedStatusUri, null),
+                identifierList = RevocationStatus.IdentifierList(validId, idUri, null),
+            ),
+            issuerCert = trustedRoot,
+            onlyTrusted = false,
+            atTime = now,
+            preferJwt = false,
+        )
+        assertEquals(RevocationCheckState.VALID, statusUntrusted.state)
+        assertFalse(statusUntrusted.isTrusted)
+
+        // INVALID + VALID -> INVALID.
+        val invalidPlusValid = checker.check(
+            revocationStatus = RevocationStatus.Combined(
+                statusList = RevocationStatus.StatusList(invalidIdx, statusUri, null),
+                identifierList = RevocationStatus.IdentifierList(validId, idUri, null),
+            ),
+            issuerCert = trustedRoot,
+            onlyTrusted = true,
+            atTime = now,
+            preferJwt = false,
+        )
+        assertEquals(RevocationCheckState.INVALID, invalidPlusValid.state)
+        assertTrue(invalidPlusValid.isTrusted)
+
+        // VALID + INVALID -> INVALID.
+        val validPlusInvalid = checker.check(
+            revocationStatus = RevocationStatus.Combined(
+                statusList = RevocationStatus.StatusList(validIdx, statusUri, null),
+                identifierList = RevocationStatus.IdentifierList(invalidId, idUri, null),
+            ),
+            issuerCert = trustedRoot,
+            onlyTrusted = true,
+            atTime = now,
+            preferJwt = false,
+        )
+        assertEquals(RevocationCheckState.INVALID, validPlusInvalid.state)
+        assertTrue(validPlusInvalid.isTrusted)
+
+        // SUSPENDED + VALID -> SUSPENDED.
+        val suspendedPlusValid = checker.check(
+            revocationStatus = RevocationStatus.Combined(
+                statusList = RevocationStatus.StatusList(suspendedIdx, statusUri, null),
+                identifierList = RevocationStatus.IdentifierList(validId, idUri, null),
+            ),
+            issuerCert = trustedRoot,
+            onlyTrusted = true,
+            atTime = now,
+            preferJwt = false,
+        )
+        assertEquals(RevocationCheckState.SUSPENDED, suspendedPlusValid.state)
+        assertTrue(suspendedPlusValid.isTrusted)
+
+        // UNKNOWN + VALID -> UNKNOWN.
+        val unknownPlusValid = checker.check(
+            revocationStatus = RevocationStatus.Combined(
+                statusList = RevocationStatus.StatusList(validIdx, unknownStatusUri, null),
+                identifierList = RevocationStatus.IdentifierList(validId, idUri, null),
+            ),
+            issuerCert = trustedRoot,
+            onlyTrusted = true,
+            atTime = now,
+            preferJwt = false,
+        )
+        assertEquals(RevocationCheckState.UNKNOWN, unknownPlusValid.state)
+        assertFalse(unknownPlusValid.isTrusted)
+
+        // VALID + UNKNOWN -> UNKNOWN.
+        val validPlusUnknown = checker.check(
+            revocationStatus = RevocationStatus.Combined(
+                statusList = RevocationStatus.StatusList(validIdx, statusUri, null),
+                identifierList = RevocationStatus.IdentifierList(validId, unknownIdUri, null),
+            ),
+            issuerCert = trustedRoot,
+            onlyTrusted = true,
+            atTime = now,
+            preferJwt = false,
+        )
+        assertEquals(RevocationCheckState.UNKNOWN, validPlusUnknown.state)
+        assertFalse(validPlusUnknown.isTrusted)
+
+        // UNKNOWN + INVALID -> INVALID.
+        val unknownPlusInvalid = checker.check(
+            revocationStatus = RevocationStatus.Combined(
+                statusList = RevocationStatus.StatusList(validIdx, unknownStatusUri, null),
+                identifierList = RevocationStatus.IdentifierList(invalidId, idUri, null),
+            ),
+            issuerCert = trustedRoot,
+            onlyTrusted = true,
+            atTime = now,
+            preferJwt = false,
+        )
+        assertEquals(RevocationCheckState.INVALID, unknownPlusInvalid.state)
+        assertTrue(unknownPlusInvalid.isTrusted)
+
+        // SUSPENDED + UNKNOWN -> SUSPENDED.
+        val suspendedPlusUnknown = checker.check(
+            revocationStatus = RevocationStatus.Combined(
+                statusList = RevocationStatus.StatusList(suspendedIdx, statusUri, null),
+                identifierList = RevocationStatus.IdentifierList(validId, unknownIdUri, null),
+            ),
+            issuerCert = trustedRoot,
+            onlyTrusted = true,
+            atTime = now,
+            preferJwt = false,
+        )
+        assertEquals(RevocationCheckState.SUSPENDED, suspendedPlusUnknown.state)
+        assertTrue(suspendedPlusUnknown.isTrusted)
+
+        // onlyTrusted=true with one untrusted-signature leg -> UNKNOWN, isTrusted=false.
+        val trustedPlusUntrustedStrict = checker.check(
+            revocationStatus = RevocationStatus.Combined(
+                statusList = RevocationStatus.StatusList(validIdx, statusUri, null),
+                identifierList = RevocationStatus.IdentifierList(validId, untrustedIdUri, null),
+            ),
+            issuerCert = trustedRoot,
+            onlyTrusted = true,
+            atTime = now,
+            preferJwt = false,
+        )
+        assertEquals(RevocationCheckState.UNKNOWN, trustedPlusUntrustedStrict.state)
+        assertFalse(trustedPlusUntrustedStrict.isTrusted)
+
+        // onlyTrusted=false with untrusted INVALID leg + trusted VALID leg -> INVALID, isTrusted=false.
+        val validTrustedPlusInvalidUntrusted = checker.check(
+            revocationStatus = RevocationStatus.Combined(
+                statusList = RevocationStatus.StatusList(validIdx, statusUri, null),
+                identifierList = RevocationStatus.IdentifierList(invalidId, untrustedIdUri, null),
+            ),
+            issuerCert = trustedRoot,
+            onlyTrusted = false,
+            atTime = now,
+            preferJwt = false,
+        )
+        assertEquals(RevocationCheckState.INVALID, validTrustedPlusInvalidUntrusted.state)
+        assertFalse(validTrustedPlusInvalidUntrusted.isTrusted)
+    }
 }
