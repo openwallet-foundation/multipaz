@@ -7,6 +7,7 @@ import io.ktor.client.engine.mock.toByteArray
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.http.Parameters
 import io.ktor.http.encodeURLParameter
 import io.ktor.http.headersOf
 import io.ktor.http.parseUrlEncodedParameters
@@ -37,6 +38,7 @@ import org.multipaz.provisioning.CredentialNotificationEvent
 import org.multipaz.provisioning.KeyBindingInfo
 import org.multipaz.provisioning.KeyBindingType
 import org.multipaz.provisioning.Provisioning
+import org.multipaz.provisioning.ProvisioningClient
 import org.multipaz.provisioning.SecretCodeRequest
 import org.multipaz.rpc.backend.BackendEnvironment
 import org.multipaz.securearea.CreateKeySettings
@@ -1872,6 +1874,187 @@ class OpenID4VCIProvisioningClientTest {
             }
             assertTrue(locErr.message!!.contains("does not include issuer"))
         }
+    }
+
+    /**
+     * Runs the authorization code flow up to the pushed authorization request for configuration `mDL`
+     * and returns the PAR form parameters.
+     *
+     * @param siblingSharesScope whether another configuration of the same format shares the scope of `mDL`.
+     * @param authorizationDetailsTypes the `authorization_details_types_supported` authorization server
+     *   metadata value, or `null` to omit it.
+     * @param tokenAuthorizationDetailsConfigurationIds the `credential_configuration_id` values of the
+     *   `openid_credential` authorization details in the token response, or `null` to omit them.
+     * @param afterPushedAuthorizationRequest called with the client and its OAuth challenge after the
+     *   pushed authorization request, e.g. to continue with the token request.
+     */
+    private suspend fun pushedAuthorizationRequestParameters(
+        siblingSharesScope: Boolean,
+        authorizationDetailsTypes: List<String>?,
+        tokenAuthorizationDetailsConfigurationIds: List<String>? = null,
+        afterPushedAuthorizationRequest: suspend (ProvisioningClient, AuthorizationChallenge.OAuth) -> Unit =
+            { _, _ -> }
+    ): Parameters {
+        IssuerConfiguration.clearCache()
+        var parParameters: Parameters? = null
+        val mockEngine = MockEngine { request ->
+            when (request.url.toString()) {
+                "https://issuer.example/.well-known/openid-credential-issuer" -> {
+                    val base = buildIssuerMetadataJson()
+                    val mdl = buildJsonObject {
+                        base["credential_configurations_supported"]!!.jsonObject["mDL"]!!.jsonObject
+                            .forEach { (k, v) -> put(k, v) }
+                        put("scope", "org.iso.18013.5.1.mDL")
+                    }
+                    val sibling = buildJsonObject {
+                        mdl.forEach { (k, v) -> put(k, v) }
+                        put("scope", if (siblingSharesScope) "org.iso.18013.5.1.mDL" else "other_scope")
+                    }
+                    respond(
+                        content = buildJsonObject {
+                            base.forEach { (k, v) -> put(k, v) }
+                            putJsonObject("credential_configurations_supported") {
+                                put("mDL", mdl)
+                                put("mDL_deferred", sibling)
+                            }
+                        }.toString(),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                }
+                "https://issuer.example/.well-known/oauth-authorization-server" -> respond(
+                    content = buildJsonObject {
+                        Json.parseToJsonElement(buildAuthorizationMetadataJson()).jsonObject
+                            .forEach { (k, v) -> put(k, v) }
+                        if (authorizationDetailsTypes != null) {
+                            putJsonArray("authorization_details_types_supported") {
+                                authorizationDetailsTypes.forEach { add(JsonPrimitive(it)) }
+                            }
+                        }
+                    }.toString(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+                "https://issuer.example/par" -> {
+                    parParameters = request.body.toByteArray().decodeToString().parseUrlEncodedParameters()
+                    respond(
+                        content = """{"request_uri":"urn:example:par1","expires_in":60}""",
+                        status = HttpStatusCode.Created,
+                        headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                    )
+                }
+                "https://issuer.example/token" -> respond(
+                    content = buildJsonObject {
+                        put("access_token", "at")
+                        put("expires_in", 3600)
+                        if (tokenAuthorizationDetailsConfigurationIds != null) {
+                            putJsonArray("authorization_details") {
+                                for (id in tokenAuthorizationDetailsConfigurationIds) {
+                                    addJsonObject {
+                                        put("type", "openid_credential")
+                                        put("credential_configuration_id", id)
+                                        putJsonArray("credential_identifiers") { add(JsonPrimitive("$id-1")) }
+                                    }
+                                }
+                            }
+                        }
+                    }.toString(),
+                    status = HttpStatusCode.OK,
+                    headers = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                )
+                else -> error("Unexpected HTTP request to ${request.url}")
+            }
+        }
+        val offerJson = """
+            {
+              "credential_issuer": "https://issuer.example",
+              "credential_configuration_ids": ["mDL"],
+              "grants": { "authorization_code": {} }
+            }
+        """.trimIndent()
+        withContext(testEnvironment(HttpClient(mockEngine))) {
+            val client = OpenID4VCI.createClientFromOffer(
+                "openid-credential-offer://?credential_offer=${offerJson.encodeURLParameter()}",
+                clientPreferences
+            )
+            val challenge = assertIs<AuthorizationChallenge.OAuth>(client.getAuthorizationChallenges().single())
+            afterPushedAuthorizationRequest(client, challenge)
+        }
+        return assertNotNull(parParameters)
+    }
+
+    @Test
+    fun parUsesAmbiguousScopeWhenAuthorizationDetailsNotAdvertised() = runTest {
+        for (authorizationDetailsTypes in listOf(null, emptyList(), listOf("payment_initiation"))) {
+            val par = pushedAuthorizationRequestParameters(
+                siblingSharesScope = true,
+                authorizationDetailsTypes = authorizationDetailsTypes
+            )
+            assertEquals("org.iso.18013.5.1.mDL", par["scope"], "types: $authorizationDetailsTypes")
+            assertNull(par["authorization_details"], "types: $authorizationDetailsTypes")
+        }
+    }
+
+    private suspend fun ProvisioningClient.authorizeWithCode(challenge: AuthorizationChallenge.OAuth) =
+        authorize(
+            AuthorizationResponse.OAuth(
+                id = challenge.id,
+                parameterizedRedirectUrl = "https://example.com/redirect?code=c1&state=${challenge.state}"
+            )
+        )
+
+    @Test
+    fun tokenResponseForSiblingConfigurationAfterAmbiguousScopeIsRejected() = runTest {
+        pushedAuthorizationRequestParameters(
+            siblingSharesScope = true,
+            authorizationDetailsTypes = null,
+            tokenAuthorizationDetailsConfigurationIds = listOf("mDL_deferred")
+        ) { client, challenge ->
+            val err = assertFailsWith<IllegalStateException> { client.authorizeWithCode(challenge) }
+            assertTrue(err.message!!.contains("do not include credential_configuration_id 'mDL'"), err.message)
+            assertEquals(setOf("mDL"), client.getMetadata().credentials.keys)
+        }
+    }
+
+    @Test
+    fun tokenResponseForSelectedConfigurationAfterAmbiguousScopeIsAccepted() = runTest {
+        for (tokenConfigurationIds in listOf(null, listOf("mDL"), listOf("mDL_deferred", "mDL"))) {
+            pushedAuthorizationRequestParameters(
+                siblingSharesScope = true,
+                authorizationDetailsTypes = null,
+                tokenAuthorizationDetailsConfigurationIds = tokenConfigurationIds
+            ) { client, challenge ->
+                client.authorizeWithCode(challenge)
+                assertEquals(setOf("mDL"), client.getMetadata().credentials.keys, "ids: $tokenConfigurationIds")
+                assertEquals(
+                    tokenConfigurationIds?.let { "mDL-1" },
+                    (client as OpenID4VCIProvisioningClient).credentialIdentifier,
+                    "ids: $tokenConfigurationIds"
+                )
+            }
+        }
+    }
+
+    @Test
+    fun parFallsBackToAuthorizationDetailsForAmbiguousScopeWhenAdvertised() = runTest {
+        val par = pushedAuthorizationRequestParameters(
+            siblingSharesScope = true,
+            authorizationDetailsTypes = listOf("openid_credential")
+        )
+        assertNull(par["scope"])
+        val details = Json.parseToJsonElement(par["authorization_details"]!!).jsonArray.single().jsonObject
+        assertEquals("openid_credential", details["type"]!!.jsonPrimitive.content)
+        assertEquals("mDL", details["credential_configuration_id"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun parUsesUniqueScopeEvenWhenAuthorizationDetailsAdvertised() = runTest {
+        val par = pushedAuthorizationRequestParameters(
+            siblingSharesScope = false,
+            authorizationDetailsTypes = listOf("openid_credential")
+        )
+        assertEquals("org.iso.18013.5.1.mDL", par["scope"])
+        assertNull(par["authorization_details"])
     }
 
     @Test
