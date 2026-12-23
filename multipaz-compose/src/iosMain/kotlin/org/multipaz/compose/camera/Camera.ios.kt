@@ -52,9 +52,12 @@ import platform.AVFoundation.AVCaptureMetadataOutput
 import platform.AVFoundation.AVCaptureMetadataOutputObjectsDelegateProtocol
 import platform.AVFoundation.AVCaptureOutput
 import platform.AVFoundation.AVCaptureSession
+import platform.AVFoundation.AVCaptureSessionDidStartRunningNotification
 import platform.AVFoundation.AVCaptureSessionPreset1280x720
 import platform.AVFoundation.AVCaptureSessionPreset1920x1080
 import platform.AVFoundation.AVCaptureSessionPreset640x480
+import platform.AVFoundation.AVCaptureTorchModeOff
+import platform.AVFoundation.AVCaptureTorchModeOn
 import platform.AVFoundation.AVCaptureVideoDataOutput
 import platform.AVFoundation.AVCaptureVideoDataOutputSampleBufferDelegateProtocol
 import platform.AVFoundation.AVCaptureVideoOrientation
@@ -67,7 +70,10 @@ import platform.AVFoundation.AVLayerVideoGravityResizeAspectFill
 import platform.AVFoundation.AVMediaTypeVideo
 import platform.AVFoundation.AVMetadataMachineReadableCodeObject
 import platform.AVFoundation.AVMetadataObjectTypeQRCode
+import platform.AVFoundation.hasTorch
+import platform.AVFoundation.isTorchModeSupported
 import platform.AVFoundation.position
+import platform.AVFoundation.torchMode
 import platform.CoreGraphics.CGImageRef
 import platform.CoreGraphics.CGImageRelease
 import platform.CoreGraphics.CGRect
@@ -109,6 +115,7 @@ actual fun Camera(
     cameraSelection: CameraSelection,
     captureResolution: CameraCaptureResolution,
     showCameraPreview: Boolean,
+    torchEnabled: Boolean,
     onFrameCaptured: suspend (frame: CameraFrame) -> Unit
 ) {
     IosCamera(
@@ -116,6 +123,7 @@ actual fun Camera(
         cameraSelection = cameraSelection,
         captureResolution = captureResolution,
         showCameraPreview = showCameraPreview,
+        torchEnabled = torchEnabled,
         onFrameCaptured = onFrameCaptured,
         onQrCodeScanned = null
     )
@@ -127,6 +135,7 @@ internal fun IosCamera(
     cameraSelection: CameraSelection,
     captureResolution: CameraCaptureResolution,
     showCameraPreview: Boolean,
+    torchEnabled: Boolean,
     onFrameCaptured: (suspend (frame: CameraFrame) -> Unit)?,
     onQrCodeScanned: ((qrCode: String?) -> Unit)?
 ) {
@@ -153,6 +162,10 @@ internal fun IosCamera(
             if (cameraManager.captureSession.isRunning()) {
                 cameraManager.setCurrentOrientation(UIDevice.currentDevice.orientation)
             }
+        }
+
+        LaunchedEffect(cameraManager, torchEnabled) {
+            cameraManager.setTorchEnabled(torchEnabled)
         }
 
         DisposableEffect(cameraManager) {
@@ -247,6 +260,8 @@ private class CameraManager(
     val isPreviewLayerInitialized: Boolean
         get() = if (this::previewLayer.isInitialized) true else false // Explicit true/false for clarity
     private var isFrontCamera: Boolean = false
+    private var captureDevice: AVCaptureDevice? = null
+    private var torchEnabled: Boolean = false
     private var lastKnownPreviewBounds: CValue<CGRect>? = null
     private var videoOrientation: AVCaptureVideoOrientation = AVCaptureVideoOrientationPortrait
     private val cameraScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -262,10 +277,21 @@ private class CameraManager(
             withContext(Dispatchers.IO) {
                 captureSession.startRunning()
             }
+            if (torchEnabled) {
+                applyTorchMode(true)
+            }
             return
         }
 
         captureSession = AVCaptureSession() // Init capture session first.
+        // AVFoundation restarts the session by itself when an interruption ends, without startCamera()
+        // being called again, so the torch is also turned on whenever the session starts running.
+        NSNotificationCenter.defaultCenter.addObserver(
+            observer = this,
+            selector = NSSelectorFromString(CameraManager::sessionDidStartRunning.name + ":"),
+            name = AVCaptureSessionDidStartRunningNotification,
+            `object` = captureSession
+        )
         captureSession.sessionPreset = when (captureResolution) {
             CameraCaptureResolution.LOW -> AVCaptureSessionPreset640x480
             CameraCaptureResolution.MEDIUM -> AVCaptureSessionPreset1280x720
@@ -314,6 +340,7 @@ private class CameraManager(
         }
 
         isFrontCamera = device.position == AVCaptureDevicePositionFront
+        captureDevice = device
 
         memScoped {
             val error: ObjCObjectVar<NSError?> = alloc()
@@ -371,10 +398,69 @@ private class CameraManager(
         withContext(Dispatchers.IO) {
             captureSession.startRunning()
         }
+        // The torch can only be turned on once the session is running.
+        if (torchEnabled) {
+            applyTorchMode(true)
+        }
+    }
+
+    /**
+     * Turns the torch of the capture device on or off.
+     *
+     * If the camera hasn't been started yet the setting is applied when it starts.
+     *
+     * @param enabled whether the torch should be on.
+     */
+    fun setTorchEnabled(enabled: Boolean) {
+        torchEnabled = enabled
+        if (::captureSession.isInitialized && captureSession.isRunning()) {
+            applyTorchMode(enabled)
+        }
+    }
+
+    @OptIn(BetaInteropApi::class)
+    @Suppress("UNUSED_PARAMETER")
+    @ObjCAction
+    fun sessionDidStartRunning(arg: NSNotification) {
+        if (torchEnabled) {
+            applyTorchMode(true)
+        }
+    }
+
+    @OptIn(BetaInteropApi::class)
+    private fun applyTorchMode(enabled: Boolean) {
+        val device = captureDevice ?: return
+        val torchMode = if (enabled) AVCaptureTorchModeOn else AVCaptureTorchModeOff
+        if (!device.hasTorch || !device.isTorchModeSupported(torchMode)) {
+            if (enabled) {
+                Logger.w(TAG, "Torch requested but the selected camera has no torch")
+            }
+            return
+        }
+        memScoped {
+            val error: ObjCObjectVar<NSError?> = alloc()
+            if (device.lockForConfiguration(error.ptr)) {
+                device.torchMode = torchMode
+                device.unlockForConfiguration()
+            } else {
+                Logger.e(TAG, "Error locking camera for torch configuration: ${error.value}")
+            }
+        }
     }
 
     fun stopCamera() {
+        if (::captureSession.isInitialized) {
+            NSNotificationCenter.defaultCenter.removeObserver(
+                observer = this,
+                name = AVCaptureSessionDidStartRunningNotification,
+                `object` = captureSession
+            )
+        }
         if (::captureSession.isInitialized && captureSession.isRunning()) {
+            // The torch is a device setting which may outlive the session, so turn it off explicitly.
+            if (torchEnabled) {
+                applyTorchMode(false)
+            }
             captureSession.stopRunning()
             cameraScope.cancel()
         }

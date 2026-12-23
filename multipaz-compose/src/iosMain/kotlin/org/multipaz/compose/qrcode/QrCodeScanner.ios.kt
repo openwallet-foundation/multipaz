@@ -12,6 +12,7 @@ actual fun QrCodeScanner(
     cameraSelection: CameraSelection,
     captureResolution: CameraCaptureResolution,
     showCameraPreview: Boolean,
+    torchEnabled: Boolean,
     onCodeScanned: (qrCode: String?) -> Unit
 ) {
     IosCamera(
@@ -19,6 +20,7 @@ actual fun QrCodeScanner(
         cameraSelection = cameraSelection,
         captureResolution = captureResolution,
         showCameraPreview = showCameraPreview,
+        torchEnabled = torchEnabled,
         onFrameCaptured = { frame -> },
         onQrCodeScanned = onCodeScanned
     )

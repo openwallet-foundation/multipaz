@@ -9,6 +9,7 @@ actual fun Camera(
     cameraSelection: CameraSelection,
     captureResolution: CameraCaptureResolution,
     showCameraPreview: Boolean,
+    torchEnabled: Boolean,
     onFrameCaptured: suspend (frame: CameraFrame) -> Unit
 ) {
     TODO("Camera not yet implemented")

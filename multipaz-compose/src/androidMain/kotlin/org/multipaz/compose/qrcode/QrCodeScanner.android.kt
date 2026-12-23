@@ -21,6 +21,7 @@ actual fun QrCodeScanner(
     cameraSelection: CameraSelection,
     captureResolution: CameraCaptureResolution,
     showCameraPreview: Boolean,
+    torchEnabled: Boolean,
     onCodeScanned: (qrCode: String?) -> Unit
 ) {
     var lastCodeScanned by remember { mutableStateOf<String?>(null) }
@@ -29,6 +30,7 @@ actual fun QrCodeScanner(
         cameraSelection = cameraSelection,
         captureResolution = captureResolution,
         showCameraPreview = showCameraPreview,
+        torchEnabled = torchEnabled,
         onFrameCaptured = { cameraFrame ->
             val imageProxy = cameraFrame.cameraImage.imageProxy
             val yuvData = if (imageProxy.planes[0].buffer.hasArray()) {
