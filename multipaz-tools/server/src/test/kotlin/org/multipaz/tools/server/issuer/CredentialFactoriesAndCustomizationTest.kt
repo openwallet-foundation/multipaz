@@ -1313,6 +1313,10 @@ class CredentialFactoriesAndCustomizationTest {
                 assertEquals("https://tools.multipaz.org/issuer/p/$attSlug", oauthMeta["issuer"]!!.jsonPrimitive.content)
                 assertEquals("https://tools.multipaz.org/issuer/p/$attSlug/par", oauthMeta["pushed_authorization_request_endpoint"]!!.jsonPrimitive.content)
                 assertEquals("https://tools.multipaz.org/issuer/p/$attSlug/token", oauthMeta["token_endpoint"]!!.jsonPrimitive.content)
+                assertEquals(
+                    listOf("openid_credential"),
+                    oauthMeta["authorization_details_types_supported"]!!.jsonArray.map { it.jsonPrimitive.content },
+                )
 
                 val badMetaResp = client.get("/.well-known/openid-credential-issuer/issuer/p/t-jwt.a-ES384_ES256")
                 assertEquals(HttpStatusCode.BadRequest, badMetaResp.status)
