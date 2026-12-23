@@ -51,6 +51,7 @@ import org.multipaz.crypto.X509CertChain
 import org.multipaz.documenttype.ISO_18013_TRANSACTION_DATA_NAMESPACE
 import org.multipaz.documenttype.ISO_23220_5_CHV_1_DATA_ELEMENT
 import org.multipaz.documenttype.ISO_23220_5_CHV_1_NAMESPACE
+import org.multipaz.documenttype.knowntypes.AgeVerification
 import org.multipaz.documenttype.knowntypes.PaymentTransaction
 import org.multipaz.documenttype.knowntypes.PhotoID
 import org.multipaz.mdoc.mso.MobileSecurityObject
@@ -417,7 +418,13 @@ class OpenId4VciEndToEndTest {
 
             // 1. Metadata discovery.
             assertEquals(HttpStatusCode.OK, client.get("/.well-known/openid-credential-issuer/issuer").status)
-            assertEquals(HttpStatusCode.OK, client.get("/.well-known/oauth-authorization-server/issuer").status)
+            val oauthMetaResp = client.get("/.well-known/oauth-authorization-server/issuer")
+            assertEquals(HttpStatusCode.OK, oauthMetaResp.status)
+            val oauthMeta = json.parseToJsonElement(oauthMetaResp.bodyAsText()).jsonObject
+            assertEquals(
+                listOf("openid_credential"),
+                oauthMeta["authorization_details_types_supported"]!!.jsonArray.map { it.jsonPrimitive.content },
+            )
 
             // 2. Server IACA auto-injected into trusted-issuers with test_only = false.
             val tiResp = client.get("/api/verifier/trusted-issuers")
@@ -773,6 +780,68 @@ class OpenId4VciEndToEndTest {
                     .asX509CertChain.certificates.first()
                 preDsCert.verify(keys.iacaCert.publicKey)
                 Cose.coseSign1Check(preDsCert.publicKey, null, preIssuerAuth, Algorithm.ES256)
+
+                // C. Authorization Code Flow for mDoc-AgeVerification (shares scope "core" and mso_mdoc with pid_mdoc).
+                val avOfferJson = buildJsonObject {
+                    put("credential_issuer", issuerBase)
+                    putJsonArray("credential_configuration_ids") { add("mDoc-AgeVerification") }
+                    putJsonObject("grants") {
+                        putJsonObject("authorization_code") {}
+                    }
+                }.toString()
+                val avOfferUri = "openid-credential-offer://?credential_offer=${avOfferJson.encodeURLParameter()}"
+                val avClient = OpenID4VCI.createClientFromOffer(avOfferUri, clientPrefs)
+                val avChallenge = assertIs<AuthorizationChallenge.OAuth>(avClient.getAuthorizationChallenges().single())
+                val avReqUriEncoded = URI(avChallenge.url).rawQuery.split('&')
+                    .map { it.split('=', limit = 2) }
+                    .first { it[0] == "request_uri" }[1]
+                val avRequestUri = URLDecoder.decode(avReqUriEncoded, Charsets.UTF_8)
+
+                val avDraftText = client.get("/api/issuer/draft?configuration_id=mDoc-AgeVerification&identity_id=erika_mustermann").bodyAsText()
+                val avDraft = json.decodeFromString(CredentialClaimsDraft.serializer(), avDraftText)
+                val avDecisionResp = client.post("/api/issuer/authorize-decision") {
+                    contentType(ContentType.Application.Json)
+                    setBody(
+                        json.encodeToString(
+                            AuthorizeDecisionRequestDto.serializer(),
+                            AuthorizeDecisionRequestDto(
+                                requestUri = avRequestUri,
+                                approved = true,
+                                identityId = "erika_mustermann",
+                                draft = avDraft,
+                            ),
+                        )
+                    )
+                }
+                assertEquals(HttpStatusCode.OK, avDecisionResp.status)
+                val avRedirectUrl = json.decodeFromString(
+                    AuthorizeDecisionResponseDto.serializer(),
+                    avDecisionResp.bodyAsText(),
+                ).redirectUrl
+
+                avClient.authorize(AuthorizationResponse.OAuth(avChallenge.id, avRedirectUrl))
+                assertTrue(avClient.getAuthorizationChallenges().isEmpty())
+
+                val avCNonce = avClient.getKeyBindingChallenge()
+                val avKeyInfo = secureArea.createKey(
+                    alias = "sdk-av-key",
+                    createKeySettings = CreateKeySettings(nonce = ByteString(avCNonce.encodeToByteArray())),
+                )
+                val avCredResult = avClient.obtainCredentials(
+                    KeyBindingInfo.Attestation(
+                        listOf(CredentialKeyAttestation("sdk-av-key", avKeyInfo.attestation))
+                    )
+                )
+                val mintedAv = avCredResult.certifications.single().issuerData.toBase64Url()
+                val avIssuerSigned = Cbor.decode(mintedAv.fromBase64Url()) as CborMap
+                assertTrue(
+                    (avIssuerSigned["nameSpaces"] as CborMap)[AgeVerification.AV_NAMESPACE].asArray.isNotEmpty()
+                )
+                val avIssuerAuth = CoseSign1.fromDataItem(avIssuerSigned["issuerAuth"])
+                val avMso = MobileSecurityObject.fromDataItem(
+                    Cbor.decode(avIssuerAuth.payload!!).asTaggedEncodedCbor
+                )
+                assertEquals(AgeVerification.AV_DOCTYPE, avMso.docType)
             }
         }
     }

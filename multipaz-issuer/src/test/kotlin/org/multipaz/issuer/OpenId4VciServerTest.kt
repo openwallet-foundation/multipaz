@@ -4,6 +4,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.io.bytestring.ByteString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
@@ -29,6 +30,7 @@ import org.multipaz.issuer.openid4vci.IssuanceSession
 import org.multipaz.issuer.openid4vci.IssuanceSessionStore
 import org.multipaz.issuer.openid4vci.IssuerDisplayMetadata
 import org.multipaz.issuer.openid4vci.IssuerHttpRequest
+import org.multipaz.issuer.openid4vci.IssuerHttpResponse
 import org.multipaz.issuer.openid4vci.IssuerNonceStore
 import org.multipaz.issuer.openid4vci.OpaqueTokenCipher
 import org.multipaz.issuer.openid4vci.OpaqueTokenPurpose
@@ -313,6 +315,11 @@ class OpenId4VciServerTest {
         )
         assertEquals("https://issuer.example.com/.well-known/openid-credential-issuer", rootServer.credentialIssuerMetadataUrl)
         assertEquals("https://issuer.example.com/.well-known/oauth-authorization-server", rootServer.oauthAuthorizationServerMetadataUrl)
+        val rootOauthMeta = rootServer.buildOauthAuthorizationServerMetadata()
+        assertEquals(
+            listOf("openid_credential"),
+            rootOauthMeta["authorization_details_types_supported"]!!.jsonArray.map { it.jsonPrimitive.content },
+        )
         val rootMeta = rootServer.buildCredentialIssuerMetadata()
         assertEquals("https://issuer.example.com", rootMeta["credential_issuer"]!!.jsonPrimitive.content)
         assertEquals("https://issuer.example.com/credential", rootMeta["credential_endpoint"]!!.jsonPrimitive.content)
@@ -325,6 +332,11 @@ class OpenId4VciServerTest {
         )
         assertEquals("https://tools.multipaz.org/.well-known/openid-credential-issuer/issuer", subServer.credentialIssuerMetadataUrl)
         assertEquals("https://tools.multipaz.org/.well-known/oauth-authorization-server/issuer", subServer.oauthAuthorizationServerMetadataUrl)
+        val jwtOauthMeta = subServer.buildOauthAuthorizationServerMetadata("jwt-only")
+        assertEquals(
+            listOf("openid_credential"),
+            jwtOauthMeta["authorization_details_types_supported"]!!.jsonArray.map { it.jsonPrimitive.content },
+        )
         val jwtProfileMeta = subServer.buildCredentialIssuerMetadata("jwt-only")
         assertEquals("https://tools.multipaz.org/issuer/p/jwt-only", jwtProfileMeta["credential_issuer"]!!.jsonPrimitive.content)
         val mdlProofs = jwtProfileMeta["credential_configurations_supported"]!!.jsonObject["mDL"]!!
@@ -1508,5 +1520,193 @@ class OpenId4VciServerTest {
         }
         assertEquals(400, disabledErr.statusCode)
         assertEquals("invalid_proof", disabledErr.error)
+    }
+
+    @Test
+    fun parSupportsAuthorizationDetailsForSharedScopeAndValidatesLocations() = runTest {
+        val clock = MutableTestClock(Instant.fromEpochSeconds(1_760_000_000L))
+        val wallet = createTestWallet("auth-details-wallet", clock.current)
+        val resolver = ProofPolicyResolver { slug ->
+            when (slug) {
+                "jwt-only" -> ProofPolicy(
+                    acceptJwt = true,
+                    acceptAttestation = false,
+                    acceptAndroidKeystoreAttestation = false,
+                )
+                else -> throw IllegalArgumentException("Unknown profile '$slug'")
+            }
+        }
+        val (server, _) = createFixture(
+            walletTrustVerifier = X509WalletTrustVerifier(listOf(wallet.toTrustedEntry())),
+            clock = clock,
+            proofPolicyResolver = resolver,
+            configs = listOf(
+                OpenId4VciCredentialConfiguration(
+                    configurationId = "pid_mdoc",
+                    scope = "core",
+                    format = CredentialFormat.Mdoc("eu.europa.ec.eudi.pid.1"),
+                    displayName = "PID",
+                    supportsKeyless = false,
+                ),
+                OpenId4VciCredentialConfiguration(
+                    configurationId = "mDoc-AgeVerification",
+                    scope = "core",
+                    format = CredentialFormat.Mdoc("eu.europa.ec.av.1"),
+                    displayName = "Age Verification",
+                    supportsKeyless = false,
+                ),
+            ),
+        )
+        val baseUrl = server.normalizedIssuerBaseUrl
+        val verifier = "a".repeat(43)
+        val redirectUri = "https://wallet.example.com/cb"
+
+        suspend fun sendPar(authDetails: String, profileSlug: String? = null): IssuerHttpResponse {
+            val effectiveUrl = if (profileSlug == null) baseUrl else "$baseUrl/p/$profileSlug"
+            val chResp = server.handleChallenge()
+            val challenge = Json.parseToJsonElement(chResp.body.toByteArray().decodeToString())
+                .jsonObject["attestation_challenge"]!!.jsonPrimitive.content
+            return server.handlePar(
+                request = IssuerHttpRequest(
+                    method = "POST",
+                    headers = mapOf(
+                        "OAuth-Client-Attestation" to listOf(wallet.walletAttestationJwt(clock.current)),
+                        "OAuth-Client-Attestation-PoP" to listOf(
+                            wallet.walletAttestationPopJwt(effectiveUrl, challenge, clock.current)
+                        ),
+                        "DPoP" to listOf(wallet.dpopJwt("POST", "$effectiveUrl/par", clock.current)),
+                    ),
+                    formParameters = mapOf(
+                        "client_id" to wallet.clientId,
+                        "response_type" to "code",
+                        "authorization_details" to authDetails,
+                        "redirect_uri" to redirectUri,
+                        "code_challenge" to pkceChallenge(verifier),
+                        "code_challenge_method" to "S256",
+                        "state" to "state-1",
+                    ),
+                ),
+                profileSlug = profileSlug,
+            )
+        }
+
+        // 1. Positive control (root) with matching locations selects mDoc-AgeVerification (not pid_mdoc).
+        val parResp = sendPar(
+            buildJsonArray {
+                addJsonObject {
+                    put("type", "openid_credential")
+                    put("credential_configuration_id", "mDoc-AgeVerification")
+                    putJsonArray("locations") { add(baseUrl) }
+                }
+            }.toString()
+        )
+        assertEquals(201, parResp.statusCode)
+        val requestUri = Json.parseToJsonElement(parResp.body.toByteArray().decodeToString())
+            .jsonObject["request_uri"]!!.jsonPrimitive.content
+        assertEquals("mDoc-AgeVerification", server.getPendingAuthorization(requestUri).configuration.configurationId)
+
+        val redirectUrl = server.approveAuthorization(requestUri, buildJsonObject { put("holder", "erika") })
+        val authCode = parseQuery(redirectUrl).getValue("code")
+        val tokCh = server.handleChallenge()
+        val tokChallenge = Json.parseToJsonElement(tokCh.body.toByteArray().decodeToString())
+            .jsonObject["attestation_challenge"]!!.jsonPrimitive.content
+        val tokNonce = tokCh.headers.getValue("DPoP-Nonce")
+        val tokenResp = server.handleToken(
+            IssuerHttpRequest(
+                method = "POST",
+                headers = mapOf(
+                    "OAuth-Client-Attestation" to listOf(wallet.walletAttestationJwt(clock.current)),
+                    "OAuth-Client-Attestation-PoP" to listOf(
+                        wallet.walletAttestationPopJwt(baseUrl, tokChallenge, clock.current)
+                    ),
+                    "DPoP" to listOf(wallet.dpopJwt("POST", "$baseUrl/token", clock.current, nonce = tokNonce)),
+                ),
+                formParameters = mapOf(
+                    "grant_type" to "authorization_code",
+                    "code" to authCode,
+                    "redirect_uri" to redirectUri,
+                    "code_verifier" to verifier,
+                ),
+            )
+        )
+        assertEquals(200, tokenResp.statusCode)
+        val accessToken = Json.parseToJsonElement(tokenResp.body.toByteArray().decodeToString())
+            .jsonObject["access_token"]!!.jsonPrimitive.content
+
+        val nonceResp = server.handleNonce()
+        val cNonce = Json.parseToJsonElement(nonceResp.body.toByteArray().decodeToString())
+            .jsonObject["c_nonce"]!!.jsonPrimitive.content
+        val rsNonce = nonceResp.headers.getValue("DPoP-Nonce")
+        val holderKey = Crypto.createEcPrivateKey(EcCurve.P256)
+        val credResp = server.handleCredential(
+            IssuerHttpRequest(
+                method = "POST",
+                headers = mapOf(
+                    "Authorization" to listOf("DPoP $accessToken"),
+                    "DPoP" to listOf(
+                        wallet.dpopJwt("POST", "$baseUrl/credential", clock.current, nonce = rsNonce, accessToken = accessToken)
+                    ),
+                ),
+                body = buildJsonObject {
+                    put("credential_configuration_id", "mDoc-AgeVerification")
+                    putJsonObject("proofs") {
+                        putJsonArray("attestation") {
+                            add(wallet.keyAttestationProofJwt(cNonce, holderKey, clock.current))
+                        }
+                    }
+                }.toString(),
+            )
+        )
+        assertEquals(200, credResp.statusCode)
+        val issuedCred = Json.parseToJsonElement(credResp.body.toByteArray().decodeToString())
+            .jsonObject["credentials"]!!.jsonArray.single()
+            .jsonObject["credential"]!!.jsonPrimitive.content
+        assertEquals("cred:mDoc-AgeVerification:0:true", issuedCred)
+
+        // 2. Positive control without locations still succeeds.
+        val noLocResp = sendPar(
+            """[{"type":"openid_credential","credential_configuration_id":"mDoc-AgeVerification"}]"""
+        )
+        assertEquals(201, noLocResp.statusCode)
+
+        // 3. Positive control on scoped /p/jwt-only profile with matching scoped locations succeeds.
+        val scopedOkResp = sendPar(
+            """[{"type":"openid_credential","credential_configuration_id":"mDoc-AgeVerification","locations":["$baseUrl/p/jwt-only"]}]""",
+            profileSlug = "jwt-only",
+        )
+        assertEquals(201, scopedOkResp.statusCode)
+
+        // 4. Negative cases must all fail with 400 invalid_request.
+        val invalidCases = listOf(
+            // Mismatched location
+            """[{"type":"openid_credential","credential_configuration_id":"mDoc-AgeVerification","locations":["https://other.example"]}]""" to null,
+            // Root location sent to scoped profile
+            """[{"type":"openid_credential","credential_configuration_id":"mDoc-AgeVerification","locations":["$baseUrl"]}]""" to "jwt-only",
+            // Non-array locations
+            """[{"type":"openid_credential","credential_configuration_id":"mDoc-AgeVerification","locations":"$baseUrl"}]""" to null,
+            // Null locations
+            """[{"type":"openid_credential","credential_configuration_id":"mDoc-AgeVerification","locations":null}]""" to null,
+            // Empty locations
+            """[{"type":"openid_credential","credential_configuration_id":"mDoc-AgeVerification","locations":[]}]""" to null,
+            // Non-string location entry
+            """[{"type":"openid_credential","credential_configuration_id":"mDoc-AgeVerification","locations":[123]}]""" to null,
+            // Blank location entry
+            """[{"type":"openid_credential","credential_configuration_id":"mDoc-AgeVerification","locations":[""]}]""" to null,
+            // Unsupported type
+            """[{"type":"payment_initiation","credential_configuration_id":"mDoc-AgeVerification"}]""" to null,
+            // Multi-element array
+            """[{"type":"openid_credential","credential_configuration_id":"pid_mdoc"},{"type":"openid_credential","credential_configuration_id":"mDoc-AgeVerification"}]""" to null,
+            // Missing credential_configuration_id
+            """[{"type":"openid_credential"}]""" to null,
+            // Unknown credential_configuration_id
+            """[{"type":"openid_credential","credential_configuration_id":"unknown"}]""" to null,
+        )
+        for ((payload, slug) in invalidCases) {
+            val err = assertFailsWith<OpenId4VciException>("Expected failure for payload=$payload slug=$slug") {
+                sendPar(payload, profileSlug = slug)
+            }
+            assertEquals(400, err.statusCode, "payload=$payload slug=$slug")
+            assertEquals("invalid_request", err.error, "payload=$payload slug=$slug")
+        }
     }
 }

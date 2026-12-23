@@ -272,6 +272,9 @@ class OpenId4VciServer(
             put("pushed_authorization_request_endpoint", "$effectiveUrl/par")
             put("require_pushed_authorization_requests", true)
             put("authorization_response_iss_parameter_supported", true)
+            putJsonArray("authorization_details_types_supported") {
+                add("openid_credential")
+            }
             putJsonArray("token_endpoint_auth_methods_supported") {
                 add("attest_jwt_client_auth")
             }
@@ -345,7 +348,7 @@ class OpenId4VciServer(
         val params = request.formParameters
         val clientId = params["client_id"]?.trim()?.takeIf { it.isNotEmpty() }
             ?: throw invalidRequest("Missing parameter 'client_id'")
-        val (scope, configurationId) = resolveScopeAndConfigurationId(params)
+        val (scope, configurationId) = resolveScopeAndConfigurationId(params, effectiveUrl)
         val config = configById[configurationId]
             ?: throw invalidRequest("Unsupported credential_configuration_id '$configurationId'")
         if (profilePolicy != null && profilePolicy.keyless && !config.supportsKeyless) {
@@ -1666,7 +1669,10 @@ class OpenId4VciServer(
             ?: throw invalidRequest("Authorization session not found or expired")
     }
 
-    private fun resolveScopeAndConfigurationId(params: Map<String, String>): Pair<String, String> {
+    private fun resolveScopeAndConfigurationId(
+        params: Map<String, String>,
+        effectiveUrl: String,
+    ): Pair<String, String> {
         val authDetailsRaw = params["authorization_details"]
         val configId = if (authDetailsRaw != null) {
             val arr = try {
@@ -1686,6 +1692,21 @@ class OpenId4VciServer(
                 ?: throw invalidRequest("'authorization_details' entry must be a JSON object")
             if ((item["type"] as? JsonPrimitive)?.takeIf { it.isString }?.content != "openid_credential") {
                 throw invalidRequest("Only 'openid_credential' authorization_details type is supported")
+            }
+            val locationsElem = item["locations"]
+            if (locationsElem != null) {
+                val locArray = locationsElem as? JsonArray
+                    ?: throw invalidRequest("'locations' in authorization_details must be a JSON array")
+                if (locArray.isEmpty()) {
+                    throw invalidRequest("'locations' in authorization_details must not be empty")
+                }
+                val locStrings = locArray.map { elem ->
+                    (elem as? JsonPrimitive)?.takeIf { it.isString && it.content.isNotBlank() }?.content
+                        ?: throw invalidRequest("'locations' entries in authorization_details must be non-empty strings")
+                }
+                if (effectiveUrl !in locStrings) {
+                    throw invalidRequest("'locations' in authorization_details does not include '$effectiveUrl'")
+                }
             }
             (item["credential_configuration_id"] as? JsonPrimitive)?.takeIf { it.isString }?.content
                 ?: throw invalidRequest("Missing 'credential_configuration_id' in authorization_details")
