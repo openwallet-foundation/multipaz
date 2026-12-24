@@ -798,6 +798,58 @@ class ProvisioningModelTest {
 
         assertEquals(0, (model.state.value as ProvisioningModel.CredentialsIssued).numCredentialsFetched)
         assertEquals(RotatingAuthorizationDataClient.authorizationData(1), refreshed.authorizationData)
+        assertEquals("Document Title", refreshed.displayName)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun reauthorizationWithNothingToFetchPersistsAuthorizationData() = runTest {
+        val doc = model.launch(UnconfinedTestDispatcher(testScheduler)) {
+            RotatingAuthorizationDataClient()
+        }.await()
+
+        // Like a pre-authorized code without a transaction code, the session authorizes without a challenge.
+        val client = RotatingAuthorizationDataClient()
+        client.rotateOnAuthorizationChallenges = true
+        val refreshed = model.launch(UnconfinedTestDispatcher(testScheduler), doc) { client }.await()
+
+        assertEquals(0, (model.state.value as ProvisioningModel.CredentialsIssued).numCredentialsFetched)
+        assertEquals(RotatingAuthorizationDataClient.authorizationData(1), refreshed.authorizationData)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun cancellationWhileAuthorizationDataWriteIsStuckEndsSession() = runTest {
+        val writeStarted = Channel<Unit>()
+        var blockWrites = false
+        val blockingModel = ProvisioningModel(
+            documentProvisioningHandler = object : DocumentProvisioningHandler(secureArea, documentStore) {
+                override suspend fun updateDocument(
+                    document: Document,
+                    display: Display?,
+                    documentAuthorizationData: ByteString?
+                ) {
+                    if (blockWrites) {
+                        writeStarted.send(Unit)
+                        delay(Duration.INFINITE)
+                    }
+                    super.updateDocument(document, display, documentAuthorizationData)
+                }
+            },
+            httpClient = HttpClient(mockHttpEngine),
+            promptModel = TestPromptModel.Builder().apply { addCommonDialogs() }.build(),
+            authorizationSecureArea = secureArea
+        )
+        val client = RotatingAuthorizationDataClient()
+        val doc = blockingModel.launch(UnconfinedTestDispatcher(testScheduler)) { client }.await()
+
+        blockWrites = true
+        client.rotateOnKeyBindingChallenge = true
+        val deferredDocument = blockingModel.launch(UnconfinedTestDispatcher(testScheduler), doc) { client }
+        writeStarted.receive()
+        blockingModel.cancel()
+
+        assertFailsWith<CancellationException> { deferredDocument.await() }
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -939,6 +991,7 @@ class ProvisioningModelTest {
             fun authorizationData(generation: Int) = ByteString("auth_$generation".encodeToByteArray())
         }
 
+        var rotateOnAuthorizationChallenges = false
         var rotateOnKeyBindingChallenge = false
         var rotateAndFailOnObtainCredentials = false
         var failOnObtainCredentials = false
@@ -946,6 +999,13 @@ class ProvisioningModelTest {
         private var generation = 0
 
         override suspend fun getAuthorizationData(): ByteString = authorizationData(generation)
+
+        override suspend fun getAuthorizationChallenges(): List<AuthorizationChallenge> {
+            if (rotateOnAuthorizationChallenges) {
+                generation++
+            }
+            return super.getAuthorizationChallenges()
+        }
 
         override suspend fun getKeyBindingChallenge(): String {
             if (rotateOnKeyBindingChallenge) {

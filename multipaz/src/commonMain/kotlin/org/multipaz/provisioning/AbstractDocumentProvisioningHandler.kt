@@ -35,8 +35,9 @@ interface AbstractDocumentProvisioningHandler {
      * Update the [Document] data.
      *
      * This is called after some credentials have been issued. It is also called, with [display] set to
-     * `null`, when only the authorization data changed (e.g. a refresh token was rotated) but no credentials
-     * were stored.
+     * `null`, when only the authorization data changed (e.g. a refresh token was rotated). It may be called
+     * more than once per provisioning session, including after the session failed, before
+     * [cleanupCredentialsOnError]. When [display] is `null`, the existing display data must be kept.
      *
      * @param document [Document] that is being updated
      * @param display provides updated card art and credential title if provided by the issuer, `null` otherwise

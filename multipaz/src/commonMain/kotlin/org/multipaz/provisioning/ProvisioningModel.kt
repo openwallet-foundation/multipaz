@@ -48,6 +48,9 @@ import kotlin.time.Duration.Companion.seconds
 
 private const val TAG = "ProvisioningModel"
 
+// How long cleanup after a failed session waits on the issuer or the document store before moving on.
+private val BEST_EFFORT_TIMEOUT = 5.seconds
+
 /**
  * This model supports UX/UI flow for provisioning of credentials.
  *
@@ -206,6 +209,7 @@ class ProvisioningModel(
             requestCredentials(
                 provisioningClient = provisioningClient,
                 targetDocument = document,
+                sessionAuthorizationData = provisioningClient.getAuthorizationData(),
                 documentProvisioningHandler = documentProvisioningHandler,
                 eventLogger = eventLogger
             ).second
@@ -241,6 +245,7 @@ class ProvisioningModel(
                 targetDocument = document
                 val provisioningClient = provisioningClientFactory.invoke()
                 mutableMetadata.emit(provisioningClient.getMetadata())
+                val sessionAuthorizationData = provisioningClient.getAuthorizationData()
 
                 var evidenceRequests = provisioningClient.getAuthorizationChallenges()
                 while (evidenceRequests.isNotEmpty()) {
@@ -258,6 +263,7 @@ class ProvisioningModel(
                 val (document, numCredentialsFetched) = requestCredentials(
                     provisioningClient = provisioningClient,
                     targetDocument = targetDocument,
+                    sessionAuthorizationData = sessionAuthorizationData,
                     documentProvisioningHandler = documentProvisioningHandler,
                     appData = appData,
                     eventLogger = eventLogger,
@@ -440,6 +446,8 @@ class ProvisioningModel(
  *
  * @param provisioningClient a [ProvisioningClient]
  * @param targetDocument the document to request credentials for or `null`.
+ * @param sessionAuthorizationData the authorization data of [provisioningClient] before this session authorized it,
+ *  used to tell whether the session changed the authorization data of [targetDocument].
  * @param documentProvisioningHandler a [AbstractDocumentProvisioningHandler].
  * @param appData optional application-specific data to store with the document (used if [targetDocument] is null).
  * @param onRequestingCredentials called when requesting credentials.
@@ -448,6 +456,7 @@ class ProvisioningModel(
 private suspend fun requestCredentials(
     provisioningClient: ProvisioningClient,
     targetDocument: Document?,
+    sessionAuthorizationData: ByteString?,
     documentProvisioningHandler: AbstractDocumentProvisioningHandler,
     appData: ByteString? = null,
     eventLogger: EventLogger?,
@@ -467,14 +476,15 @@ private suspend fun requestCredentials(
         )
     }
 
-    // The authorization data this session started with or last wrote, used to persist any rotation of it
-    // (e.g. a refresh token rotated on use) even when no credentials are stored. This is deliberately not
-    // read back from the document: another session may have stored newer authorization data in the
-    // meantime, and this session must not overwrite it unless it rotated its own authorization data.
-    var persistedAuthorizationData = documentAuthorizationData
+    // The authorization data this session started with or last wrote, used to persist any change to it
+    // (e.g. a new authorization, or a refresh token rotated on use) even when no credentials are stored.
+    // This is deliberately not read back from the document: another session may have stored newer
+    // authorization data in the meantime, and this session must not overwrite it unless it changed its own
+    // authorization data.
+    var persistedAuthorizationData =
+        if (targetDocument == null) documentAuthorizationData else sessionAuthorizationData
 
-    suspend fun commitDocumentUpdate(display: Display?) {
-        val authorizationData = provisioningClient.getAuthorizationData()
+    suspend fun commitDocumentUpdate(display: Display?, authorizationData: ByteString?) {
         documentProvisioningHandler.updateDocument(
             document = document,
             display = display,
@@ -486,7 +496,7 @@ private suspend fun requestCredentials(
     suspend fun persistAuthorizationDataIfChanged() {
         val authorizationData = provisioningClient.getAuthorizationData()
         if (authorizationData != null && authorizationData != persistedAuthorizationData) {
-            commitDocumentUpdate(display = null)
+            commitDocumentUpdate(display = null, authorizationData = authorizationData)
         }
     }
 
@@ -586,7 +596,10 @@ private suspend fun requestCredentials(
                         CredentialNotificationEvent.ACCEPTED
                     )
                 }
-                commitDocumentUpdate(display = credentials.display)
+                commitDocumentUpdate(
+                    display = credentials.display,
+                    authorizationData = provisioningClient.getAuthorizationData()
+                )
                 hasCommittedCredentials = true
                 notificationPending = false
                 if (!wasProvisioned) {
@@ -667,7 +680,10 @@ private suspend fun requestCredentials(
                         CredentialNotificationEvent.ACCEPTED
                     )
                 }
-                commitDocumentUpdate(display = credentials.display)
+                commitDocumentUpdate(
+                    display = credentials.display,
+                    authorizationData = provisioningClient.getAuthorizationData()
+                )
                 if (credentialsFetched.isNotEmpty()) {
                     hasCommittedCredentials = true
                 }
@@ -712,8 +728,6 @@ private suspend fun requestCredentials(
                 )
             }
         }
-        // Persist authorization data that changed even though no credentials were stored.
-        persistAuthorizationDataIfChanged()
     } catch (err: Exception) {
         // Clean-up after failed provisioning and then rethrow - so we also handle CancellationException here
         val notificationEvent = if (err is CancellationException) {
@@ -723,7 +737,7 @@ private suspend fun requestCredentials(
         }
         withContext(NonCancellable) {
             if (notificationPending && notificationEvent != null) {
-                val completed = withTimeoutOrNull(5.seconds) {
+                val completed = withTimeoutOrNull(BEST_EFFORT_TIMEOUT) {
                     notifyCredentialResultBestEffort(provisioningClient, notificationEvent)
                     true
                 } ?: false
@@ -740,7 +754,9 @@ private suspend fun requestCredentials(
                 // The session may have rotated the authorization data (e.g. refreshed the access
                 // token with a single-use refresh token) before failing, so don't lose it.
                 try {
-                    persistAuthorizationDataIfChanged()
+                    withTimeoutOrNull(BEST_EFFORT_TIMEOUT) {
+                        persistAuthorizationDataIfChanged()
+                    } ?: Logger.w(TAG, "Timed out persisting updated authorization data")
                 } catch (persistError: Exception) {
                     // Best effort: `err` is rethrown below in all cases, so a CancellationException
                     // from the write (e.g. a handler's own timeout) neither replaces the original
@@ -753,6 +769,8 @@ private suspend fun requestCredentials(
         }
         throw err
     }
+    // Persist authorization data that changed even though no credentials were stored.
+    persistAuthorizationDataIfChanged()
 
     return Pair(document, numCredentialsFetched)
 }
