@@ -5,6 +5,9 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import org.multipaz.asn1.ASN1Encoding
+import org.multipaz.asn1.ASN1TagClass
+import org.multipaz.asn1.DerElement
 import org.multipaz.asn1.OID
 import org.multipaz.asn1.SensitiveDer
 import org.multipaz.cbor.DataItem
@@ -36,8 +39,9 @@ class MlKemPrivateKey(
 ) : PrivateKey() {
 
     init {
-        require(algorithm in listOf(Algorithm.ML_KEM_512, Algorithm.ML_KEM_768, Algorithm.ML_KEM_1024)) {
-            "Algorithm $algorithm is not an ML-KEM algorithm"
+        val expandedSize = expandedKeySize(algorithm)
+        require(encoded.size == SEED_SIZE || encoded.size == expandedSize) {
+            "Expected a $SEED_SIZE-byte seed or a $expandedSize-byte expanded key for $algorithm"
         }
         require(publicKey.algorithm == algorithm) {
             "Public key algorithm ${publicKey.algorithm} does not match private key algorithm $algorithm"
@@ -112,7 +116,8 @@ class MlKemPrivateKey(
     }
 
     /**
-     * Encodes this private key as a DER-encoded PKCS#8 OneAsymmetricKey sequence.
+     * Encodes this private key as a PKCS#8 OneAsymmetricKey with the RFC 9935 Section 6
+     * `seed` or `expandedKey` choice, depending on the available key material.
      *
      * @return the DER-encoded PKCS#8 private key bytes.
      * @throws IllegalArgumentException if [algorithm] is not a supported ML-KEM algorithm.
@@ -126,7 +131,16 @@ class MlKemPrivateKey(
             Algorithm.ML_KEM_1024 -> OID.ML_KEM_1024.oid
             else -> throw IllegalArgumentException()
         }
-        val privOctetDer = SensitiveDer.encodeOctetString(_encoded)
+        val inner = if (_encoded.size == SEED_SIZE) {
+            SensitiveDer.encodeTlv(ASN1TagClass.CONTEXT_SPECIFIC, ASN1Encoding.PRIMITIVE, 0, _encoded)
+        } else {
+            SensitiveDer.encodeOctetString(_encoded)
+        }
+        val privOctetDer = try {
+            SensitiveDer.encodeOctetString(inner)
+        } finally {
+            inner.secureZero()
+        }
         return try {
             SensitiveDer.encodeSequence(
                 SensitiveDer.encodeInteger(0L),
@@ -186,8 +200,21 @@ class MlKemPrivateKey(
     }
 
     companion object {
+        private const val SEED_SIZE = 64
+
+        private fun expandedKeySize(algorithm: Algorithm): Int = when (algorithm) {
+            Algorithm.ML_KEM_512 -> 1632
+            Algorithm.ML_KEM_768 -> 2400
+            Algorithm.ML_KEM_1024 -> 3168
+            else -> throw IllegalArgumentException("Not an ML-KEM algorithm: $algorithm")
+        }
+
         /**
-         * Decodes a [MlKemPrivateKey] from PKCS#8 bytes.
+         * Decodes a [MlKemPrivateKey] from PKCS#8 bytes (RFC 9935 Section 6).
+         *
+         * For `both`, checks the structure and sizes and retains only the seed. This decoder
+         * does not regenerate the expanded key to check it against the seed. Untagged 64-byte
+         * seeds written by earlier versions of Multipaz are also accepted.
          *
          * @param pkcs8Bytes the PKCS#8 encoded bytes.
          * @param publicKey the corresponding public key (must be non-null; `null` throws
@@ -202,7 +229,7 @@ class MlKemPrivateKey(
             val version = SensitiveDer.parseLong(seq[0])
             require(version == 0L || version == 1L) { "Unsupported PKCS#8 version $version" }
             val algId = SensitiveDer.requireSequence(seq[1])
-            require(algId.isNotEmpty()) { "Missing algorithm OID in PKCS#8" }
+            require(algId.size == 1) { "Expected an ML-KEM algorithm OID without parameters" }
             val oid = SensitiveDer.parseOid(algId[0])
             val algorithm = when (oid) {
                 OID.ML_KEM_512.oid -> Algorithm.ML_KEM_512
@@ -213,11 +240,47 @@ class MlKemPrivateKey(
             val privOctet = SensitiveDer.requireOctetString(seq[2])
             val effectivePublicKey = publicKey
                 ?: throw IllegalArgumentException("publicKey is required to deserialize ML-KEM private key")
-            val privKeyOctets = privOctet.copyContentBytes()
+            val privKeyOctets = privateKeyMaterial(privOctet, algorithm).copyContentBytes()
             return try {
                 MlKemPrivateKey(algorithm, privKeyOctets, effectivePublicKey)
             } finally {
                 privKeyOctets.secureZero()
+            }
+        }
+
+        private fun privateKeyMaterial(octets: DerElement, algorithm: Algorithm): DerElement {
+            // Multipaz 0.102 and 0.103 wrote the raw seed without the inner DER tag.
+            if (octets.contentLength == SEED_SIZE) {
+                return octets
+            }
+            val choice = SensitiveDer.decodeWhole(octets.buffer, octets.contentOffset, octets.contentEnd)
+            val seed = when {
+                choice.isSequence -> {
+                    // Read exactly two components without collecting an arbitrary number of children.
+                    val first = SensitiveDer.decodeElement(choice.buffer, choice.contentOffset, choice.contentEnd)
+                    val second = SensitiveDer.decodeWhole(choice.buffer, first.nextOffset, choice.contentEnd)
+                    requireExpandedKey(second, algorithm)
+                    SensitiveDer.requireOctetString(first)
+                }
+                choice.isOctetString -> {
+                    requireExpandedKey(choice, algorithm)
+                    return choice
+                }
+                else -> {
+                    require(choice.cls == ASN1TagClass.CONTEXT_SPECIFIC &&
+                        choice.enc == ASN1Encoding.PRIMITIVE && choice.tag == 0) {
+                        "Expected an ML-KEM seed, expanded key or both"
+                    }
+                    choice
+                }
+            }
+            require(seed.contentLength == SEED_SIZE) { "Invalid ML-KEM seed length" }
+            return seed
+        }
+
+        private fun requireExpandedKey(element: DerElement, algorithm: Algorithm) {
+            require(element.isOctetString && element.contentLength == expandedKeySize(algorithm)) {
+                "Invalid expanded key for $algorithm"
             }
         }
 
