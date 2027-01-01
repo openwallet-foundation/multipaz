@@ -105,6 +105,8 @@ class ProvisioningModel(
      *   in the offer are only used when [origin] matches the issuer / authorization server origin
      *   and are never written to the shared issuer metadata cache; otherwise standard `.well-known`
      *   discovery is performed.
+     * @param credentialId which of the offered credential configuration ids to provision (see
+     *   [OpenID4VCI.getOfferInfo]), or `null` to use the first one in the offer.
      * @return deferred [Document] value
      */
     fun launchOpenID4VCIProvisioning(
@@ -113,13 +115,14 @@ class ProvisioningModel(
         backend: OpenID4VCIBackend,
         appData: ByteString? = null,
         origin: String? = null,
+        credentialId: String? = null,
     ): Deferred<Document> =
         launch(
             coroutineContext = createCoroutineContext(clientPreferences, backend),
             appData = appData
         ) {
             targetDocument = null
-            OpenID4VCI.createClientFromOffer(offerUri, clientPreferences, origin)
+            OpenID4VCI.createClientFromOffer(offerUri, clientPreferences, origin, credentialId)
         }
 
     /**

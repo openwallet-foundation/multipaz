@@ -21,6 +21,7 @@ import org.multipaz.util.parseToJsonElementBounded
 internal sealed class CredentialOffer {
     abstract val issuerUri: String
     abstract val configurationId: String
+    abstract val offeredConfigurationIds: List<String>
     abstract val authorizationServer: String?
     // TODO: Out-of-spec extension from unmerged OpenID4VCI PR #476
     //  (https://github.com/openid/OpenID4VCI/pull/476) used by https://digital-credentials.dev.
@@ -28,6 +29,21 @@ internal sealed class CredentialOffer {
     abstract val credentialIssuerMetadata: JsonObject?
     abstract val authorizationServerMetadata: JsonObject?
 
+    /**
+     * Returns a copy of this offer with [configurationId] set to one of [offeredConfigurationIds].
+     *
+     * @throws IllegalArgumentException if [id] is not in [offeredConfigurationIds].
+     */
+    fun select(id: String): CredentialOffer {
+        require(id in offeredConfigurationIds) {
+            "Credential configuration id '$id' is not in the credential offer $offeredConfigurationIds"
+        }
+        return when (this) {
+            is Grantless -> copy(configurationId = id)
+            is PreauthorizedCode -> copy(configurationId = id)
+            is AuthorizationCode -> copy(configurationId = id)
+        }
+    }
 
     /**
      * Credential offer that does not contain grants.
@@ -37,7 +53,8 @@ internal sealed class CredentialOffer {
         override val configurationId: String,
         override val authorizationServer: String? = null,
         override val credentialIssuerMetadata: JsonObject? = null,
-        override val authorizationServerMetadata: JsonObject? = null
+        override val authorizationServerMetadata: JsonObject? = null,
+        override val offeredConfigurationIds: List<String> = listOf(configurationId)
     ): CredentialOffer()
 
     /**
@@ -51,7 +68,8 @@ internal sealed class CredentialOffer {
         /* Describes tx_code parameter (see OpenId4Vci spec referenced above) */
         val txCode: SecretCodeRequest?,
         override val credentialIssuerMetadata: JsonObject? = null,
-        override val authorizationServerMetadata: JsonObject? = null
+        override val authorizationServerMetadata: JsonObject? = null,
+        override val offeredConfigurationIds: List<String> = listOf(configurationId)
     ) : CredentialOffer()
 
     /**
@@ -63,7 +81,8 @@ internal sealed class CredentialOffer {
         override val authorizationServer: String?,
         val issuerState: String?,
         override val credentialIssuerMetadata: JsonObject? = null,
-        override val authorizationServerMetadata: JsonObject? = null
+        override val authorizationServerMetadata: JsonObject? = null,
+        override val offeredConfigurationIds: List<String> = listOf(configurationId)
     ) : CredentialOffer()
 
 
@@ -127,15 +146,15 @@ internal sealed class CredentialOffer {
             if (credentialConfigurationIds.isEmpty()) {
                 throw IllegalStateException("Credential offer: 'credential_configuration_ids' must not be empty")
             }
-            for (element in credentialConfigurationIds) {
+            val offeredConfigurationIds = credentialConfigurationIds.map { element ->
                 if (element !is JsonPrimitive || !element.isString || element.content.isEmpty()) {
                     throw IllegalStateException(
                         "Credential offer: 'credential_configuration_ids' elements must be non-empty strings"
                     )
                 }
-            }
-            // Right now only use the first configuration id
-            val credentialConfigurationId = (credentialConfigurationIds[0] as JsonPrimitive).content
+                element.content
+            }.distinct()
+            val credentialConfigurationId = offeredConfigurationIds.first()
             // TODO: Out-of-spec extension from unmerged OpenID4VCI PR #476
             //  (https://github.com/openid/OpenID4VCI/pull/476) used by https://digital-credentials.dev.
             //  Remove or update once OpenID4VCI over Digital Credentials API is standardized.
@@ -152,7 +171,8 @@ internal sealed class CredentialOffer {
                     issuerUri = credentialIssuerUri,
                     configurationId = credentialConfigurationId,
                     credentialIssuerMetadata = credentialIssuerMetadata,
-                    authorizationServerMetadata = authorizationServerMetadata
+                    authorizationServerMetadata = authorizationServerMetadata,
+                    offeredConfigurationIds = offeredConfigurationIds
                 )
             }
             val grants = json.obj("grants")
@@ -174,7 +194,8 @@ internal sealed class CredentialOffer {
                     preauthorizedCode = preauthorizedCode,
                     txCode = txCode,
                     credentialIssuerMetadata = credentialIssuerMetadata,
-                    authorizationServerMetadata = authorizationServerMetadata
+                    authorizationServerMetadata = authorizationServerMetadata,
+                    offeredConfigurationIds = offeredConfigurationIds
                 )
             } else {
                 val grant = grants.obj("authorization_code")
@@ -192,7 +213,8 @@ internal sealed class CredentialOffer {
                     authorizationServer = authorizationServer,
                     issuerState = issuerState,
                     credentialIssuerMetadata = credentialIssuerMetadata,
-                    authorizationServerMetadata = authorizationServerMetadata
+                    authorizationServerMetadata = authorizationServerMetadata,
+                    offeredConfigurationIds = offeredConfigurationIds
                 )
             }
         }

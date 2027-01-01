@@ -19,17 +19,44 @@ object OpenID4VCI {
      *   in the offer are only used when [origin] matches the issuer / authorization server origin
      *   and are never written to the shared issuer metadata cache; otherwise standard `.well-known`
      *   discovery is performed.
+     * @param credentialId which of the offered credential configuration ids to provision (see
+     *   [getOfferInfo]), or `null` to use the first one in the offer.
      * @return new [ProvisioningClient].
+     * @throws IllegalArgumentException if [credentialId] is not in the offer.
      */
     suspend fun createClientFromOffer(
         offerUri: String,
         clientPreferences: OpenID4VCIClientPreferences,
         origin: String? = null,
+        credentialId: String? = null,
     ): ProvisioningClient = OpenID4VCIProvisioningClient.createFromOffer(
         offerUri = offerUri,
         clientPreferences = clientPreferences,
         origin = origin,
+        credentialId = credentialId,
     )
+
+    /**
+     * Reads which credentials a credential offer is for, without starting provisioning.
+     *
+     * Use this to let the user choose when an offer names several credentials, then pass the
+     * choice as `credentialId` to [createClientFromOffer]. An offer given by reference
+     * (`credential_offer_uri`) is fetched from the server on every call.
+     *
+     * @param offerUri credential offer URI (e.g. `openid-credential-offer://...`).
+     * @param httpClient HTTP client, used if the offer is given by reference.
+     * @return issuer and credential configuration ids in the offer.
+     */
+    suspend fun getOfferInfo(
+        offerUri: String,
+        httpClient: HttpClient,
+    ): OpenID4VCIOfferInfo {
+        val offer = CredentialOffer.parseCredentialOffer(offerUri, httpClient)
+        return OpenID4VCIOfferInfo(
+            issuerUrl = offer.issuerUri,
+            credentialIds = offer.offeredConfigurationIds,
+        )
+    }
 
     /**
      * Creates [ProvisioningClient] for Openid4Vci from the issuer configuration.
