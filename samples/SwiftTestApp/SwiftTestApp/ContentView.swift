@@ -132,7 +132,8 @@ struct ContentView: View {
                         clientPreferences: viewModel.provisioningSupport.getOpenID4VCIClientPreferences(),
                         backend: viewModel.provisioningSupport.getOpenID4VCIBackend(),
                         appData: nil,
-                        origin: nil
+                        origin: nil,
+                        credentialId: nil
                     )
                 }
             } else if url.absoluteString.hasPrefix(ReaderEngagement.companion.QR_URI_PREFIX) {

@@ -78,6 +78,7 @@ internal class OpenID4VCIProvisioningClient(
     val authorizationData: OpenID4VCIAuthorizationData,
     val random: Random = Crypto.secureRandom,
     val httpTimeout: Duration = OPENID4VCI_REQUEST_TIMEOUT,
+    private val configurationSelectedByCaller: Boolean = false,
 ): ProvisioningClient {
     init {
         require(httpTimeout.isFinite() && httpTimeout >= 1.milliseconds) {
@@ -953,6 +954,12 @@ internal class OpenID4VCIProvisioningClient(
                         "'$configurationId' that was requested with a scope shared by other configurations"
                 )
             }
+            if (configurationSelectedByCaller && selectedDetail == null && openIdCredentialDetails.isNotEmpty()) {
+                throw IllegalStateException(
+                    "Token response authorization_details do not include credential_configuration_id " +
+                        "'$configurationId' that was selected from the credential offer"
+                )
+            }
             val matchedDetail = selectedDetail ?: openIdCredentialDetails.firstOrNull()
             var updatedConfigId: String? = null
             var newCredentialIdentifier: String? = null
@@ -1126,9 +1133,18 @@ internal class OpenID4VCIProvisioningClient(
             offerUri: String,
             clientPreferences: OpenID4VCIClientPreferences,
             origin: String? = null,
+            credentialId: String? = null,
         ): OpenID4VCIProvisioningClient {
             val httpClient = BackendEnvironment.getInterface(HttpClient::class)!!
-            val credentialOffer = CredentialOffer.parseCredentialOffer(offerUri, httpClient)
+            val parsedOffer = CredentialOffer.parseCredentialOffer(offerUri, httpClient)
+            if (credentialId == null && parsedOffer.offeredConfigurationIds.size > 1) {
+                Logger.w(
+                    TAG,
+                    "Credential offer names several configurations ${parsedOffer.offeredConfigurationIds}, " +
+                        "none was selected, using '${parsedOffer.configurationId}'"
+                )
+            }
+            val credentialOffer = credentialId?.let { parsedOffer.select(it) } ?: parsedOffer
             val secureArea = BackendEnvironment.getInterface(SecureAreaProvider::class)!!.get()
             return create(
                 secureArea = secureArea,
@@ -1140,7 +1156,8 @@ internal class OpenID4VCIProvisioningClient(
                     authorizationServer = credentialOffer.authorizationServer,
                     secureAreaId = secureArea.identifier
                 ),
-                origin = origin
+                origin = origin,
+                configurationSelectedByCaller = credentialId != null
             )
         }
 
@@ -1218,6 +1235,7 @@ internal class OpenID4VCIProvisioningClient(
             clientPreferences: OpenID4VCIClientPreferences,
             authorizationData: OpenID4VCIAuthorizationData,
             origin: String? = null,
+            configurationSelectedByCaller: Boolean = false,
         ): OpenID4VCIProvisioningClient {
             require(authorizationData.secureAreaId == secureArea.identifier)
             Logger.d(
@@ -1284,7 +1302,8 @@ internal class OpenID4VCIProvisioningClient(
                 issuerConfiguration = issuerConfig,
                 authorizationConfiguration = authorizationConfiguration,
                 secureArea = secureArea,
-                authorizationData = authorizationData
+                authorizationData = authorizationData,
+                configurationSelectedByCaller = configurationSelectedByCaller
             )
         }
     }

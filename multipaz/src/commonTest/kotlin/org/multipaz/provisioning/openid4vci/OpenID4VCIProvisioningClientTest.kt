@@ -2057,6 +2057,193 @@ class OpenID4VCIProvisioningClientTest {
         assertNull(par["authorization_details"])
     }
 
+    private fun multiConfigurationOfferUri(
+        configurationIds: List<String>,
+        grants: String? = """{ "authorization_code": {} }"""
+    ): String {
+        val offer = buildJsonObject {
+            put("credential_issuer", "https://issuer.example")
+            putJsonArray("credential_configuration_ids") {
+                configurationIds.forEach { add(JsonPrimitive(it)) }
+            }
+            grants?.let { put("grants", Json.parseToJsonElement(it)) }
+        }
+        return "openid-credential-offer://?credential_offer=${offer.toString().encodeURLParameter()}"
+    }
+
+    /**
+     * Creates a client for an offer naming `mDL` and `loyalty`, which have different scopes.
+     *
+     * @param credentialId the configuration id to select, or `null` for the default.
+     * @param grants the JSON of the `grants` in the offer.
+     * @param tokenConfigurationId the `credential_configuration_id` of the authorization details in the
+     *   token response, or `null` to omit them.
+     * @param onRequest called with the URL and the form parameters of PAR and token requests.
+     */
+    private suspend fun withMultiConfigurationClient(
+        credentialId: String?,
+        grants: String = """{ "authorization_code": {} }""",
+        tokenConfigurationId: String? = null,
+        onRequest: (String, Parameters) -> Unit = { _, _ -> },
+        block: suspend (OpenID4VCIProvisioningClient) -> Unit
+    ) {
+        IssuerConfiguration.clearCache()
+        val mockEngine = MockEngine { request ->
+            val url = request.url.toString()
+            val json = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            when (url) {
+                "https://issuer.example/.well-known/openid-credential-issuer" -> {
+                    val base = buildIssuerMetadataJson()
+                    val mdl = base["credential_configurations_supported"]!!.jsonObject["mDL"]!!.jsonObject
+                    respond(
+                        content = buildJsonObject {
+                            base.forEach { (k, v) -> put(k, v) }
+                            putJsonObject("credential_configurations_supported") {
+                                for (id in listOf("mDL", "loyalty", "not_offered")) {
+                                    putJsonObject(id) {
+                                        mdl.forEach { (k, v) -> put(k, v) }
+                                        put("scope", "${id}_scope")
+                                    }
+                                }
+                            }
+                        }.toString(),
+                        headers = json
+                    )
+                }
+                "https://issuer.example/.well-known/oauth-authorization-server" ->
+                    respond(content = buildAuthorizationMetadataJson(), headers = json)
+                "https://issuer.example/par" -> {
+                    onRequest(url, request.body.toByteArray().decodeToString().parseUrlEncodedParameters())
+                    respond(
+                        content = """{"request_uri":"urn:example:par1","expires_in":60}""",
+                        status = HttpStatusCode.Created,
+                        headers = json
+                    )
+                }
+                "https://issuer.example/token" -> {
+                    onRequest(url, request.body.toByteArray().decodeToString().parseUrlEncodedParameters())
+                    respond(
+                        content = buildJsonObject {
+                            put("access_token", "at")
+                            put("expires_in", 3600)
+                            if (tokenConfigurationId != null) {
+                                putJsonArray("authorization_details") {
+                                    addJsonObject {
+                                        put("type", "openid_credential")
+                                        put("credential_configuration_id", tokenConfigurationId)
+                                        putJsonArray("credential_identifiers") {
+                                            add(JsonPrimitive("$tokenConfigurationId-1"))
+                                        }
+                                    }
+                                }
+                            }
+                        }.toString(),
+                        headers = json
+                    )
+                }
+                else -> error("Unexpected HTTP request to ${request.url}")
+            }
+        }
+        withContext(testEnvironment(HttpClient(mockEngine))) {
+            block(
+                OpenID4VCI.createClientFromOffer(
+                    offerUri = multiConfigurationOfferUri(listOf("mDL", "loyalty"), grants),
+                    clientPreferences = clientPreferences,
+                    credentialId = credentialId
+                ) as OpenID4VCIProvisioningClient
+            )
+        }
+    }
+
+    private val preauthorizedGrants =
+        """{ "urn:ietf:params:oauth:grant-type:pre-authorized_code": { "pre-authorized_code": "pre" } }"""
+
+    @Test
+    fun offerInfoListsAllOfferedConfigurationsForEveryGrantType() = runTest {
+        val httpClient = HttpClient(MockEngine { error("Unexpected HTTP request to ${it.url}") })
+        for (grants in listOf(null, """{ "authorization_code": {} }""", preauthorizedGrants)) {
+            assertEquals(
+                OpenID4VCIOfferInfo("https://issuer.example", listOf("mDL", "loyalty")),
+                OpenID4VCI.getOfferInfo(
+                    multiConfigurationOfferUri(listOf("mDL", "loyalty", "mDL"), grants),
+                    httpClient
+                ),
+                "grants: $grants"
+            )
+        }
+    }
+
+    @Test
+    fun offerInfoRejectsMalformedConfigurationIds() = runTest {
+        val httpClient = HttpClient(MockEngine { error("Unexpected HTTP request to ${it.url}") })
+        for (ids in listOf("[]", """["mDL", ""]""", """["mDL", 1]""", """["mDL", null]""", """["mDL", {}]""")) {
+            val offer = """{ "credential_issuer": "https://issuer.example", "credential_configuration_ids": $ids }"""
+            assertFailsWith<IllegalStateException>("ids: $ids") {
+                OpenID4VCI.getOfferInfo(
+                    "openid-credential-offer://?credential_offer=${offer.encodeURLParameter()}",
+                    httpClient
+                )
+            }
+        }
+    }
+
+    @Test
+    fun selectedOfferConfigurationIsAuthorized() = runTest {
+        for ((credentialId, expected) in listOf(null to "mDL", "mDL" to "mDL", "loyalty" to "loyalty")) {
+            var scope: String? = null
+            withMultiConfigurationClient(
+                credentialId = credentialId,
+                onRequest = { url, parameters -> if (url.endsWith("/par")) scope = parameters["scope"] }
+            ) { client ->
+                assertEquals(setOf(expected), client.getMetadata().credentials.keys)
+                val challenge = assertIs<AuthorizationChallenge.OAuth>(client.getAuthorizationChallenges().single())
+                assertEquals("${expected}_scope", scope)
+                client.authorizeWithCode(challenge)
+                assertEquals(expected, client.authorizationData.configurationId)
+            }
+        }
+    }
+
+    @Test
+    fun selectedOfferConfigurationIsUsedWithPreauthorizedCode() = runTest {
+        var details: String? = null
+        withMultiConfigurationClient(
+            credentialId = "loyalty",
+            grants = preauthorizedGrants,
+            tokenConfigurationId = "loyalty",
+            onRequest = { _, parameters -> details = parameters["authorization_details"] }
+        ) { client ->
+            assertTrue(client.getAuthorizationChallenges().isEmpty())
+            val requested = Json.parseToJsonElement(assertNotNull(details)).jsonArray.single().jsonObject
+            assertEquals("loyalty", requested["credential_configuration_id"]!!.jsonPrimitive.content)
+            assertEquals("loyalty-1", client.credentialIdentifier)
+        }
+    }
+
+    @Test
+    fun selectingConfigurationOutsideOfferIsRejected() = runTest {
+        for (credentialId in listOf("not_offered", "unknown", "MDL", "")) {
+            val err = assertFailsWith<IllegalArgumentException>("id: $credentialId") {
+                withMultiConfigurationClient(credentialId) { }
+            }
+            assertTrue(err.message!!.contains("is not in the credential offer"), err.message)
+        }
+    }
+
+    @Test
+    fun tokenResponseCannotOverrideSelectedOfferConfiguration() = runTest {
+        withMultiConfigurationClient(
+            credentialId = "loyalty",
+            grants = preauthorizedGrants,
+            tokenConfigurationId = "mDL"
+        ) { client ->
+            val err = assertFailsWith<IllegalStateException> { client.getAuthorizationChallenges() }
+            assertTrue(err.message!!.contains("'loyalty' that was selected from the credential offer"), err.message)
+            assertEquals("loyalty", client.configurationId)
+            assertNull(client.token)
+        }
+    }
+
     @Test
     fun tokenRefreshRejectsConfigSwitchWithoutRefreshTokenInResponseAndPreservesState() = runTest {
         var nextRefreshTokenInResponse: String? = "rt-initial"
